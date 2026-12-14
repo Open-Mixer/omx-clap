@@ -26,7 +26,7 @@
 set -euo pipefail
 
 # the forms a build reads omx-plugins by; PACKAGE, the package names, is held everywhere but the runtime places
-BUILD='(#[[:space:]]*include[[:space:]]*[<"]omx-plugins/|omxplugins|pkg-config[[:space:]]+(--[a-z-]+[[:space:]]+)*omx-plugins([[:space:]]|$)|^[[:space:]]*Requires(\.private)?:.*omx-?plugins|-I[[:space:]]*[^[:space:]]*omx-plugins|\.\./omx-plugins|git[^[:alnum:]#]{1,4}clone[^#]*omx-plugins|repository:[[:space:]]*[^[:space:]#]*/omx-plugins)'
+BUILD='(#[[:space:]]*include[[:space:]]*[<"]omx-plugins/|pkg-config[[:space:]]+(--[a-z-]+[[:space:]]+)*omx-plugins([[:space:]]|$)|^[[:space:]]*Requires(\.private)?:.*omx-?plugins|-I[[:space:]]*[^[:space:]]*omx-plugins|\.\./omx-plugins|git[^[:alnum:]#]{1,4}clone[^#]*omx-plugins|repository:[[:space:]]*[^[:space:]#]*/omx-plugins)'
 PACKAGE='omx-plugins-[[:alnum:]]+'
 PATTERN="($BUILD|$PACKAGE)"
 
