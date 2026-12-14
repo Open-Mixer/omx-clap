@@ -363,7 +363,7 @@ def configured_fields(effects=os.path.join(ROOT, 'src', 'effects.c')):
     return [f for f in CONFIGURED_FIELDS if f in on]
 
 
-def offered_extensions(extensions, fields=None, header=os.path.join(ROOT, 'src', 'clap_host_extensions.h')):
+def offered_extensions(extensions, fields=None, header=os.path.join(ROOT, 'include', 'omx-clap', 'host_extensions.h')):
     """the ids host_get_extension offers: the declared list, and for each configured field the ids the headers give
     CLAP_EXT_<FIELD> and CLAP_EXT_<FIELD>_COMPAT"""
     with open(header) as f:

@@ -26,7 +26,7 @@ import dev_so_runtime_dep as base  # noqa: E402
 # module -> (deb package, rpm requirement as the spec writes it, bare of any isa or version)
 PROVIDERS = {
     "clap": ("clap-headers", "clap-devel"),
-    "omxdsp": ("libomxdsp-dev", "omx-dsp-devel"),
+    "omx-dsp": ("libomxdsp-dev", "omx-dsp-devel"),
     "omx-contract": ("libomx-contract-dev", "omx-contract-devel"),
     "libcrypto": ("libssl-dev", "pkgconfig(libcrypto)"),
     "omx-clap": ("libomx-clap-dev", "omx-clap-devel"),

@@ -9,9 +9,9 @@
 // <whole-read json> is `omx-contract render --target json` of the contract directory that holds omx-clap's
 // package: HOSTED_STAGE_LIMITS as the reader parsed it, not as a render spelled it. Each field of HOSTED_STAGE_LIMITS
 // must stand in <src dir>/hosted_stage_limits.h as OMX_HOSTED_STAGE_<FIELD> with its value, its one spelling; each code
-// of the codes items the hosting domain rebuilds into its root x-file, the file its x-render renders as clap_host_limits.h
+// of the codes items the hosting domain rebuilds into its root x-file, the file its x-render renders as omx-clap/host_limits.h
 // (HOSTING_IDLE_CODES and HOSTING_WINDOW_CODES; the json read takes --with-domain <dir>/hosting, omx-contract#215), in
-// clap_host_limits.h as CLAP_HOST_CODE_<NAME> with its string; a define the declaration lacks, or one it names that is missing or differs, is
+// omx-clap/host_limits.h as CLAP_HOST_CODE_<NAME> with its string; a define the declaration lacks, or one it names that is missing or differs, is
 // a failure. A define of a field under another name anywhere in <src dir> or the lv2/ beside it (CLAP_HOST_<FIELD>,
 // say) is a second spelling of a declared number and a failure too: the fields are read from the declaration. Every other refusal code is omx-contract's
 // (tests/hosting-codes-check.sh holds them). The self test changes every value of both files in turn, drops it, and
@@ -41,8 +41,8 @@ function expected(read) {
       for (const [lang, t] of Object.entries(c.text ?? {})) host.set(`CLAP_HOST_CODE_${snake(k)}_TEXT_${lang.toUpperCase()}`, t);
     }
   }
-  if (host.size === 0) { console.error(`hosting-values-check: no codes item of the read is in ${CODES_REL}: clap_host_limits.h would be held to nothing`); process.exit(1); }
-  return { 'clap_host_limits.h': host, 'hosted_stage_limits.h': stage, fields: Object.keys(limits).map(snake) };
+  if (host.size === 0) { console.error(`hosting-values-check: no codes item of the read is in ${CODES_REL}: omx-clap/host_limits.h would be held to nothing`); process.exit(1); }
+  return { 'host_limits.h': host, 'hosted_stage_limits.h': stage, fields: Object.keys(limits).map(snake) };
 }
 
 // every define, in every C file given, whose name ends in a declared field and is not its one spelling
@@ -97,15 +97,16 @@ const args = process.argv.slice(2);
 const self = args[0] === '--self-test';
 if (self) args.shift();
 if (args.length !== 2) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n')[5].slice(3)); process.exit(2); }
-const [readPath, dir] = args;
+// the rendered headers sit under include/omx-clap/ (omx-contract's docs/naming.md), the code that reads them in <src dir>
+const [readPath, dir, hdr = 'include/omx-clap'] = args;
 const want = expected(readFileSync(readPath, 'utf8'));
 const texts = {};
-for (const f of Object.keys(want)) if (f !== 'fields') texts[f] = readFileSync(`${dir}/${f}`, 'utf8');
+for (const f of Object.keys(want)) if (f !== 'fields') texts[f] = readFileSync(`${hdr}/${f}`, 'utf8');
 const sources = cSources(dir);
 
 const bad = [...check(want, texts), ...respellings(want.fields, sources)];
 if (bad.length) { for (const b of bad) console.error(`hosting-values-check: ${b}`); process.exit(1); }
-const total = want['clap_host_limits.h'].size + want['hosted_stage_limits.h'].size;
+const total = want['host_limits.h'].size + want['hosted_stage_limits.h'].size;
 if (!self) { console.log(`hosting-values-check: ${total} declared values held by include/omx-clap/hosted_stage_limits.h and include/omx-clap/host_limits.h, each spelled once in ${Object.keys(sources).length} C files`); process.exit(0); }
 
 // one sabotage arm per declared value, and one per define the declaration does not name

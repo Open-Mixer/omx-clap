@@ -27,7 +27,7 @@ fi
 
 lines() { sed -n -E 's/^[ *]*((Passes|Counts), [^:]+: .*)$/\1/p' "$1" | sort; }
 
-hdr=${DIALECT_HEADER:-src/clap_stage.h}
+hdr=${DIALECT_HEADER:-include/omx-clap/stage.h}
 doc=${DIALECT_DOC:-doc/reference.md}
 code=$(lines "$hdr")
 docs=$(lines "$doc")

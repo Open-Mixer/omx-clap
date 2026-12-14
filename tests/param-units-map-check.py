@@ -122,13 +122,14 @@ def check_render(domain, ids_header, package_strings, units_header):
     for e in entries:
         if e.get("project") != "omx-clap":
             bad.append("(r) the render of %s names project %s, not omx-clap" % (e.get("header"), e.get("project")))
-        if not str(e.get("guard", "")).startswith("OMX_CLAP_"):
-            bad.append("(r) the render of %s has the guard %s, not one of its own (OMX_CLAP_*)" % (e.get("header"), e.get("guard")))
+        # the guard is the header's path (omx-contract's docs/naming.md): a header of its own is one under omx-clap/
+        if not str(e.get("header", "")).startswith("omx-clap/"):
+            bad.append("(r) the render of %s is not under omx-clap/, its own directory" % e.get("header"))
     if ids_item.get("x-file") in (None, domain.get("x-file"), items["OMX_PARAM_CONTRACT_UNITS"].get("x-file")):
         bad.append("(r) OMX_PARAM_CONTRACT_UNIT_IDS has no x-file of its own (%s)" % ids_item.get("x-file"))
-    strings = [e for e in entries if e.get("header") == "omx_param_unit_ids.h" and "strings" in e]
+    strings = [e for e in entries if e.get("header") == "omx-clap/param_unit_ids.h" and "strings" in e]
     if len(strings) != 1 or strings[0].get("scope") != "package" or strings[0]["strings"].get("prefix") != "OMX_CLAP_UNIT_" or strings[0]["strings"].get("table") != "OMX_PARAM_UNIT_IDS":
-        bad.append("(r) the root x-render has no omx_param_unit_ids.h entry with scope package and strings {prefix OMX_CLAP_UNIT_, table OMX_PARAM_UNIT_IDS}")
+        bad.append("(r) the root x-render has no omx-clap/param_unit_ids.h entry with scope package and strings {prefix OMX_CLAP_UNIT_, table OMX_PARAM_UNIT_IDS}")
     want = [("OMX_CLAP_UNIT_" + const_case(t), t, i) for t, i in ids_item["x-value"].items()]
     if ids_header is None:
         bad.append("(r) %s is not committed" % IDS_HEADER)
@@ -279,16 +280,16 @@ def main(argv):
     r1["x-render"]["c"][0]["project"] = "omx-contract"
     must_be_red_render("the units header rendered as omx-contract's", r1, ids_header)
     r2 = copy.deepcopy(domain)
-    r2["x-render"]["c"][0]["guard"] = "OMX_PARAM_UNITS_H"
-    must_be_red_render("the units header under omx-contract's guard", r2, ids_header)
+    r2["x-render"]["c"][0]["header"] = "omx_param_units.h"
+    must_be_red_render("the units header outside omx-clap/, under the include root", r2, ids_header)
     must_be_red_render("an ids header whose dBPerOct row says dbPerOct (the token)", domain, (ids_header or "").replace('"dbPerOct", "dBPerOct"', '"dbPerOct", "dbPerOct"'))
     r3 = copy.deepcopy(domain)
     r3["components"]["schemas"]["OMX_PARAM_CONTRACT_UNIT_IDS"]["x-file"] = domain.get("x-file")
     must_be_red_render("the ids item in the units sheet's x-file", r3, ids_header)
     r4 = copy.deepcopy(domain)
-    moved = [e for e in r4["x-render"]["c"] if e.get("header") == "omx_param_unit_ids.h"]
+    moved = [e for e in r4["x-render"]["c"] if e.get("header") == "omx-clap/param_unit_ids.h"]
     r4["components"]["schemas"]["OMX_PARAM_CONTRACT_UNIT_IDS"]["x-render"] = {"c": moved}
-    r4["x-render"]["c"] = [e for e in r4["x-render"]["c"] if e.get("header") != "omx_param_unit_ids.h"]
+    r4["x-render"]["c"] = [e for e in r4["x-render"]["c"] if e.get("header") != "omx-clap/param_unit_ids.h"]
     must_be_red_render("the ids header rendered by an item-level x-render", r4, ids_header)
     work = tempfile.mkdtemp(prefix="param-units-map.")
     try:
