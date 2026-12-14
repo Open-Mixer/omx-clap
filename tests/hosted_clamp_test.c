@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/hosted_stage.h"
+#include <omx-clap/hosted_stage.h>
 
 #define N 4096u
 static float b[N], in[N];

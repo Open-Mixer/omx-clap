@@ -71,9 +71,9 @@
 #include <unistd.h>
 #include <math.h>
 
-#include "../src/clap_host.h"
-#include "../src/clap_meters.h"
-#include "../src/hosted_stage_limits.h"
+#include <omx-clap/host.h>
+#include <omx-clap/meters.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 static int failures = 0;
 #define CHECK(cond, ...)                                   \

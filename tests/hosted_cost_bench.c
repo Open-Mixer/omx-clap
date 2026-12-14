@@ -21,10 +21,10 @@
 #include <string.h>
 #include <time.h>
 
-#include "../src/clap_chain.h"
-#include "../src/clap_host.h"
+#include <omx-clap/chain.h>
+#include <omx-clap/host.h>
 #ifdef HOSTED_COST_LV2
-#include "omx_clap_lv2.h"
+#include <omx-clap/lv2.h>
 #endif
 
 static bool nl_init(const clap_plugin_t *p) { (void)p; return true; }

@@ -25,7 +25,7 @@
 ************************************************************************************************************************
 *
 * The CLAP body of the RT stage, part of libomx-clap: a plugin's process() on the consumer's own RT thread, over
-* hosted_stage.h. It loads, creates, activates and destroys nothing: that is the control thread's (clap_host.h).
+* hosted_stage.h. It loads, creates, activates and destroys nothing: that is the control thread's (omx-clap/host.h).
 *
 * Per block (omx_clap_run):
 *  1. Out of place, always. The lane is copied into private bounce inputs and the plugin writes private bounce outputs;
@@ -42,7 +42,7 @@
 *     one shared empty list (omx_clap_no_events) instead of the stage's: no event is built, and no list the stage or the
 *     instance keeps is read through.
 *     out_events.try_push is a counting sink: a CLAP_EVENT_PARAM_VALUE from the plugin raises plugin_changed and nothing
-*     is stored. libomx-clap's instance puts lists of its own in the stage's two (clap_host.h): its sink also keeps
+*     is stored. libomx-clap's instance puts lists of its own in the stage's two (omx-clap/host.h): its sink also keeps
 *     the plugin's values and gestures for the control thread, and its input list turns the host's modulations and
 *     gestures, which ride the ring as tagged records, into their events.
 *  3. process() with steady_time a running frame counter from activate, never -1, transport NULL (a processing block
@@ -64,8 +64,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef CLAP_STAGE_H
-#define CLAP_STAGE_H
+#ifndef OMX_CLAP_STAGE_H
+#define OMX_CLAP_STAGE_H
 
 
 /*
@@ -80,11 +80,11 @@
 #include <clap/plugin.h>
 #include <clap/process.h>
 
-#include "abi_guard.h"
-#include "fault_trap.h"
-#include "hosted_stage.h"
-#include "omx_clap_midi.h"
-#include "omx_msgring.h"
+#include <omx-clap/abi_guard.h>
+#include <omx-clap/fault_trap.h>
+#include <omx-clap/hosted_stage.h>
+#include <omx-clap/midi.h>
+#include <omx-clap/msgring.h>
 
 
 /*
@@ -280,7 +280,7 @@ struct omx_clap_stage
     // guard that records the first change is the instance's, guard_off bytes after the stage (omx_clap_host_abi_clobber)
     uint32_t guard_off;                                 ///< bytes from the stage to the instance's guard; 0: a stage of its own,
                                                         ///< whose calls are guarded and not recorded
-    // ABI 23: the stage holds only what its plugin declares (omx-clap-core#277). The auxiliary outputs' and the notes'
+    // ABI 23: the stage holds only what its plugin declares (omx-clap#277). The auxiliary outputs' and the notes'
     // storage is the binder's, sized from the ports and note ports the plugin declares; a stage with none holds none
     clap_audio_buffer_t aout_main;                      ///< the main output's buffer while no auxiliary store is bound: aout points here
     uint32_t aux_cap;                                   ///< auxiliary output ports the bound store holds, 0 with none
@@ -313,7 +313,7 @@ struct omx_clap_bypass_delay
     uint32_t lagged;    ///< RT-owned: 1 while the dry the stage delivered last was the delayed one
 };
 
-/** The instance's tail from its guard on (ABI 20 and 21), as clap_host.h lays it out: where a stage finds its delay. */
+/** The instance's tail from its guard on (ABI 20 and 21), as omx-clap/host.h lays it out: where a stage finds its delay. */
 struct omx_clap_guard_tail
 {
     struct omx_abi_guard abi;                     ///< the instance's guard, guard_off bytes after its stage

@@ -31,7 +31,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 
 #define BLOCK       64u
 #define SAMPLE_RATE 48000.0

@@ -2,19 +2,33 @@
 # = ${binary:Version} / ${source:Version} are the relations generated at build time.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-Source: omx-clap-host
+Source: omx-clap
 Section: sound
 Priority: optional
 Maintainer: Pau Aliagas <linuxnow@gmail.com>
 # clap-headers, by name: no floor, since no channel served the 1.2.10 one (Debian has no clap-headers)
-Build-Depends: debhelper-compat (= 13), clap-headers, liblilv-dev, lv2-dev, libjack-jackd2-dev | libjack-dev, libxcb1-dev, libasound2-dev, libssl-dev, libplugin-hostd-protocol-dev, plugin-hostd-protocol-contract, libomxdsp-dev, omx-rt-gate, libomx-contract-dev, libomx-domain-dev, plugin-db-dev, omx-panel-contract, pkgconf, python3
+Build-Depends: debhelper-compat (= 13), clap-headers, liblilv-dev, lv2-dev, libjack-jackd2-dev | libjack-dev, libxcb1-dev, libasound2-dev, libssl-dev, libplugin-hostd-protocol-dev, plugin-hostd-protocol-contract, libomxdsp-dev, omx-dsp-rt-gate, libomx-contract-dev, libomx-contract-domain-dev, plugin-db-dev, omx-panel-contract, pkgconf, python3
 Standards-Version: 4.6.2
-Homepage: https://github.com/Open-Mixer/omx-clap-core
+Homepage: https://github.com/Open-Mixer/omx-clap
 Rules-Requires-Root: no
+
+Package: omx-clap
+Section: metapackages
+Architecture: any
+Depends: libomx-clap1 (= ${binary:Version}), omx-clap-contract (= ${source:Version}), ${misc:Depends}
+Description: engine that runs CLAP plugins (metapackage)
+ omx-clap's main package: it brings the library that loads and runs CLAP
+ plugins (libomx-clap1) and the definitions it reads at run time
+ (omx-clap-contract). The library checks a plugin before using it,
+ activates and warms it up, keeps its parameters and saved state, and runs
+ its audio on the thread of the program that hosts it. omx-clap-host and any
+ program of your own that hosts CLAP plugins on it depend on this package.
+ .
+ Its documentation is on openmixer.org.
 
 Package: omx-clap-host
 Architecture: any
-Depends: libplugin-hostd-protocol0, libomx-domain0, omx-clap-contract (= ${source:Version}), ${shlibs:Depends}, ${misc:Depends}
+Depends: omx-clap (= ${binary:Version}), libplugin-hostd-protocol0, libomx-contract-domain0, omx-clap-contract (= ${source:Version}), ${shlibs:Depends}, ${misc:Depends}
 Recommends: liblilv-0-0
 Description: use CLAP and LV2 plugins on a JACK rig, driven like mod-host
  omx-clap-host hosts CLAP and LV2 plugins in a live JACK or PipeWire rig.

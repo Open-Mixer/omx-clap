@@ -207,7 +207,7 @@ fx:offset_db
         a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "out"
     ] .
 
-# the aux-only twin (#aux-only, omx-clap-core#3): the only output is lv2:isSideChain, so read_side's grouping finds
+# the aux-only twin (#aux-only, omx-clap#3): the only output is lv2:isSideChain, so read_side's grouping finds
 # no main output at all; the port must stay an auxiliary output, not be dropped by refusing the plugin for having
 # none (hosting.no-audio-output), the same way a plugin with no audio output is hosted, the strip's audio untouched
 <urn:openmixer:test:host-fixture#aux-only>
@@ -220,7 +220,7 @@ fx:offset_db
         lv2:portProperty lv2:isSideChain
     ] .
 
-# the latency-only twin (#latency-only, omx-clap-core#3): the only control port is the one lv2:latency designates;
+# the latency-only twin (#latency-only, omx-clap#3): the only control port is the one lv2:latency designates;
 # it is read as p->latency_port and never counted among p->controls, so a plugin with nothing else is read as having
 # no control at all, main audio only, and a latency port
 <urn:openmixer:test:host-fixture#latency-only>
@@ -235,7 +235,7 @@ fx:offset_db
         lv2:designation lv2:latency ; lv2:portProperty lv2:reportsLatency , lv2:integer
     ] .
 
-# the mixed twin (#mixed, omx-clap-core#3): a main pair, a CV input, a side-chain input outside the main group, a
+# the mixed twin (#mixed, omx-clap#3): a main pair, a CV input, a side-chain input outside the main group, a
 # control input, the latency output and a plain MIDI input, every kind on one plugin, each read by its own type
 # regardless of the others (read_ports no longer stops classifying a plugin's ports once one kind is read)
 <urn:openmixer:test:host-fixture#mixed>
@@ -262,7 +262,7 @@ fx:offset_db
         lv2:index 6 ; lv2:symbol "midi_in" ; lv2:name "midi_in"
     ] .
 
-# the MIDI rsz twin (#midi-rsz, omx-clap-core#3): the plain (non-patch) MIDI input declares rsz:minimumSize 8192,
+# the MIDI rsz twin (#midi-rsz, omx-clap#3): the plain (non-patch) MIDI input declares rsz:minimumSize 8192,
 # well past the default 1024-byte floor; needs a descriptor to run through (reuses #midi-two's: audio in to out,
 # the MIDI input fed to nothing, same as #midi-two beside it)
 <urn:openmixer:test:host-fixture#midi-rsz>
@@ -279,7 +279,7 @@ fx:offset_db
         lv2:index 2 ; lv2:symbol "midi_in" ; lv2:name "MIDI In"
     ] .
 
-# the atom twin (#atom-shape, omx-clap-core#3): a main pair and an atom:Sequence input that takes no MIDI, so
+# the atom twin (#atom-shape, omx-clap#3): a main pair and an atom:Sequence input that takes no MIDI, so
 # read_ports feeds it an empty sequence and classifies it LV2_ROLE_ATOM_IN, not as the MIDI input (that arm is
 # #mixed's); #atom beside it is a non-sequence atom port, refused unfed, so it cannot stand for this shape
 <urn:openmixer:test:host-fixture#atom-shape>

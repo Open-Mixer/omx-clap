@@ -31,8 +31,7 @@
   "x-render": {
     "c": [
       {
-        "header": "omx_param_scales.h",
-        "guard": "OMX_PARAM_SCALES_CODES_H",
+        "header": "omx-clap/param_scales.h",
         "project": "omx-clap",
         "banner": [
           "Rendered from OMX_CLAP_SCALE_CODES of the omx-clap-scale domain: the scale codes of org.openmixer.param-contract/1.",

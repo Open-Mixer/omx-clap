@@ -34,8 +34,8 @@
 #include <clap/clap.h>
 
 #include "lv2_core.h"
-#include "omx_clap_lv2.h"
-#include "omx_clap_raw.h"
+#include <omx-clap/lv2.h>
+#include <omx-clap/raw.h>
 #include "fixtures/lv2_fakes.h"
 #include "lv2_test_util.h"
 

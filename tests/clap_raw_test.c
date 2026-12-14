@@ -19,7 +19,7 @@
  */
 
 /*
- * clap_raw_test.c: the raw CLAP open of src/omx_clap_raw.h against the fixtures of this tree.
+ * clap_raw_test.c: the raw CLAP open of include/omx-clap/raw.h against the fixtures of this tree.
  *
  *   make test-raw
  *
@@ -27,7 +27,7 @@
  * (tests/fault-2.clap). The fake reads the host's preset-load extension when it is created and
  * reports it as parameter 3, so the null host's absent extensions are read back from the plugin.
  */
-#include "../src/omx_clap_raw.h"
+#include <omx-clap/raw.h>
 #include "test_util.h"
 
 static double param(const clap_plugin_t *plugin, clap_id id)

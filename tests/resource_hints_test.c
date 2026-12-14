@@ -33,8 +33,8 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 
-#include "../src/clap_host.h"
-#include <omxcontract/omx_vocabulary.h>
+#include <omx-clap/host.h>
+#include <omx_vocabulary.h>
 #include "test_util.h"
 
 #define EXT_ID          "org.omx-clap-host.test.ext"

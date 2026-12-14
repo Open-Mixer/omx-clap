@@ -33,11 +33,11 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-#include <omxdsp/omxdsp_definitions.h>
-#include "../src/clap_host.h"
+#include <omx-dsp/definitions.h>
+#include <omx-clap/host.h>
 #include "../src/layout_pin.h"
-#include "../src/omx_param_units.h"
-#include "../src/omx_param_unit_ids.h"
+#include <omx-clap/param_units.h>
+#include <omx-clap/param_unit_ids.h>
 #include "test_util.h"
 
 #define PLUGIN_ID       "org.openmixer.delay"

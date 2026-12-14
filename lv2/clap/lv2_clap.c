@@ -21,7 +21,7 @@
 /*
 ************************************************************************************************************************
 *
-* The LV2 to CLAP shim of libomx-clap-lv2 (see omx_clap_lv2.h): the entry and the factory of a bundle, and a
+* The LV2 to CLAP shim of libomx-clap-lv2 (see omx-clap/lv2.h): the entry and the factory of a bundle, and a
 * clap_plugin_t over one lv2/core instance. Everything LV2 is lv2/core's; this unit maps it.
 *
 *   create_plugin   the URI found in THIS bundle, its ports and required features read, refused before any binary is
@@ -89,13 +89,13 @@
 #include <clap/factory/preset-discovery.h>
 #include <clap/ext/note-ports.h>
 
-#include "clap_host_limits.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "lv2_core.h"
-#include "omx_clap_midi.h"
-#include "abi_guard.h"
-#include "omx_clap_lv2.h"
-#include "omx_clap_ext.h"
+#include <omx-clap/midi.h>
+#include <omx-clap/abi_guard.h>
+#include <omx-clap/lv2.h>
+#include <omx-clap/ext.h>
 // the contract's canonical serialisation and fingerprint, the library's own (internal, header-only); the face uses a few
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -933,7 +933,7 @@ static void midi_out_event(struct shim *s, int64_t frame, const uint8_t *data, u
 ************************************************************************************************************************
 */
 
-/* the console's code of an LV2 unit, by its local name: LV2's 24 units are codes 1 to 24 (omx_clap_ext.h); 0 for none */
+/* the console's code of an LV2 unit, by its local name: LV2's 24 units are codes 1 to 24 (omx-clap/ext.h); 0 for none */
 static uint32_t unit_code(const char *name)
 {
 #define UNIT_ROW(code, word) { code, word },

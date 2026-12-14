@@ -48,9 +48,9 @@
 #include <clap/clap.h>
 #include <plugin-db/pin.h>
 
-#include "abi_guard.h"
-#include "clap_host_limits.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/abi_guard.h>
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 
 /*

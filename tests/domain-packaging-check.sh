@@ -7,12 +7,12 @@
 #     line of its own for it;
 #   - the data package omx-clap-contract lists it: the rpm as %{omx_contract_dir}/scan/, the deb as
 #     usr/share/omx-contract/contract.d/scan, and neither package lists the domain anywhere else;
-#   - the reader, omx-clap-host (it ships omx-clap-scan), requires the loader (libomx-domain, libomx-domain0) and the data package, and
-#     the source builds with the loader's headers (libomx-domain-devel, libomx-domain-dev), by name: no version floor (owner ruling 2026-11-24).
+#   - the reader, omx-clap-host (it ships omx-clap-scan), requires the loader (libomx-contract-domain, libomx-contract-domain0) and the data package, and
+#     the source builds with the loader's headers (libomx-contract-domain-devel, libomx-contract-domain-dev), by name: no version floor (owner ruling 2026-11-24).
 # usage: tests/domain-packaging-check.sh
 set -eu
 fail() { echo "domain-packaging-check: $1" >&2; exit 1; }
-spec=packaging/omx-clap-host.spec
+spec=packaging/omx-clap.spec
 # the installer, in make install-contract
 grep -Eq '(install-contract-dir\.sh|\$\(INSTALL_CONTRACT_DIR\)) +--domain +contract\.d/scan +[^ ]+ +(\$\(CORE\)|omx-clap)$' Makefile || fail "Makefile: install-contract does not call the installer's --domain mode for contract.d/scan as omx-clap"
 ! grep -En '^[[:space:]]*install .*contract\.d/scan' Makefile || fail "Makefile: a hand-written install line for contract.d/scan (the installer's domain mode installs it)"
@@ -35,11 +35,11 @@ for dom in host hosting-verb plugin-hostd-protocol; do
 ! grep -q "contract.d/$dom\$" debian/omx-clap-contract.install || fail "debian/omx-clap-contract.install lists plugin-hostd-protocol's domain $dom"
 done
 # the reader requires the loader and the data package, by name (no floor: tests/no_floors_check.py)
-grep -qx 'BuildRequires: libomx-domain-devel' "$spec" || fail "$spec: no BuildRequires: libomx-domain-devel"
+grep -qx 'BuildRequires: libomx-contract-domain-devel' "$spec" || fail "$spec: no BuildRequires: libomx-contract-domain-devel"
 host=$(awk '/^%description$/{exit} {print}' "$spec")
-printf '%s\n' "$host" | grep -qx 'Requires: libomx-domain' || fail "$spec: omx-clap-host does not require libomx-domain"
+printf '%s\n' "$host" | grep -qx 'Requires: libomx-contract-domain' || fail "$spec: omx-clap-host does not require libomx-contract-domain"
 printf '%s\n' "$host" | grep -qx 'Requires: omx-clap-contract = %{version}-%{release}' || fail "$spec: omx-clap-host does not require omx-clap-contract at its own version"
-grep -Eq '^Build-Depends:.*[ ,]libomx-domain-dev(,|$)' debian/control || fail "debian/control: no Build-Depends libomx-domain-dev"
-awk '/^Package: omx-clap-host$/{f=1;next} /^Package:/{f=0} f' debian/control | grep -Eq '^Depends:.*(^|[ ,])libomx-domain0(,|$)' || fail "debian/control: omx-clap-host does not depend on libomx-domain0"
+grep -Eq '^Build-Depends:.*[ ,]libomx-contract-domain-dev(,|$)' debian/control || fail "debian/control: no Build-Depends libomx-contract-domain-dev"
+awk '/^Package: omx-clap-host$/{f=1;next} /^Package:/{f=0} f' debian/control | grep -Eq '^Depends:.*(^|[ ,])libomx-contract-domain0(,|$)' || fail "debian/control: omx-clap-host does not depend on libomx-contract-domain0"
 awk '/^Package: omx-clap-host$/{f=1;next} /^Package:/{f=0} f' debian/control | grep -Eq '^Depends:.*omx-clap-contract \(= \$\{source:Version\}\)' || fail "debian/control: omx-clap-host does not depend on omx-clap-contract at its own version"
 echo "domain-packaging-check: ok"

@@ -49,7 +49,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "thread_pool.h"
 
 
@@ -158,7 +158,7 @@ static void futex_wake(_Atomic uint32_t *word, int count)
 }
 
 /* one task: on a helper, timed and counted as the helper's, with the helper on the instance's audio role for it.
-   omx-rt-gate's view (make test-rt-gate defines OMX_RT_GATE_VIEW; never a build): the plugin's exec called through its
+   omx-dsp-rt-gate's view (make test-rt-gate defines OMX_RT_GATE_VIEW; never a build): the plugin's exec called through its
    field, so the gate judges it by the role clap.abi declares for clap_plugin_thread_pool.exec (audio, the plugin's own
    boundary). The build calls it through OMX_ABI_VCALL, whose trampoline omx_abi_call6 (src/abi_guard.S) the gate
    cannot read: it saves the callee-saved registers, makes the one call, compares and restores them and counts, with

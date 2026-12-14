@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 /*
- * lv2_fault_trap_test: the in-process stage's fault trap (src/fault_trap.h, omx-clap-core#319) against omx-fault.lv2,
+ * lv2_fault_trap_test: the in-process stage's fault trap (include/omx-clap/fault_trap.h, omx-clap#319) against omx-fault.lv2,
  * a -20 dB stereo pad whose run() faults on demand, hosted as the console hosts an in-process LV2: the adapter's CLAP
  * entry, a libomx-clap instance, its stage run on this thread (omx_clap_host_run).
  *
@@ -31,9 +31,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "clap_host.h"
-#include "fault_trap.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/host.h>
+#include <omx-clap/fault_trap.h>
+#include <omx-clap/lv2.h>
 #include "lv2_fault.h"
 
 #define RATE            48000.0

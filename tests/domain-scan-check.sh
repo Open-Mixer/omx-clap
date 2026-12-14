@@ -60,7 +60,7 @@ fi
 [ -f src/scan_codes.h ] || fail "src/scan_codes.h is absent (step 2)"
 mkdir "$work/render"
 $tool render --target c --package scan --contract-dir "$work/dir" --out "$work/render" >/dev/null
-cmp src/scan_codes.h "$work/render/scan_codes.h" || fail "src/scan_codes.h is not the render of contract.d/scan"
+cmp src/scan_codes.h "$work/render/omx-clap/scan_codes.h" || fail "src/scan_codes.h is not the render of contract.d/scan"
 grep -qx '#define OMX_SCAN_FIELD_SCOPES_METER 13u' src/scan_codes.h || fail "the codes header lacks the meter word at 13"
 grep -qx '#define OMX_SCAN_FIELD_SCOPES_COUNT 14u' src/scan_codes.h || fail "the codes header does not count 14 scopes"
 ! grep -q 'OMX_SCAN_DOCUMENTS' src/scan_codes.h || fail "the codes header holds SCAN_DOCUMENTS, which no C switches on"

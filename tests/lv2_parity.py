@@ -12,7 +12,7 @@ same cycles of one deterministic input, the outputs compared.
 
 probe   reads a coverage table (one row per URI, the column bucket = both for a plugin both hosts add, and
         the layout columns), or takes --uris as added by both, and lilv's view of each plugin, refuses the layouts this
-        runner does not feed (more than two audio inputs, a CV port: omx-clap-core#92), and writes
+        runner does not feed (more than two audio inputs, a CV port: omx-clap#92), and writes
         plugins.tsv (the set, or a stratified sample of it) and skipped.tsv.
 run     per rate, one private PipeWire in its own user, net, pid and mount namespace (with an empty tmpfs over the
         user's runtime dir, so the live PipeWire's socket is not there to reach), whose only driver is
@@ -32,7 +32,7 @@ classify maps each measurement to a class and a cause (the rules below, a pure f
 report  writes summary.md: counts per class and rate, the causes of DIFFERS with example plugins, the
         latencies the hosts disagree on, CPU, and the time the run took with the estimate for the full set.
 
---properties <tsv> (omx-clap-core#15, adapter spec §10.3/§10.4): per row a URI, a property's symbol, its URI, a value
+--properties <tsv> (omx-clap#15, adapter spec §10.3/§10.4): per row a URI, a property's symbol, its URI, a value
         (one quoted-escaped word) and the dB the plugin must then play at against its unset self. The second instance of
         each host is given it after the add, mod-host by patch_set with the URI, omx-clap-host by property_set with the
         symbol; the first stays unset. Such a plugin's record is classified on that alone: PROPERTY-SAME when each host's
@@ -433,10 +433,10 @@ def plan(rows, facts):
                  presets=f.get('presets', int('programs#' in r.get('ext_data', ''))),
                  latency_port=f.get('latency_port', ''), sidechains=f.get('sidechains', ''), name=f.get('name', ''))
         if e['audio_in'] > 2 or (f.get('sidechains') or 0) > 0:
-            e['cause'] = f"omx-clap-core#92: {e['audio_in']} audio inputs, {f.get('sidechains') or 0} sidechain"
+            e['cause'] = f"omx-clap#92: {e['audio_in']} audio inputs, {f.get('sidechains') or 0} sidechain"
             skipped.append(e)
         elif e['cv'] > 0:
-            e['cause'] = f"omx-clap-core#92: {e['cv']} CV ports"
+            e['cause'] = f"omx-clap#92: {e['cv']} CV ports"
             skipped.append(e)
         else:
             keep.append(e)
@@ -1075,7 +1075,7 @@ def report_text(rows, skipped, meta):
         b = cov['buckets']
         L += ['', '## The denominator', '',
               f"Of the {cov['total']}-row coverage table: {b.get('both', 0)} both hosts add ({cov['run']} in the set run here, "
-              f"{cov['skipped_92']} skipped under omx-clap-core#92: more than two audio inputs, a sidechain or CV ports); "
+              f"{cov['skipped_92']} skipped under omx-clap#92: more than two audio inputs, a sidechain or CV ports); "
               f"{b.get('modhost-only', 0)} mod-host only (the adapter refuses them: no parity possible, each a gap for "
               f"removing mod-host); {b.get('neither', 0)} neither; {b.get('adapter-only', 0)} the adapter only. "
               f"**{cov['no_parity']} of the {cov['mod_host_hosts']} plugins mod-host hosts have no parity measurement** "
@@ -1098,7 +1098,7 @@ def report_text(rows, skipped, meta):
         for st in strata:
             L.append(f'| {st} | ' + ' | '.join(str(sum(1 for r in rows if r.get('stratum') == st and r['class'] == c)) for c in cls_here) + ' |')
     if not cov:
-        L += ['', f'Plugins: {len(uris)}. Skipped before the run (omx-clap-core#92, more than two audio inputs, a '
+        L += ['', f'Plugins: {len(uris)}. Skipped before the run (omx-clap#92, more than two audio inputs, a '
               f'sidechain or CV ports): {len(skipped)}. No coverage table: the denominator is not known.']
     def table(cls, title):
         sel = [r for r in rows if r['class'] == cls]

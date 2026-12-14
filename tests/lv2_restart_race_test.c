@@ -40,9 +40,9 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "cycle_gate.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/lv2.h>
 
 #define BLOCK       64u
 #define SAMPLE_RATE 48000.0

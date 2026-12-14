@@ -21,7 +21,7 @@
 /* The CPU idle hold, the library's and internal (#296): one descriptor on /dev/cpu_dma_latency for the whole process,
  * opened at the configured target when the first instance activates and closed when the last deactivates. The kernel
  * drops the request with the descriptor, so a crash restores the machine's default with no cleanup. The public calls
- * are clap_host.h's omx_clap_host_idle_hold_set and omx_clap_host_idle_hold; these are the core's own. */
+ * are omx-clap/host.h's omx_clap_host_idle_hold_set and omx_clap_host_idle_hold; these are the core's own. */
 
 #ifndef IDLE_HOLD_H
 #define IDLE_HOLD_H

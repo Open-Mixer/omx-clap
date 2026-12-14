@@ -142,7 +142,7 @@ export declare const HOSTING_FEATURES_CODES: {
   };
   readonly featuresPortsUnreadable: {
     readonly code: "hosting.features.ports-unreadable";
-    readonly doc: "the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap-core#255)";
+    readonly doc: "the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap#255)";
     readonly text: {
       readonly en: "This plugin declares ports its reader cannot read, so none of them reach the host. The fault is in the plugin’s own bundle, not in this host.";
     };

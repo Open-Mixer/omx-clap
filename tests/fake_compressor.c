@@ -44,7 +44,7 @@
 #include <clap/clap.h>
 #include <clap/ext/draft/gain-adjustment-metering.h>
 
-#include "clap_meters.h"
+#include <omx-clap/meters.h>
 
 #define ID_COMPRESSOR   "org.omx-clap-host.test.compressor"
 #define ID_STD          "org.omx-clap-host.test.compressor-std"

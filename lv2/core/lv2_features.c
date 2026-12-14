@@ -26,7 +26,7 @@
 * the worker schedule an instance is handed are its own structures over that table (lv2_instance.c), so a call names the
 * instance it came from.
 *
-* The feature options (omx_lv2_features.h) decide, within the configured list, which features an instance is offered,
+* The feature options (omx-clap/lv2_features.h) decide, within the configured list, which features an instance is offered,
 * whether a plugin requiring one that is not offered is refused, the buf-size declarations and block lengths reported,
 * and where log:log lines go. The same array builder serves a host of its own through omx_lv2_features_build.
 *
@@ -1020,7 +1020,7 @@ int lv2_log_emit(const struct omx_lv2_feature_options *o, LV2_URID type, const c
 
 /*
 ************************************************************************************************************************
-*           GLOBAL FUNCTIONS: THE PROVIDER OF A HOST OF ITS OWN (omx_lv2_features.h)
+*           GLOBAL FUNCTIONS: THE PROVIDER OF A HOST OF ITS OWN (omx-clap/lv2_features.h)
 ************************************************************************************************************************
 */
 

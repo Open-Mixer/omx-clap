@@ -58,7 +58,7 @@
 <http://home.gna.org/lv2dynparam/rtmempool/v1>
     a lv2:Feature .
 
-# the twin that requires the pool under lv2dynparam's URI, as zynadd does (omx-clap-core#265)
+# the twin that requires the pool under lv2dynparam's URI, as zynadd does (omx-clap#265)
 <urn:openmixer:test:feature-probe#needs-rtmempool>
     a lv2:Plugin , lv2:UtilityPlugin ;
     doap:name "openmixer feature probe (requires the rtmempool, deprecated URI)" ;

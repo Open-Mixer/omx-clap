@@ -165,7 +165,7 @@ jobs:
           devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
           devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
       - name: omx-contract
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec && dnf install -y --setopt=install_weak_deps=False omx-contract
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec && dnf install -y --setopt=install_weak_deps=False omx-contract
       # an ordinary run builds against the channel: name where each omx package came from, refuse one from staging
       # (plugin-hostd-protocol#27: a stale staged contract package outranked the channel)
       # a pull request into devel, or a dispatch off main, builds against the staging channel (devel -> staging -> prod,
@@ -193,10 +193,10 @@ jobs:
           git fetch --no-tags origin devel:refs/remotes/origin/devel
           make contract-ratchet
 
-      # libomx-domain ships omx-domain, the loader's command: make test-domain opens the installed hosting domain with it;
+      # libomx-contract-domain ships omx-domain, the loader's command: make test-domain opens the installed hosting domain with it;
       # check-domain holds contract.d/hosting/hosting.json, the one home of the hosting codes: domain check, fmt, validate, every code documented
-      - name: libomx-domain
-        run: dnf install -y --setopt=install_weak_deps=False libomx-domain
+      - name: libomx-contract-domain
+        run: dnf install -y --setopt=install_weak_deps=False libomx-contract-domain
       - name: make check-domain
         run: make check-domain OMX_CONTRACT_DIR=/usr/lib/omx-contract
       - name: make test-domain
@@ -210,7 +210,7 @@ jobs:
           name: omx-clap-host
           base: omx-clap-contract
           owner: omx-clap
-          spec: packaging/omx-clap-host.spec
+          spec: packaging/omx-clap.spec
           # data/ and the codes whose translations catalogs/ holds (reply.host.* are plugin-hostd-protocol's since ruling R5)
           gate: make --no-print-directory catalog-gate
 
@@ -304,13 +304,13 @@ jobs:
       - name: Install omx-dsp-devel, omx-contract-devel, plugin-hostd-protocol-devel, and mod-host from the OpenMixer channel
         run: |
           set -euo pipefail
-          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
           # omx-contract, the command: its reader rebuilds a domain's items for tests/host_verbs_check.py (node)
           # python3-plugin-hostd-client: the protocol's Python client, which tests/host_verbs_check.py and the parity
           # harness import
           dnf install -y --setopt=install_weak_deps=False cjson-devel mod-host omx-contract python3-plugin-hostd-client
           pkg-config --exists plugin-hostd-protocol
-          pkg-config --exists omxdsp
+          pkg-config --exists omx-dsp
           pkg-config --exists omx-contract
           command -v mod-host
 
@@ -320,7 +320,7 @@ jobs:
         run: make fuzz-corpus-check FUZZ_CC=gcc
 
       - name: Install plugin-db's header, which the build reads
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
 
       - name: Build
         run: make
@@ -339,7 +339,7 @@ jobs:
       - name: The devel package's fixtures build out of tree
         run: make test-fixtures-install
 
-      # the relaxed-ordering copy of clap_stage.h compiles beside the headers it includes (#165)
+      # the relaxed-ordering copy of omx-clap/stage.h compiles beside the headers it includes (#165)
       - name: The stage bench builds and runs
         run: make bench-stage
 
@@ -371,8 +371,8 @@ jobs:
             echo "::warning::the namespace tests SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
           fi
 
-      # org.openmixer.panel-description/1 as omx_clap_ext.h declares it: sizes and offsets pinned here (#337, #117)
-      - name: The panel description's structures are the layout omx_clap_ext.h declares
+      # org.openmixer.panel-description/1 as omx-clap/ext.h declares it: sizes and offsets pinned here (#337, #117)
+      - name: The panel description's structures are the layout omx-clap/ext.h declares
         run: make test-panel-abi
 
       # the chain's cycles on a thread of their own while the control thread changes it, under ThreadSanitizer (#311)
@@ -772,18 +772,18 @@ jobs:
       - name: Install omx-dsp-devel, omx-contract-devel, plugin-hostd-protocol-devel, and mod-host from the OpenMixer channel
         run: |
           set -euo pipefail
-          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
           # python3-plugin-hostd-client: the protocol's Python client, which the parity harness imports
           dnf install -y --setopt=install_weak_deps=False cjson-devel mod-host python3-plugin-hostd-client
           pkg-config --exists plugin-hostd-protocol
-          pkg-config --exists omxdsp
+          pkg-config --exists omx-dsp
           pkg-config --exists omx-contract
           command -v mod-host
 
       - uses: actions/checkout@v4
 
       - name: Install plugin-db's header, which the build reads
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
 
       - name: Build
         run: make
@@ -836,8 +836,8 @@ jobs:
       - name: Install omx-dsp-devel and omx-contract-devel from the OpenMixer channel
         run: |
           set -euo pipefail
-          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
-          pkg-config --exists omxdsp
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
+          pkg-config --exists omx-dsp
 
       # the parallel jobs from the job's CPU quota and the runner's declared CPUs, never the host's nproc
       - name: The parallel jobs this runner may run
@@ -902,14 +902,14 @@ jobs:
             grep -qx "plugin-hostd-protocol$(rpm --eval '%{_isa}')" requires.txt || grep -qx 'plugin-hostd-protocol' requires.txt
             ! grep -qE '^plugin-hostd-protocol[^ ]* [<>]' requires.txt
             grep -q 'libomx-clap.so.1' requires.txt
-            grep -q 'omx-clap-libs.* = ' requires.txt
+            grep -qE '^omx-clap(\([^)]*\))? = ' requires.txt
             # the window links libxcb, so the package requires it (#180)
             grep -q 'libxcb.so.1' requires.txt
           done
-          for rpm in rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm; do
+          for rpm in rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap.so.1' "/usr/lib*/libomx-clap.so.$(cat VERSION)" /usr/share/licenses/omx-clap-libs/COPYING /usr/share/doc/omx-clap-libs/README.md \
+            printf '%s\n' '/usr/lib*/libomx-clap.so.1' "/usr/lib*/libomx-clap.so.$(cat VERSION)" /usr/share/licenses/omx-clap/COPYING /usr/share/doc/omx-clap/README.md \
               /usr/share/omx-clap/ts/omx-clap-hosting.js /usr/share/omx-clap/ts/omx-clap-hosting.d.ts \
               /usr/share/omx-clap/ts/omx-clap-hosting-codes.js /usr/share/omx-clap/ts/omx-clap-hosting-codes.d.ts \
               /usr/share/omx-clap/ts/omx-clap-vocabulary.js /usr/share/omx-clap/ts/omx-clap-vocabulary.d.ts | sort > expected.txt
@@ -921,9 +921,9 @@ jobs:
           for rpm in rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap.so' '/usr/lib*/pkgconfig/omx-clap.pc' /usr/include/omx-clap-host/clap_host.h \
-              /usr/include/omx-clap-host/clap_host_limits.h /usr/include/omx-clap-host/omx_clap_vocabulary.h /usr/include/omx-clap-host/omx_param_units.h /usr/include/omx-clap-host/omx_param_unit_ids.h /usr/include/omx-clap-host/omx_param_scales.h /usr/include/omx-clap-host/hosted_stage_limits.h /usr/include/omx-clap-host/clap_stage.h /usr/include/omx-clap-host/hosted_stage.h \
-              /usr/include/omx-clap-host/clap_host_extensions.h /usr/include/omx-clap-host/omx_clap_ext.h /usr/include/omx-clap-host/omx_msgring.h /usr/include/omx-clap-host/clap_meters.h /usr/include/omx-clap-host/omx_clap_raw.h /usr/include/omx-clap-host/omx_clap_midi.h /usr/include/omx-clap-host/clap_chain.h /usr/include/omx-clap-host/abi_guard.h /usr/include/omx-clap-host/fault_trap.h \
+            printf '%s\n' '/usr/lib*/libomx-clap.so' '/usr/lib*/pkgconfig/omx-clap.pc' /usr/include/omx-clap/host.h \
+              /usr/include/omx-clap/host_limits.h /usr/include/omx-clap/vocabulary.h /usr/include/omx-clap/param_units.h /usr/include/omx-clap/param_unit_ids.h /usr/include/omx-clap/param_scales.h /usr/include/omx-clap/hosted_stage_limits.h /usr/include/omx-clap/stage.h /usr/include/omx-clap/hosted_stage.h \
+              /usr/include/omx-clap/host_extensions.h /usr/include/omx-clap/ext.h /usr/include/omx-clap/msgring.h /usr/include/omx-clap/meters.h /usr/include/omx-clap/raw.h /usr/include/omx-clap/midi.h /usr/include/omx-clap/chain.h /usr/include/omx-clap/abi_guard.h /usr/include/omx-clap/fault_trap.h \
               /usr/share/omx-clap/omx-clap.map \
               /usr/share/omx-clap/fixtures/fault_clap.c /usr/share/omx-clap/fixtures/fixtures.mk /usr/share/omx-clap/fixtures/lv2_worker_gain.c \
               /usr/share/omx-clap/fixtures/lv2_worker_gain.h /usr/share/omx-clap/fixtures/omx-worker-gain.lv2/manifest.ttl \
@@ -948,8 +948,8 @@ jobs:
           done
           # every language the spec packs has its own RPM holding its catalog and nothing else: the Catalan catalog left
           # the contract package for omx-clap-host-langpack-ca with the language packs (#30)
-          langs=$(sed -n 's/^%package langpack-//p' packaging/omx-clap-host.spec)
-          test -n "$langs" || { echo "::error::packaging/omx-clap-host.spec packs no language"; exit 1; }
+          langs=$(sed -n 's/^%package langpack-//p' packaging/omx-clap.spec)
+          test -n "$langs" || { echo "::error::packaging/omx-clap.spec packs no language"; exit 1; }
           for lang in $langs; do
             set -- rpms/omx-clap-host-langpack-$lang-[0-9]*.noarch.rpm
             test -f "$1" || { echo "::error::no omx-clap-host-langpack-$lang RPM"; exit 1; }
@@ -957,15 +957,15 @@ jobs:
             echo /usr/share/omx-clap/catalogs/$lang.json > expected.txt
             diff -u expected.txt files.txt
           done
-          for pkg in omx-clap-libs omx-clap-devel; do
+          for pkg in omx-clap omx-clap-devel; do
             rpm -qp --requires rpms/$pkg-[0-9]*.${{ matrix.cell.arch }}.rpm | tee requires.txt
             grep -qx "omx-clap-contract = $(cat VERSION)-.*" requires.txt
           done
           for rpm in rpms/omx-clap-lv2-devel-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap-lv2.a' '/usr/lib*/pkgconfig/omx-clap-lv2.pc' /usr/include/omx-clap-lv2/omx_clap_lv2.h \
-              /usr/include/omx-clap-lv2/omx_lv2_features.h /usr/include/omx-clap-lv2/abi_guard.h \
+            printf '%s\n' '/usr/lib*/libomx-clap-lv2.a' '/usr/lib*/pkgconfig/omx-clap-lv2.pc' /usr/include/omx-clap/lv2.h \
+              /usr/include/omx-clap/lv2_features.h \
               /usr/share/licenses/omx-clap-lv2-devel/COPYING /usr/share/doc/omx-clap-lv2-devel/README.md | sort > expected.txt
             diff -u <(sed 's,/usr/lib64/,/usr/lib*/,' files.txt) expected.txt
             rpm -qp --provides "$rpm" | tee provides.txt
@@ -988,7 +988,7 @@ jobs:
             grep -q '^omx-clap-host' requires.txt
           done
           ls rpms/omx-clap-lv2-devel-[0-9]*.${{ matrix.cell.arch }}.rpm
-          ls rpms/omx-clap-host-*.src.rpm
+          ls rpms/omx-clap-[0-9]*.src.rpm
 
       # a program outside this tree, built against the installed development package and run on the installed library
       - name: A consumer builds against omx-clap-devel and runs on omx-clap
@@ -1004,7 +1004,7 @@ jobs:
             done
             return 1
           }
-          dnf_retry --setopt=install_weak_deps=False rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm \
+          dnf_retry --setopt=install_weak_deps=False rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm \
             rpms/omx-clap-contract-[0-9]*.noarch.rpm
           make tests/fake.clap tests/fake_synth.clap tests/fault-1.clap
           pkg-config --modversion omx-clap | tee v.txt
@@ -1041,7 +1041,7 @@ jobs:
           # python3-plugin-hostd-client: the protocol's Python client, which tests/host_verbs_check.py imports
           dnf install -y --setopt=install_weak_deps=False plugin-db-devel plugin-hostd-protocol-devel python3-plugin-hostd-client
           scheme=$(printf '#include <plugin-db/pin.h>\nPHD_PIN_LAYOUT_SCHEME\n' | gcc $(pkg-config --cflags plugin-db) -E -P - | tail -n 1 | tr -d '"')
-          header=$(pkg-config --variable=includedir plugin-hostd-protocol)/plugin-hostd-protocol/plugin-hostd/plugin_hostd_protocol_host_verbs.h
+          header=$(pkg-config --variable=includedir plugin-hostd-protocol)/plugin-hostd-protocol/plugin-hostd-protocol/verbs.h
           test -f "$header"
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             OMX_CONTRACT_PATH=/usr/share/omx-contract/contract.d OMX_CLAP_HOST=/usr/bin/omx-clap-host PHD_PIN_LAYOUT_SCHEME=$scheme HOST_VERBS_HEADER=$header \
@@ -1079,7 +1079,7 @@ jobs:
       - uses: Open-Mixer/.github/.github/actions/install-clean@openmixer-v1
         with:
           rpms: |
-            rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm
+            rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm
             rpms/omx-clap-contract-[0-9]*.noarch.rpm
             rpms/omx-clap-host-[0-9]*.${{ matrix.cell.arch }}.rpm
 
@@ -1122,7 +1122,7 @@ jobs:
           name: omx-clap-host-ci-rpms-fc${{ matrix.cell.fedora }}-${{ matrix.cell.arch }}
           path: |
             rpms/omx-clap-host-[0-9]*.rpm
-            rpms/omx-clap-libs-[0-9]*.rpm
+            rpms/omx-clap-[0-9]*.rpm
             rpms/omx-clap-devel-[0-9]*.rpm
             rpms/omx-clap-contract-[0-9]*.rpm
             rpms/omx-clap-lv2-devel-[0-9]*.rpm
@@ -1170,12 +1170,12 @@ jobs:
       - uses: Open-Mixer/.github/.github/actions/build-deb@openmixer-v1
 
       # the protocol library, omx-contract's data, the protocol's contract (plugin-hostd-protocol-contract, which
-      # omx-clap-contract depends on since ruling R5, with the omx-contract it depends on) and its domain loader (libomx-domain0, which the host links) the
+      # omx-clap-contract depends on since ruling R5, with the omx-contract it depends on) and its domain loader (libomx-contract-domain0, which the host links) the
       # package depends on, from the channel, for the smoke test's container, which has only the distribution
       - name: Fetch libplugin-hostd-protocol0 for the smoke test
         run: |
           set -euo pipefail
-          mkdir -p proto-debs && cd proto-debs && apt-get download libplugin-hostd-protocol0 omx-contract-data omx-contract plugin-hostd-protocol-contract libomx-domain0
+          mkdir -p proto-debs && cd proto-debs && apt-get download libplugin-hostd-protocol0 omx-contract-data omx-contract plugin-hostd-protocol-contract libomx-contract-domain0
 
       # what the smoke test runs the installed package against, built here for the architecture
       - name: Build the smoke test fixtures
@@ -1217,11 +1217,11 @@ jobs:
           for deb in debs/libomx-clap1_*.deb debs/libomx-clap-dev_*.deb; do
             dpkg -I "$deb" | grep -E '^ Depends:.*omx-clap-contract \(= '
           done
-          grep -qx /usr/include/omx-clap-host/omx_clap_vocabulary.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/omx_param_units.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/omx_param_unit_ids.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/omx_param_scales.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/hosted_stage_limits.h dev-files.txt
+          grep -qx /usr/include/omx-clap/vocabulary.h dev-files.txt
+          grep -qx /usr/include/omx-clap/param_units.h dev-files.txt
+          grep -qx /usr/include/omx-clap/param_unit_ids.h dev-files.txt
+          grep -qx /usr/include/omx-clap/param_scales.h dev-files.txt
+          grep -qx /usr/include/omx-clap/hosted_stage_limits.h dev-files.txt
           # the hosting codes' TypeScript modules ship in the runtime package: a plugin-qualify-like consumer
           # reads them with no -dev installed, and the Debian file lists never name a path in both packages
           tsdir=$(pkg-config --variable=tsdir omx-clap)
@@ -1244,7 +1244,7 @@ jobs:
           dpkg -L libomx-clap-lv2-dev | tee lv2-files.txt
           grep -q '/libomx-clap-lv2\.a$' lv2-files.txt
           grep -q '/pkgconfig/omx-clap-lv2\.pc$' lv2-files.txt
-          grep -q '/usr/include/omx-clap-lv2/omx_clap_lv2\.h$' lv2-files.txt
+          grep -q '/usr/include/omx-clap/lv2\.h$' lv2-files.txt
           pkg-config --modversion omx-clap-lv2 | tee v.txt
           grep -qx "$(cat VERSION)" v.txt
           make build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
@@ -1277,7 +1277,7 @@ jobs:
             proto-debs/omx-contract-data_*.deb
             proto-debs/omx-contract_*.deb
             proto-debs/plugin-hostd-protocol-contract_*.deb
-            proto-debs/libomx-domain0_*.deb
+            proto-debs/libomx-contract-domain0_*.deb
             smoke
           if-no-files-found: error
           retention-days: 1
@@ -1306,15 +1306,15 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends ./debs/omx-clap-host_*.deb ./debs/libomx-clap1_*.deb ./debs/omx-clap-contract_*_all.deb \
+          apt-get install -y --no-install-recommends ./debs/omx-clap-host_*.deb ./debs/omx-clap_*.deb ./debs/libomx-clap1_*.deb ./debs/omx-clap-contract_*_all.deb \
             ./proto-debs/libplugin-hostd-protocol0_*.deb ./proto-debs/omx-contract-data_*.deb \
-            ./proto-debs/omx-contract_*.deb ./proto-debs/plugin-hostd-protocol-contract_*.deb ./proto-debs/libomx-domain0_*.deb
+            ./proto-debs/omx-contract_*.deb ./proto-debs/plugin-hostd-protocol-contract_*.deb ./proto-debs/libomx-contract-domain0_*.deb
           dpkg -s libplugin-hostd-protocol0 | grep '^Status: install ok installed'
           # the protocol's version relation is the one ${shlibs:Depends} generates from its library, none typed (owner ruling 2026-11-24)
           dpkg-deb -f debs/omx-clap-host_*.deb Depends | grep -qE 'libplugin-hostd-protocol0( \(>= [0-9.]+~?\))?(,|$)'
           ! dpkg-deb -f debs/omx-clap-host_*.deb Depends | grep -qF 'libplugin-hostd-protocol0 (<<'
           dpkg -s libomx-clap1 | grep '^Status: install ok installed'
-          dpkg -s libomx-domain0 | grep '^Status: install ok installed'
+          dpkg -s libomx-contract-domain0 | grep '^Status: install ok installed'
           # the contract directory's files come with the runtime library, no -dev installed
           dpkg -s omx-clap-contract | grep '^Status: install ok installed'
           test -s /usr/share/omx-contract/contract.d/omx-clap/omx-clap.json

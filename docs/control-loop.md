@@ -57,7 +57,7 @@ while its work does.
 | the xruns line's one-a-second limit | `xrun_report_due` | a deadline only while a count waits |
 | a plugin window (`window_idle`) | `show_external_ui` | the window's fd or deadline, only while one is shown |
 
-The wake from the audio thread. omx-dsp's `omx-rt-gate` (`tables/classes.tbl`) puts `sem_post` in the class `wake`:
+The wake from the audio thread. omx-dsp's `omx-dsp-rt-gate` (`tables/classes.tbl`) puts `sem_post` in the class `wake`:
 an atomic increment, and a futex wake only when a waiter sleeps. That class is green in a real-time root. So the
 audio thread posts one semaphore, and only on the step that makes work: a flag `wake_pending`, exchanged from 0 to 1.
 A semaphore cannot join a `poll`, so a waker thread blocks in `sem_wait`, writes the control loop's `eventfd`, and

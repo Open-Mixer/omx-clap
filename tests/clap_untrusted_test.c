@@ -22,9 +22,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/clap_host.h"
-#include "../src/clap_host_limits.h"
-#include "../src/hosted_stage_limits.h"
+#include <omx-clap/host.h>
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "../src/layout_pin.h"
 
 static int failures = 0;
@@ -184,7 +184,7 @@ static void count_is_capped(uint32_t n) {
 
 static void t_count_is_capped(void) {
   CHECK(CAP == 2048u, "the cap is 2048 (%u)", CAP);
-  CHECK(OMX_HOSTED_STAGE_PARAM_COUNT_MAX == CAP, "clap_host.h's OMX_HOSTED_STAGE_PARAM_COUNT_MAX is the same number");
+  CHECK(OMX_HOSTED_STAGE_PARAM_COUNT_MAX == CAP, "omx-clap/host.h's OMX_HOSTED_STAGE_PARAM_COUNT_MAX is the same number");
   count_is_capped(CAP);         /* exactly the cap: whole, nothing said */
   count_is_capped(CAP + 1u);    /* one past: capped */
   count_is_capped(10000000u);   /* far past: capped */

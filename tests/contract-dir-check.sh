@@ -45,18 +45,21 @@ $tool validate --contract-dir "$dir" --needs "omx-clap@>= $version" --catalogs c
 # link), found from this tree's root; the hosting codes' links among them, read through --with-domain
 $tool links --check --root . --contract-dir "$dir" $with --package omx-clap
 
-# the renders this tree commits, as <target>:<committed path>; the output's name is the committed file's
-committed='c:src/clap_host_limits.h c:src/hosted_stage_limits.h c:src/omx_clap_vocabulary.h c:src/omx_param_units.h c:src/omx_param_unit_ids.h c:src/omx_param_scales.h ts:ts/omx-clap-hosting.js ts:ts/omx-clap-hosting.d.ts ts:ts/omx-clap-hosting-codes.js ts:ts/omx-clap-hosting-codes.d.ts ts:ts/omx-clap-vocabulary.js ts:ts/omx-clap-vocabulary.d.ts'
+# the renders this tree commits, as <target>:<committed path>; a header's output is its include path (omx-contract's
+# docs/naming.md: include/omx-clap/<x>.h is the render's omx-clap/<x>.h), a module's its file name
+committed='c:include/omx-clap/host_limits.h c:include/omx-clap/hosted_stage_limits.h c:include/omx-clap/vocabulary.h c:include/omx-clap/param_units.h c:include/omx-clap/param_unit_ids.h c:include/omx-clap/param_scales.h ts:ts/omx-clap-hosting.js ts:ts/omx-clap-hosting.d.ts ts:ts/omx-clap-hosting-codes.js ts:ts/omx-clap-hosting-codes.d.ts ts:ts/omx-clap-vocabulary.js ts:ts/omx-clap-vocabulary.d.ts'
 
+# the name a committed file has in the render's output
+rel_of() { case $1 in c:include/*) echo "${1#c:include/}" ;; *) basename "${1#*:}" ;; esac; }
 bad=0
 for target in c ts; do
   rm -rf "$work/$target"
   $tool render --target "$target" --package omx-clap --out "$work/$target" --contract-dir "$dir" $with
-  for out in "$work/$target"/*; do
-    name=$(basename "$out")
+  for out in $(find "$work/$target" -type f | sort); do
+    name=${out#"$work/$target"/}
     path=
     for c in $committed; do
-      [ "${c%%:*}" = "$target" ] && [ "$(basename "${c#*:}")" = "$name" ] && path=${c#*:}
+      [ "${c%%:*}" = "$target" ] && [ "$(rel_of "$c")" = "$name" ] && path=${c#*:}
     done
     [ -n "$path" ] || { echo "contract-dir-check: the $target render writes $name, which this tree does not commit" >&2; bad=1; continue; }
     if ! cmp -s "$path" "$out"; then
@@ -67,7 +70,7 @@ for target in c ts; do
   done
 done
 for c in $committed; do
-  [ -f "$work/${c%%:*}/$(basename "${c#*:}")" ] || { echo "contract-dir-check: the ${c%%:*} render has no $(basename "${c#*:}")" >&2; bad=1; }
+  [ -f "$work/${c%%:*}/$(rel_of "$c")" ] || { echo "contract-dir-check: the ${c%%:*} render has no $(rel_of "$c")" >&2; bad=1; }
 done
 [ "$bad" -eq 0 ] || exit 1
 # the program hands the LV2 adapter the declared worker numbers, by name: every assignment of them in src/ reads

@@ -34,7 +34,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <plugin-hostd/protocol.h>
+#include <plugin-hostd-protocol/surface.h>
 
 /* the format word and the two versions a file may carry; any other is refused */
 #define PRESET_FORMAT_PREFIX  "org.openmixer.preset/"

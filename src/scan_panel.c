@@ -18,7 +18,7 @@
 #include <clap/ext/draft/mini-curve-display.h>
 
 #include "scan_panel.h"
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 /* the size of each table's structure */
 static const size_t g_row_size[SCAN_PANEL_TABLE_COUNT] = {
@@ -204,7 +204,7 @@ bool scan_panel_curve_missing(const omx_clap_panel_description_display_t *displa
     return display->source == OMX_PANEL_DISPLAY_SOURCES_CURVE && display->curve_index >= curves->n;
 }
 
-/* each code's word and enumerator, from omx_clap_ext.h's lists, which are omx-panel's X-macros: X(code, WORD). The word as
+/* each code's word and enumerator, from omx-clap/ext.h's lists, which are omx-panel's X-macros: X(code, WORD). The word as
  * a plugin writes it is the header's upper-case word in lower case, made once per code on first use (the scan is one thread) */
 #define TOKEN(code, id) [code] = #id,
 #define WORDS(list, fn)                                                                                             \

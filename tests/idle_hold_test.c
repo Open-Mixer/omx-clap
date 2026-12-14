@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#include "../src/clap_host.h"
+#include <omx-clap/host.h>
 #include "test_util.h"
 
 static char g_device[256];

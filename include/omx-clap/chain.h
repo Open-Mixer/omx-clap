@@ -58,7 +58,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 
 
 /*

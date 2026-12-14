@@ -29,7 +29,7 @@
 * reached from the audio thread.
 *
 * A plugin whose contract breaks one rule is uncontracted as a whole, never partly trusted, and the reason names the
-* rule (omx_clap_ext.h states the extension, the canonical serialisation and the rules):
+* rule (omx-clap/ext.h states the extension, the canonical serialisation and the rules):
 *   R1  every id clap.params lists has exactly one entry, the plugin's bypass included; no two entries share a symbol
 *   R2  a symbol matches the grammar; the unit and the scale are known codes; a log scale has positive bounds; a stepped
 *       scale has CLAP_PARAM_IS_STEPPED and step 1; a step is 0 or positive and finite; the bounds are finite
@@ -59,9 +59,9 @@
 #include <clap/clap.h>
 #include <openssl/evp.h>
 
-#include "omx_clap_ext.h"
-#include "omx_param_unit_ids.h"
-#include "abi_guard.h"
+#include <omx-clap/ext.h>
+#include <omx-clap/param_unit_ids.h>
+#include <omx-clap/abi_guard.h>
 
 
 /*

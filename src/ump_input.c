@@ -32,7 +32,7 @@
 #include <unistd.h>
 
 #include "ump_input.h"
-#include "clap_stage.h"
+#include <omx-clap/stage.h>
 
 #ifdef OMX_CLAP_HOST_ALSA
 

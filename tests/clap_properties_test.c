@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 /*
  * clap_properties_test.c: org.openmixer.properties/1 end to end through this host and the LV2 adapter (lv2-as-clap-adapter
- * spec §10.3, omx-clap-core#15), on omx-property-fixture.lv2: its atom:Path `gainfile` names a file holding a gain in dB,
+ * spec §10.3, omx-clap#15), on omx-property-fixture.lv2: its atom:Path `gainfile` names a file holding a gain in dB,
  * its atom:String `label` is free text.
  *
  *   count    the host answers the properties' event space, so the plugin presents both, with their kinds and flags
@@ -33,8 +33,8 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-#include "clap_host.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/host.h>
+#include <omx-clap/lv2.h>
 
 #define BLOCK 64u
 #define RATE 48000.0

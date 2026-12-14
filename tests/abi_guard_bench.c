@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-#include "../src/abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 #define FRAMES 256
 static float buf[FRAMES];

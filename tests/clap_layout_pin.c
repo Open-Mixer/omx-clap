@@ -29,7 +29,7 @@
 #include <string.h>
 
 #include "layout_pin.h"
-#include "omx_clap_raw.h"
+#include <omx-clap/raw.h>
 
 static void print_sink(void *ctx, const char *data, size_t size)
 {

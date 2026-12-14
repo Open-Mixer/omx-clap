@@ -45,7 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/clap_host.h"
+#include <omx-clap/host.h>
 #include "test_util.h"
 
 #define POOL_ID     "org.omx-clap-host.test.pool"

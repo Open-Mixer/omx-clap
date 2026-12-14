@@ -37,8 +37,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "host-errors.h"
-#include "hosted_stage_limits.h"
+#include <plugin-hostd-protocol/errors.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 
 /*

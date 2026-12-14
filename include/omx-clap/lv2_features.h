@@ -35,8 +35,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef OMX_LV2_FEATURES_H
-#define OMX_LV2_FEATURES_H
+#ifndef OMX_CLAP_LV2_FEATURES_H
+#define OMX_CLAP_LV2_FEATURES_H
 
 #include <stddef.h>
 #include <stdint.h>

@@ -46,10 +46,10 @@
 #include <unistd.h>
 
 #include <clap/ext/draft/mini-curve-display.h>
-#include <omxcontract/omx_json_write.h>
-#include <omxcontract/omx_vocabulary.h>
+#include <omx_json_write.h>
+#include <omx_vocabulary.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "layout_pin.h"
 #include "scan_fields.h"
 #include "scan_panel.h"

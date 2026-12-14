@@ -5,7 +5,7 @@
 # plugin-hostd builds on this repository, so this repository neither builds nor tests on plugin-hostd. What a pin needs
 # is plugin-db's, and the protocol and its client are plugin-hostd-protocol's. The tests behind plugin-hostd's daemon are
 # plugin-hostd's, run there against the installed host (a fetch of its tree here made the n20 wave's build order a
-# cycle, omx-clap-core#277). This holds:
+# cycle, omx-clap#277). This holds:
 #   the spec's BuildRequires and debian/control's Build-Depends name no plugin-hostd package,
 #   the Makefile asks pkg-config nothing of plugin-hostd and adds no plugin-hostd checkout's headers to a build,
 #   no source includes a header only plugin-hostd installs,
@@ -23,7 +23,7 @@ import tempfile
 
 # a plugin-hostd package, never plugin-hostd-protocol's
 PACKAGE = r"(?<![\w.-])plugin-hostd(?:-devel|-dev|-contract|-tests)?(?![\w.-])"
-# what plugin-hostd itself installs; plugin-hostd/protocol.h and the headers beside it are plugin-hostd-protocol's
+# what plugin-hostd itself installs; plugin-hostd-protocol/surface.h and the headers beside it are plugin-hostd-protocol's
 OWN_HEADERS = r'#\s*include\s*[<"]plugin-hostd/(?:pin|plugin_hostd_vocabulary)\.h[>"]'
 
 
@@ -132,9 +132,9 @@ def check(root):
 def self_test():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     arms = [
-        ("packaging/omx-clap-host.spec", "BuildRequires: gcc\n", "BuildRequires: gcc\nBuildRequires: pkgconfig(plugin-hostd) >= 0.5.0\n",
+        ("packaging/omx-clap.spec", "BuildRequires: gcc\n", "BuildRequires: gcc\nBuildRequires: pkgconfig(plugin-hostd) >= 0.5.0\n",
          "a pkgconfig BuildRequires"),
-        ("packaging/omx-clap-host.spec", "BuildRequires: gcc\n", "BuildRequires: gcc\nBuildRequires: plugin-hostd-devel\n",
+        ("packaging/omx-clap.spec", "BuildRequires: gcc\n", "BuildRequires: gcc\nBuildRequires: plugin-hostd-devel\n",
          "a package BuildRequires"),
         ("debian/control", "Build-Depends: debhelper-compat (= 13), ", "Build-Depends: debhelper-compat (= 13), plugin-hostd-dev (>= 0.5.0~), ",
          "a Build-Depends"),
@@ -160,7 +160,7 @@ def self_test():
         with tempfile.TemporaryDirectory() as tmp:
             for d in ("packaging", "debian", "src", ".github/workflows", "tests"):
                 os.makedirs(os.path.join(tmp, d))
-            for f in ("packaging/omx-clap-host.spec", "debian/control", "Makefile", "src/layout_pin.h", ".github/workflows/ci.yml",
+            for f in ("packaging/omx-clap.spec", "debian/control", "Makefile", "src/layout_pin.h", ".github/workflows/ci.yml",
                       "tests/jack_e2e.sh"):
                 shutil.copy(os.path.join(here, f), os.path.join(tmp, f))
             path = os.path.join(tmp, rel)

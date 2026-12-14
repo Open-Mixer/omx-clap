@@ -22,14 +22,14 @@
  * @brief The raw CLAP open: dlopen, clap_entry, the plugin factory and a host that offers nothing. */
 
 /*
- * omx_clap_raw.h: the bare sequence a probe, a qualifier or an oracle runs to reach a plugin, and
+ * omx-clap/raw.h: the bare sequence a probe, a qualifier or an oracle runs to reach a plugin, and
  * nothing more. dlopen the file, take `clap_entry`, check its CLAP version, init it, take the
  * plugin factory; create a plugin against a host whose every extension is absent and whose every
  * request is ignored, and init it.
  *
  * RAW BY CONSTRUCTION. No guard page, no warm-up, no clamp, no thread check, no timeout: a program
  * that judges a plugin must see what the plugin does on its own. A program that hosts plugins for
- * audio uses clap_host.h instead.
+ * audio uses omx-clap/host.h instead.
  *
  * Header only and inline: the library exports nothing for it and links nothing for it. The caller
  * links -ldl where its libc still needs it.

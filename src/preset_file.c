@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <omxcontract/omx_json_write.h>
+#include <omx_json_write.h>
 
 #include "preset_file.h"
 

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 /*
- * omx-fault.lv2 (lv2_fault.c): the in-process fault trap's positive control (#319, src/fault_trap.h). A -20 dB stereo
+ * omx-fault.lv2 (lv2_fault.c): the in-process fault trap's positive control (#319, include/omx-clap/fault_trap.h). A -20 dB stereo
  * pad whose run() faults on demand: its `fault` control port names the fault its next run() makes.
  */
 #ifndef LV2_FAULT_H

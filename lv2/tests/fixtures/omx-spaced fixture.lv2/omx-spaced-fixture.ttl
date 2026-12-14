@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-# omx-clap-core#16: a minimal plugin, mono in/out, in a bundle directory whose name holds a space.
+# omx-clap#16: a minimal plugin, mono in/out, in a bundle directory whose name holds a space.
 @prefix doap: <http://usefulinc.com/ns/doap#> .
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
 

@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../src/clap_chain.h"
+#include <omx-clap/chain.h>
 
 #define CH       2u
 #define MEMBERS  8u

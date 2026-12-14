@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> -->
 # The chain object of libomx-clap
 
-`clap_chain.h` installs beside `clap_host.h` under `include/omx-clap-host/`: an ordered list of stages that one audio
+`omx-clap/chain.h` installs beside `omx-clap/host.h` under `include/omx-clap/`: an ordered list of stages that one audio
 cycle runs in order, each stage's output the next one's input, in the caller's own thread. It is the mechanics measured in
 [One JACK client for a chain](https://openmixer.org/notes/one-jack-client-for-a-chain) moved into the library, so omx-clap-host (below), an
 engine's in-process path and plugin-hostd run one implementation.
@@ -203,7 +203,7 @@ and freed by the library. The functions are in the version node `OMX_CLAP_CORE_0
 - the cycles on a thread of their own while the control thread bypasses, adds and removes members hundreds of times:
   every block is one whole walk, never part of the old one and part of the new.
 
-The cycle's code (`pass_dry`, `omx_clap_chain_process`) is omx-rt-gate's to judge (`make test-rt-gate`).
+The cycle's code (`pass_dry`, `omx_clap_chain_process`) is omx-dsp-rt-gate's to judge (`make test-rt-gate`).
 `make test-chain-sabotage` (`tests/chain_sabotage.sh`, in CI) breaks each guard in a copy of the tree and
 sees the test red on the check that names it: a bypassed member left in the walk, a bypassed member's latency counted,
 the sum replaced by the last member's, a change never told, a removal that does not publish the walk again, the long

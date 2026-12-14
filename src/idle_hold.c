@@ -31,7 +31,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "idle_hold.h"
 
 

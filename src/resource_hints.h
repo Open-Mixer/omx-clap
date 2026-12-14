@@ -29,8 +29,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <omxcontract/omx_resource_hints.h>
-#include <omxcontract/omx_vocabulary.h>
+#include <omx_resource_hints.h>
+#include <omx_vocabulary.h>
 
 /** Every bit RESOURCE_HINTS has a hint for. */
 #define RESOURCE_HINTS_ALL      ((1u << OMX_RESOURCE_HINT_COUNT) - 1u)

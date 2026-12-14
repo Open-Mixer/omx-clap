@@ -185,7 +185,7 @@ static void midi_two_connect_port(LV2_Handle h, uint32_t port, void *data)
 }
 static const LV2_Descriptor MIDI_TWO_TWIN = {FIXTURE_URI "#midi-two", midi_two_instantiate, midi_two_connect_port, NULL, fixed_run, NULL, fixed_cleanup, NULL};
 
-/* the MIDI rsz twin (#midi-rsz, omx-clap-core#3): the same shape as #midi-two (audio in to out, the MIDI input fed
+/* the MIDI rsz twin (#midi-rsz, omx-clap#3): the same shape as #midi-two (audio in to out, the MIDI input fed
  * to nothing), its own descriptor only because a plugin needs one to be instantiated through at all; its TTL's
  * rsz:minimumSize is what the test is about, not this handle */
 static const LV2_Descriptor MIDI_RSZ_TWIN = {FIXTURE_URI "#midi-rsz", midi_two_instantiate, midi_two_connect_port, NULL, fixed_run, NULL, fixed_cleanup, NULL};

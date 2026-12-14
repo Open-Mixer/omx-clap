@@ -90,9 +90,9 @@
 #include <lv2/urid/urid.h>
 #include <lv2/state/state.h>
 
-#include "../../src/clap_chain.h"
-#include "../../src/clap_host.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/chain.h>
+#include <omx-clap/host.h>
+#include <omx-clap/lv2.h>
 #include "fixtures/lv2_fakes.h"
 #include "fixtures/lv2_worker_gain.h"
 #include "fixtures/lv2_time_probe.h"
@@ -4501,7 +4501,7 @@ static void t_core(double rate)
     omx_clap_lv2_entry_release(entry);
 }
 
-/* ---- the adapter as a chain member (clap_chain.h) ---- */
+/* ---- the adapter as a chain member (omx-clap/chain.h) ---- */
 
 #define CHAIN_N 4u
 

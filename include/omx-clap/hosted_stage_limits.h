@@ -18,8 +18,8 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-#ifndef HOSTED_STAGE_LIMITS_H
-#define HOSTED_STAGE_LIMITS_H
+#ifndef OMX_CLAP_HOSTED_STAGE_LIMITS_H
+#define OMX_CLAP_HOSTED_STAGE_LIMITS_H
 /*
  * GENERATED: DO NOT EDIT BY HAND.
  * Rendered from HOSTED_STAGE_LIMITS of data/hosting.json: every number of the stage, spelled once,
@@ -59,4 +59,4 @@
 #define OMX_HOSTED_STAGE_LATENCY_HOLD_MS 250u ///< the hold before a hosted stage's new latency takes effect, in milliseconds
 #define OMX_HOSTED_STAGE_IDLE_HOLD_US 10u ///< the latency the library holds /dev/cpu_dma_latency at while an instance is active, in microseconds: 10 keeps the cores in C1
 
-#endif /* HOSTED_STAGE_LIMITS_H */
+#endif /* OMX_CLAP_HOSTED_STAGE_LIMITS_H */

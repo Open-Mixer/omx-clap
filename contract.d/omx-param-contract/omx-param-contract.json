@@ -132,8 +132,7 @@
   "x-render": {
     "c": [
       {
-        "header": "omx_param_units.h",
-        "guard": "OMX_CLAP_PARAM_UNITS_H",
+        "header": "omx-clap/param_units.h",
         "project": "omx-clap",
         "banner": [
           "Rendered from OMX_PARAM_CONTRACT_UNITS of contract.d/omx-param-contract: the unit codes of org.openmixer.param-contract/1.",
@@ -147,8 +146,7 @@
         }
       },
       {
-        "header": "omx_param_unit_ids.h",
-        "guard": "OMX_CLAP_PARAM_UNIT_IDS_H",
+        "header": "omx-clap/param_unit_ids.h",
         "project": "omx-clap",
         "banner": [
           "Rendered from OMX_PARAM_CONTRACT_UNIT_IDS of contract.d/omx-param-contract: the standard unit id of each unit code of org.openmixer.param-contract/1.",

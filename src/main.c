@@ -41,10 +41,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mod-host.h"
-#include "host-dispatch.h"
-#include "socket.h"
-#include "protocol.h"
+#include <plugin-hostd-protocol/mod_host.h>
+#include <plugin-hostd-protocol/dispatch.h>
+#include <plugin-hostd-protocol/socket.h>
+#include <plugin-hostd-protocol/commands.h>
 // hello, request tags and error words are the protocol library's from 0.3.0: protocol_add_hello() registers them
 #ifndef PROTOCOL_HELLO
 #error "plugin-hostd-protocol's hello (protocol_add_hello) not found: install plugin-hostd-protocol-devel"
@@ -58,11 +58,11 @@
 #include "host_verbs.h"
 // plugin-hostd's verbs this host answers (preset_list, preset_get, pin_layout, chain): their words and formats are the
 // protocol library's declaration
-#include <plugin-hostd/plugin_hostd_protocol_host_verbs.h>
-#include <plugin-hostd/plugin_hostd_protocol_vocabulary.h>
-#include <plugin-hostd/protocol.h>
-#include "utils.h"
-#include "clap_chain.h"
+#include <plugin-hostd-protocol/verbs.h>
+#include <plugin-hostd-protocol/vocabulary.h>
+#include <plugin-hostd-protocol/surface.h>
+#include <plugin-hostd-protocol/utils.h>
+#include <omx-clap/chain.h>
 #include "quiet_death.h"
 #include "ump_input.h"
 
@@ -569,7 +569,7 @@ static void preset_show_cb(proto_t *proto)
     free(reply);
 }
 
-/* preset_save <N> <dir> <file name> <label>, mod-host's own form (include/mod-host.h EFFECT_PRESET_SAVE): the file is
+/* preset_save <N> <dir> <file name> <label>, mod-host's own form (<plugin-hostd-protocol/mod_host.h> EFFECT_PRESET_SAVE): the file is
  * <dir>/<file name>, the label the preset's name. A file name that is empty or holds a / is no file of <dir>, and a
  * relative <dir> no file at all: effects_preset_save refuses both with PRESET_INVALID (plugin-hostd#38) */
 static void preset_save_cb(proto_t *proto)
