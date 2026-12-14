@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> -->
 # The chain object of libomx-clap
 
-`clap_chain.h` installs beside `clap_host.h` under `include/omx-clap-host/`: an ordered list of stages that one audio
+`omx-clap/chain.h` installs beside `omx-clap/host.h` under `include/omx-clap/`: an ordered list of stages that one audio
 cycle runs in order, each stage's output the next one's input, in the caller's own thread. It is the mechanics measured in
 [One JACK client for a chain](https://openmixer.org/notes/one-jack-client-for-a-chain) moved into the library, so omx-clap-host (below), an
 engine's in-process path and plugin-hostd run one implementation.

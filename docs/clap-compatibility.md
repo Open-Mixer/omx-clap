@@ -189,7 +189,7 @@ to its caller, or where a program adds something of its own. A row is here when 
   own verbs (`track_info`, `remote_pages`, `remote_page_get`, `param_info`, `pin_expect`) are
   answered by this host (`doc/reference.md`, Strip and controls). Anything else is not stated here.
 - **in process (the console's stage)**: a program that links `libomx-clap` and runs its own
-  audio thread through `clap_stage.h`, as the console does. This column says what the library does
+  audio thread through `omx-clap/stage.h`, as the console does. This column says what the library does
   with its defaults (`omx_clap_host_config_default`); the console's own configuration is not stated
   in this repository. Such a caller allocates `struct omx_clap_host_config` itself and is built
   against the library's own header: `omx_clap_host_configure` accepts the current ABI at exactly the

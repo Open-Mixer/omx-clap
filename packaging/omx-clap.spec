@@ -4,7 +4,7 @@ Name: omx-clap
 Version:        0.39.1
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
-Summary: Use CLAP and LV2 plugins on a JACK or PipeWire rig, driven like mod-host
+Summary: The engine that runs CLAP plugins, as a library
 URL: https://github.com/Open-Mixer/omx-clap
 
 Source0: %{url}/archive/v%{version}/omx-clap-host-%{version}.tar.gz
@@ -28,7 +28,7 @@ BuildRequires: pkgconfig(libcrypto)
 BuildRequires: omx-dsp-devel
 # make install ships the core's call graphs (make install-rt-gate-graphs) for a plugin's omx-dsp-rt-gate run to join
 BuildRequires: omx-dsp-rt-gate
-# omx_clap_ext.h's panel words (families, widgets, display sources, placements) are omx-panel's: its domain's codes header,
+# omx-clap/ext.h's panel words (families, widgets, display sources, placements) are omx-panel's: its domain's codes header,
 # omx-panel/codes.h, which omx-panel-contract installs (data only; omx-panel does not build against this package)
 BuildRequires: omx-panel-contract
 # make install puts data/ into omx-contract's contract directory with omx-contract's install script, and the sources
@@ -50,9 +50,22 @@ BuildRequires: pkgconfig(xcb)
 BuildRequires: pkgconfig(alsa)
 BuildRequires: systemd-rpm-macros
 
+# the main package: the library every other package of omx-clap and every program that hosts CLAP plugins on it runs on
+# the names this package had before (packaging/renamed.txt): omx-clap-core before 0.34.0, omx-clap-libs before 0.40.0
+Obsoletes: omx-clap-core < 0.34.0
+Obsoletes: omx-clap-libs < 0.40.0
+Requires: omx-clap-contract = %{version}-%{release}
+
+%description
+The library that loads and runs CLAP plugins: it checks a plugin before using
+it, activates and warms it up, keeps its parameters and saved state, and runs
+its audio on the thread of the program that hosts it. It knows nothing about
+JACK or sockets, so a program of your own can host CLAP plugins on it as well.
+Its documentation is on openmixer.org.
+
 %package -n omx-clap-host
 Summary: Use CLAP and LV2 plugins on a JACK or PipeWire rig, driven like mod-host
-Requires: omx-clap-libs%{?_isa} = %{version}-%{release}
+Requires: %{name}%{?_isa} = %{version}-%{release}
 Requires: plugin-hostd-protocol%{?_isa}
 # omx-clap-scan reads the scan domain at start-up through the loader, and refuses (status 78) on an install without it: the loader, and
 # the data package that holds the domain (noarch data, so this package's own requirement of it is no cycle)
@@ -90,32 +103,18 @@ socket protocol splits what it receives into commands, and clap_layout_pin
 prints the layout pin of a plugin as pin_set carries it.
 Its documentation is on openmixer.org.
 
-%package -n omx-clap-libs
-Summary: The engine that runs CLAP plugins for omx-clap-host, as a library
-License: GPL-3.0-or-later
-# the name this package had before 0.34.0 (packaging/renamed.txt)
-Obsoletes: omx-clap-core < 0.34.0
-Requires: omx-clap-contract = %{version}-%{release}
-
-%description -n omx-clap-libs
-The library that loads and runs CLAP plugins: it checks a plugin before using
-it, activates and warms it up, keeps its parameters and saved state, and runs
-its audio on the thread of the program that hosts it. It knows nothing about
-JACK or sockets, so a program of your own can host CLAP plugins on it as well.
-Its documentation is on openmixer.org.
-
 %package -n omx-clap-devel
 Summary: Build a program that hosts CLAP plugins on omx-clap
 License: GPL-3.0-or-later
 # the name this package had before 0.34.0 (packaging/renamed.txt)
 Obsoletes: omx-clap-core-devel < 0.34.0
-Requires: omx-clap-libs%{?_isa} = %{version}-%{release}
+Requires: %{name}%{?_isa} = %{version}-%{release}
 Requires: clap-devel
 # hosted_stage.h includes omx-dsp's headers
 Requires: omx-dsp-devel
-# omx_resource_hints.h, which clap_host.h includes
+# omx_resource_hints.h, which omx-clap/host.h includes
 Requires: omx-contract-devel
-# omx-panel/codes.h, which omx_clap_ext.h includes
+# omx-panel/codes.h, which omx-clap/ext.h includes
 Requires: omx-panel-contract
 Requires: omx-clap-contract = %{version}-%{release}
 # omx-clap.pc lists libcrypto in Requires.private: pkg-config resolves it for every program that builds on this package
@@ -203,7 +202,7 @@ make test-package
 %doc README.md
 %{_libexecdir}/omx-clap-host/tests/
 
-%files -n omx-clap-libs
+%files
 %license COPYING
 %doc README.md
 %{_libdir}/libomx-clap.so.1
@@ -215,17 +214,25 @@ make test-package
 %doc README.md
 %{_libdir}/libomx-clap.so
 %{_libdir}/pkgconfig/omx-clap.pc
-%{_includedir}/omx-clap/chain.h
-%{_includedir}/omx-clap/ext.h
+%dir %{_includedir}/omx-clap
 %{_includedir}/omx-clap/host.h
-%{_includedir}/omx-clap/hosted_stage.h
-%{_includedir}/omx-clap/hosted_stage_limits.h
-%{_includedir}/omx-clap/meters.h
-%{_includedir}/omx-clap/param_scales.h
-%{_includedir}/omx-clap/param_unit_ids.h
-%{_includedir}/omx-clap/param_units.h
-%{_includedir}/omx-clap/raw.h
+%{_includedir}/omx-clap/host_extensions.h
+%{_includedir}/omx-clap/msgring.h
 %{_includedir}/omx-clap/stage.h
+%{_includedir}/omx-clap/hosted_stage.h
+%{_includedir}/omx-clap/host_limits.h
+%{_includedir}/omx-clap/vocabulary.h
+%{_includedir}/omx-clap/hosted_stage_limits.h
+%{_includedir}/omx-clap/ext.h
+%{_includedir}/omx-clap/param_units.h
+%{_includedir}/omx-clap/param_unit_ids.h
+%{_includedir}/omx-clap/param_scales.h
+%{_includedir}/omx-clap/meters.h
+%{_includedir}/omx-clap/raw.h
+%{_includedir}/omx-clap/midi.h
+%{_includedir}/omx-clap/chain.h
+%{_includedir}/omx-clap/abi_guard.h
+%{_includedir}/omx-clap/fault_trap.h
 %{_datadir}/omx-clap/omx-clap.map
 %{_datadir}/omx-clap/rt-gate/
 %{_datadir}/omx-clap/fixtures/
@@ -247,7 +254,7 @@ make test-package
 %doc README.md
 %{_libdir}/libomx-clap-lv2.a
 %{_libdir}/pkgconfig/omx-clap-lv2.pc
-%{_includedir}/omx-clap/abi_guard.h
+%{_includedir}/omx-clap/lv2.h
 %{_includedir}/omx-clap/lv2_features.h
 
 # BEGIN langpacks: generated by langpacks.py, do not edit

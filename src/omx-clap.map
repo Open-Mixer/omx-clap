@@ -145,7 +145,7 @@ OMX_CLAP_CORE_0.14
 OMX_CLAP_CORE_0.16
 {
   global:
-    /* the chain (clap_chain.h, #311) */
+    /* the chain (omx-clap/chain.h, #311) */
     omx_clap_chain_add;
     omx_clap_chain_bypass;
     omx_clap_chain_create;

@@ -63,7 +63,7 @@ The tests named below:
 |---|---|
 | `lv2_run_test` | `lv2/tests/lv2_run_test.c`: the LV2 half of a block against the fake plugins |
 | `lv2_host_test` | `lv2/tests/lv2_host_test.c`: bundles, ports, refusals and features against the fixture bundles, and the feature options as the feature probe sees them through the console's instances |
-| `lv2_features_test` | `lv2/tests/lv2_features_test.c`: the feature provider of a host of its own (`omx_lv2_features.h`), each option as the feature probe sees it, no lilv |
+| `lv2_features_test` | `lv2/tests/lv2_features_test.c`: the feature provider of a host of its own (`omx-clap/lv2_features.h`), each option as the feature probe sees it, no lilv |
 | `lv2_clap_test` | `lv2/tests/lv2_clap_test.c`: the CLAP face, and libomx-clap's CLAP body around it |
 | `lv2_link_test` | `lv2/tests/lv2_link_test.c`: a program built against the installed package |
 | `lv2_patch_test` | `lv2/tests/lv2_patch_test.c`: the patch ports of the LV2 half, against the patch fixture bundle |

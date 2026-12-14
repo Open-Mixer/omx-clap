@@ -288,40 +288,40 @@ and omx-clap-scan link it; a program that hosts plugins in its own process links
     make install-lib [PREFIX=/usr LIBDIR=/usr/lib64]
 
 installs the library, `omx-clap.pc`, the headers under
-`include/omx-clap-host/` and the export list. `pkg-config --cflags --libs
+`include/omx-clap/` and the export list. `pkg-config --cflags --libs
 omx-clap` builds a program against it; `tests/core_link_test.c` is one, linked
 to the `.so` alone. The library names no jack, no socket and no protocol library.
 
-- `hosted_stage.h`, `clap_stage.h`: the RT body, inline, so the caller's own RT thread
+- `hosted_stage.h`, `omx-clap/stage.h`: the RT body, inline, so the caller's own RT thread
   runs it without a call through the library. The layout of `struct omx_hosted_stage`,
   `struct omx_clap_stage` and `struct omx_clap_instance` is therefore part of the ABI.
-- `clap_host.h`: the control thread's side, the exported functions, `omx_clap_host_*`.
-- `clap_host_limits.h`: the codes of the idle and window dimensions, rendered from
+- `omx-clap/host.h`: the control thread's side, the exported functions, `omx_clap_host_*`.
+- `omx-clap/host_limits.h`: the codes of the idle and window dimensions, rendered from
   the hosting domain, `contract.d/hosting/hosting.json`, and committed here; never
   edited by hand. The refusal codes are this tree's, declared in that domain (their
-  one home) and rendered as `omx_clap_vocabulary.h` (committed, installed beside it,
-  never edited by hand): `clap_host.h` names the core's as `CLAP_HOST_CODE_*`.
+  one home) and rendered as `omx-clap/vocabulary.h` (committed, installed beside it,
+  never edited by hand): `omx-clap/host.h` names the core's as `CLAP_HOST_CODE_*`.
 - `hosted_stage_limits.h`: every number the core reads, as `OMX_HOSTED_STAGE_<FIELD>`,
   the LV2 worker's two included; rendered from `data/hosting.json` and committed here,
   never edited by hand.
-- `omx_clap_ext.h`: the openmixer vendor extension a plugin serves through `get_extension`,
+- `omx-clap/ext.h`: the openmixer vendor extension a plugin serves through `get_extension`,
   `org.openmixer.declaration/1`, `org.openmixer.param-contract/1` and
   `org.openmixer.panel-description/1`, as exact C structures. Header only: the library exports nothing
   for it. A plugin's meters are CLAP's own `clap.meters/1` ([docs/meters.md](docs/meters.md)).
-- `clap_meters.h`: `clap.meters/1`, the CLAP meters extension, for an SDK that does not ship it yet.
+- `omx-clap/meters.h`: `clap.meters/1`, the CLAP meters extension, for an SDK that does not ship it yet.
   A plugin includes this installed copy instead of carrying its own.
-- `omx_clap_raw.h`: the raw open a probe, a qualifier or an oracle runs, header only.
+- `omx-clap/raw.h`: the raw open a probe, a qualifier or an oracle runs, header only.
   `omx_clap_raw_open` dlopens a `.clap`, checks its `clap_entry`'s CLAP version, inits it and
   takes the plugin factory; `omx_clap_raw_create` creates and inits a plugin against
   `OMX_CLAP_RAW_NULL_HOST(name)`, a host that offers no extension and ignores every request;
   `omx_clap_raw_close` deinits and dlcloses. None of the hosted path's protections apply, on
   purpose: a program that judges a plugin sees what the plugin does alone. `make test-raw`
   runs it against the fake effect.
-- `omx_clap_midi.h`: the MIDI form of CLAP's note events, header only and safe on the audio
+- `omx-clap/midi.h`: the MIDI form of CLAP's note events, header only and safe on the audio
   thread: `omx_clap_midi_size` is a message's length from its status byte, `omx_clap_note_midi`
   the MIDI message of a CLAP note on, note off or choke. The host's note output and the LV2
   adapter's MIDI input both convert with it.
-- `clap_chain.h`: the chain, `omx_clap_chain_*`, an ordered list of stages (hosted instances
+- `omx-clap/chain.h`: the chain, `omx_clap_chain_*`, an ordered list of stages (hosted instances
   or the caller's own) that one call runs in order on the audio thread, with bypass, the summed
   latency and removal; every structure a consumer allocates carries its ABI and size first
   ([docs/chain.md](docs/chain.md)).
@@ -374,7 +374,7 @@ package name).
 The message ring
 ----------------
 
-`omx_msgring.h`, installed with the library's headers, is the variable-length
+`omx-clap/msgring.h`, installed with the library's headers, is the variable-length
 single-producer single-consumer ring between a plugin's RT thread and a non-RT
 thread of its host: a 4-byte size, then the payload, contiguous; a full ring refuses
 a record and never waits. Header only, so it changes nothing in the ABI. `make
@@ -409,7 +409,7 @@ one rename step, and broken by R1, R2, R4 or R5, each named; and the mover with
 changes a symbol (`follow`, refused under R3).
 
 `make test-panel-abi` pins `org.openmixer.panel-description/1` as
-`omx_clap_ext.h` declares it: the id, and the size and member offsets of each
+`omx-clap/ext.h` declares it: the id, and the size and member offsets of each
 structure, stated once in `tests/panel_abi_test.c`. omx-clap owns that
 layout; omx-plugins holds its `omx_panel_description.h` to this tree's
 installed header (its `make panel-abi`). Nothing here needs an omx-plugins
@@ -479,7 +479,7 @@ verb in a copy of the sources, and requires each to go red.
 `make test-host-verbs-domains` holds where that check reads the protocol's
 verbs (`tests/host_verbs_domains.py`, no socket).
 The two rendered headers install with the other core headers under
-`include/omx-clap-host/`, and the TypeScript modules under
+`include/omx-clap/`, and the TypeScript modules under
 `share/omx-clap/ts/`, which `pkg-config --variable=tsdir omx-clap`
 names: a TypeScript build copies `omx-clap-hosting.js` (the stage's numbers),
 `omx-clap-hosting-codes.js` (the idle and window codes) and their `.d.ts`
@@ -533,7 +533,7 @@ that instantiates LV2 plugins itself (a test host, a qualifier) builds the same
 feature array with `omx_lv2_features_build`, checks a plugin's required features with
 `omx_lv2_features_admit` and opens its binary with `omx_lv2_open`, all without CLAP.
 
-`make install` installs the archive, `omx-clap-lv2/omx_clap_lv2.h`,
+`make install` installs the archive, `omx-clap/lv2.h`,
 `omx-clap/lv2_features.h` and `omx-clap-lv2.pc`; the packages are
 `omx-clap-lv2-devel` (RPM) and `libomx-clap-lv2-dev` (deb).
 

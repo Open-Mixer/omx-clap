@@ -339,7 +339,7 @@ jobs:
       - name: The devel package's fixtures build out of tree
         run: make test-fixtures-install
 
-      # the relaxed-ordering copy of clap_stage.h compiles beside the headers it includes (#165)
+      # the relaxed-ordering copy of omx-clap/stage.h compiles beside the headers it includes (#165)
       - name: The stage bench builds and runs
         run: make bench-stage
 
@@ -371,8 +371,8 @@ jobs:
             echo "::warning::the namespace tests SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
           fi
 
-      # org.openmixer.panel-description/1 as omx_clap_ext.h declares it: sizes and offsets pinned here (#337, #117)
-      - name: The panel description's structures are the layout omx_clap_ext.h declares
+      # org.openmixer.panel-description/1 as omx-clap/ext.h declares it: sizes and offsets pinned here (#337, #117)
+      - name: The panel description's structures are the layout omx-clap/ext.h declares
         run: make test-panel-abi
 
       # the chain's cycles on a thread of their own while the control thread changes it, under ThreadSanitizer (#311)
@@ -902,14 +902,14 @@ jobs:
             grep -qx "plugin-hostd-protocol$(rpm --eval '%{_isa}')" requires.txt || grep -qx 'plugin-hostd-protocol' requires.txt
             ! grep -qE '^plugin-hostd-protocol[^ ]* [<>]' requires.txt
             grep -q 'libomx-clap.so.1' requires.txt
-            grep -q 'omx-clap-libs.* = ' requires.txt
+            grep -qE '^omx-clap(\([^)]*\))? = ' requires.txt
             # the window links libxcb, so the package requires it (#180)
             grep -q 'libxcb.so.1' requires.txt
           done
-          for rpm in rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm; do
+          for rpm in rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap.so.1' "/usr/lib*/libomx-clap.so.$(cat VERSION)" /usr/share/licenses/omx-clap-libs/COPYING /usr/share/doc/omx-clap-libs/README.md \
+            printf '%s\n' '/usr/lib*/libomx-clap.so.1' "/usr/lib*/libomx-clap.so.$(cat VERSION)" /usr/share/licenses/omx-clap/COPYING /usr/share/doc/omx-clap/README.md \
               /usr/share/omx-clap/ts/omx-clap-hosting.js /usr/share/omx-clap/ts/omx-clap-hosting.d.ts \
               /usr/share/omx-clap/ts/omx-clap-hosting-codes.js /usr/share/omx-clap/ts/omx-clap-hosting-codes.d.ts \
               /usr/share/omx-clap/ts/omx-clap-vocabulary.js /usr/share/omx-clap/ts/omx-clap-vocabulary.d.ts | sort > expected.txt
@@ -922,8 +922,8 @@ jobs:
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
             printf '%s\n' '/usr/lib*/libomx-clap.so' '/usr/lib*/pkgconfig/omx-clap.pc' /usr/include/omx-clap/host.h \
-              /usr/include/omx-clap-host/clap_host_limits.h /usr/include/omx-clap-host/omx_clap_vocabulary.h /usr/include/omx-clap/param_units.h /usr/include/omx-clap/param_unit_ids.h /usr/include/omx-clap/param_scales.h /usr/include/omx-clap/hosted_stage_limits.h /usr/include/omx-clap/stage.h /usr/include/omx-clap/hosted_stage.h \
-              /usr/include/omx-clap-host/clap_host_extensions.h /usr/include/omx-clap/ext.h /usr/include/omx-clap-host/omx_msgring.h /usr/include/omx-clap/meters.h /usr/include/omx-clap/raw.h /usr/include/omx-clap-host/omx_clap_midi.h /usr/include/omx-clap/chain.h /usr/include/omx-clap-host/abi_guard.h /usr/include/omx-clap-host/fault_trap.h \
+              /usr/include/omx-clap/host_limits.h /usr/include/omx-clap/vocabulary.h /usr/include/omx-clap/param_units.h /usr/include/omx-clap/param_unit_ids.h /usr/include/omx-clap/param_scales.h /usr/include/omx-clap/hosted_stage_limits.h /usr/include/omx-clap/stage.h /usr/include/omx-clap/hosted_stage.h \
+              /usr/include/omx-clap/host_extensions.h /usr/include/omx-clap/ext.h /usr/include/omx-clap/msgring.h /usr/include/omx-clap/meters.h /usr/include/omx-clap/raw.h /usr/include/omx-clap/midi.h /usr/include/omx-clap/chain.h /usr/include/omx-clap/abi_guard.h /usr/include/omx-clap/fault_trap.h \
               /usr/share/omx-clap/omx-clap.map \
               /usr/share/omx-clap/fixtures/fault_clap.c /usr/share/omx-clap/fixtures/fixtures.mk /usr/share/omx-clap/fixtures/lv2_worker_gain.c \
               /usr/share/omx-clap/fixtures/lv2_worker_gain.h /usr/share/omx-clap/fixtures/omx-worker-gain.lv2/manifest.ttl \
@@ -957,15 +957,15 @@ jobs:
             echo /usr/share/omx-clap/catalogs/$lang.json > expected.txt
             diff -u expected.txt files.txt
           done
-          for pkg in omx-clap-libs omx-clap-devel; do
+          for pkg in omx-clap omx-clap-devel; do
             rpm -qp --requires rpms/$pkg-[0-9]*.${{ matrix.cell.arch }}.rpm | tee requires.txt
             grep -qx "omx-clap-contract = $(cat VERSION)-.*" requires.txt
           done
           for rpm in rpms/omx-clap-lv2-devel-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap-lv2.a' '/usr/lib*/pkgconfig/omx-clap-lv2.pc' /usr/include/omx-clap-lv2/omx_clap_lv2.h \
-              /usr/include/omx-clap/lv2_features.h /usr/include/omx-clap/abi_guard.h \
+            printf '%s\n' '/usr/lib*/libomx-clap-lv2.a' '/usr/lib*/pkgconfig/omx-clap-lv2.pc' /usr/include/omx-clap/lv2.h \
+              /usr/include/omx-clap/lv2_features.h \
               /usr/share/licenses/omx-clap-lv2-devel/COPYING /usr/share/doc/omx-clap-lv2-devel/README.md | sort > expected.txt
             diff -u <(sed 's,/usr/lib64/,/usr/lib*/,' files.txt) expected.txt
             rpm -qp --provides "$rpm" | tee provides.txt
@@ -988,7 +988,7 @@ jobs:
             grep -q '^omx-clap-host' requires.txt
           done
           ls rpms/omx-clap-lv2-devel-[0-9]*.${{ matrix.cell.arch }}.rpm
-          ls rpms/omx-clap-host-*.src.rpm
+          ls rpms/omx-clap-[0-9]*.src.rpm
 
       # a program outside this tree, built against the installed development package and run on the installed library
       - name: A consumer builds against omx-clap-devel and runs on omx-clap
@@ -1004,7 +1004,7 @@ jobs:
             done
             return 1
           }
-          dnf_retry --setopt=install_weak_deps=False rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm \
+          dnf_retry --setopt=install_weak_deps=False rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm \
             rpms/omx-clap-contract-[0-9]*.noarch.rpm
           make tests/fake.clap tests/fake_synth.clap tests/fault-1.clap
           pkg-config --modversion omx-clap | tee v.txt
@@ -1079,7 +1079,7 @@ jobs:
       - uses: Open-Mixer/.github/.github/actions/install-clean@openmixer-v1
         with:
           rpms: |
-            rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm
+            rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm
             rpms/omx-clap-contract-[0-9]*.noarch.rpm
             rpms/omx-clap-host-[0-9]*.${{ matrix.cell.arch }}.rpm
 
@@ -1122,7 +1122,7 @@ jobs:
           name: omx-clap-host-ci-rpms-fc${{ matrix.cell.fedora }}-${{ matrix.cell.arch }}
           path: |
             rpms/omx-clap-host-[0-9]*.rpm
-            rpms/omx-clap-libs-[0-9]*.rpm
+            rpms/omx-clap-[0-9]*.rpm
             rpms/omx-clap-devel-[0-9]*.rpm
             rpms/omx-clap-contract-[0-9]*.rpm
             rpms/omx-clap-lv2-devel-[0-9]*.rpm
@@ -1217,7 +1217,7 @@ jobs:
           for deb in debs/libomx-clap1_*.deb debs/libomx-clap-dev_*.deb; do
             dpkg -I "$deb" | grep -E '^ Depends:.*omx-clap-contract \(= '
           done
-          grep -qx /usr/include/omx-clap-host/omx_clap_vocabulary.h dev-files.txt
+          grep -qx /usr/include/omx-clap/vocabulary.h dev-files.txt
           grep -qx /usr/include/omx-clap/param_units.h dev-files.txt
           grep -qx /usr/include/omx-clap/param_unit_ids.h dev-files.txt
           grep -qx /usr/include/omx-clap/param_scales.h dev-files.txt
@@ -1244,7 +1244,7 @@ jobs:
           dpkg -L libomx-clap-lv2-dev | tee lv2-files.txt
           grep -q '/libomx-clap-lv2\.a$' lv2-files.txt
           grep -q '/pkgconfig/omx-clap-lv2\.pc$' lv2-files.txt
-          grep -q '/usr/include/omx-clap-lv2/omx_clap_lv2\.h$' lv2-files.txt
+          grep -q '/usr/include/omx-clap/lv2\.h$' lv2-files.txt
           pkg-config --modversion omx-clap-lv2 | tee v.txt
           grep -qx "$(cat VERSION)" v.txt
           make build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
@@ -1306,7 +1306,7 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends ./debs/omx-clap-host_*.deb ./debs/libomx-clap1_*.deb ./debs/omx-clap-contract_*_all.deb \
+          apt-get install -y --no-install-recommends ./debs/omx-clap-host_*.deb ./debs/omx-clap_*.deb ./debs/libomx-clap1_*.deb ./debs/omx-clap-contract_*_all.deb \
             ./proto-debs/libplugin-hostd-protocol0_*.deb ./proto-debs/omx-contract-data_*.deb \
             ./proto-debs/omx-contract_*.deb ./proto-debs/plugin-hostd-protocol-contract_*.deb ./proto-debs/libomx-contract-domain0_*.deb
           dpkg -s libplugin-hostd-protocol0 | grep '^Status: install ok installed'

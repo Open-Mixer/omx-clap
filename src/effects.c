@@ -79,10 +79,10 @@
 #include <omx-clap/msgring.h>
 #include "preset_file.h"
 #include <omx-clap/lv2.h>
-#include "host-dispatch.h"
+#include <plugin-hostd-protocol/dispatch.h>
 /* a remote page on the wire has the protocol's slots, and a CLAP page has as many */
 _Static_assert(HOST_REMOTE_PAGE_SLOTS == CLAP_REMOTE_CONTROLS_COUNT, "a remote page has CLAP's slots");
-#include "socket.h"
+#include <plugin-hostd-protocol/socket.h>
 #include <plugin-hostd-protocol/surface.h>
 
 

@@ -12,9 +12,23 @@ Standards-Version: 4.6.2
 Homepage: https://github.com/Open-Mixer/omx-clap
 Rules-Requires-Root: no
 
+Package: omx-clap
+Section: metapackages
+Architecture: any
+Depends: libomx-clap1 (= ${binary:Version}), omx-clap-contract (= ${source:Version}), ${misc:Depends}
+Description: engine that runs CLAP plugins (metapackage)
+ omx-clap's main package: it brings the library that loads and runs CLAP
+ plugins (libomx-clap1) and the definitions it reads at run time
+ (omx-clap-contract). The library checks a plugin before using it,
+ activates and warms it up, keeps its parameters and saved state, and runs
+ its audio on the thread of the program that hosts it. omx-clap-host and any
+ program of your own that hosts CLAP plugins on it depend on this package.
+ .
+ Its documentation is on openmixer.org.
+
 Package: omx-clap-host
 Architecture: any
-Depends: libplugin-hostd-protocol0, libomx-contract-domain0, omx-clap-contract (= ${source:Version}), ${shlibs:Depends}, ${misc:Depends}
+Depends: omx-clap (= ${binary:Version}), libplugin-hostd-protocol0, libomx-contract-domain0, omx-clap-contract (= ${source:Version}), ${shlibs:Depends}, ${misc:Depends}
 Recommends: liblilv-0-0
 Description: use CLAP and LV2 plugins on a JACK rig, driven like mod-host
  omx-clap-host hosts CLAP and LV2 plugins in a live JACK or PipeWire rig.

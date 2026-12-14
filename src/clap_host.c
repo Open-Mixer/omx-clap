@@ -21,7 +21,7 @@
 /*
 ************************************************************************************************************************
 *
-* The control-thread host of libomx-clap (see clap_host.h for the contract).
+* The control-thread host of libomx-clap (see omx-clap/host.h for the contract).
 *
 * Threads, as CLAP assigns them: everything here is [main-thread] and runs on the control thread that opened the
 * instance, except the host callbacks a plugin may call from its audio thread ([thread-safe]: request_*, log,

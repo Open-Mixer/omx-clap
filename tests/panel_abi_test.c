@@ -5,7 +5,7 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-/* org.openmixer.panel-description/1 as omx_clap_ext.h declares it. omx-clap owns this layout: the structures are
+/* org.openmixer.panel-description/1 as omx-clap/ext.h declares it. omx-clap owns this layout: the structures are
  * pinned here, size and every member's offset, so a change to one is a change to this file, reviewed as the ABI change
  * it is. omx-plugins holds its omx_panel_*_row structures to this tree's installed header (its make panel-abi); this
  * tree reads nothing of omx-plugins. The extension's members are all pointers, pinned in units of sizeof(void *);

@@ -649,7 +649,7 @@ A program that hosts plugins through the library reads the same events with
 `omx_clap_host_run` in the same cycle, or on one other thread that is the
 ring's only reader: each event carries its frame in the block, the frame
 since activate and its MIDI bytes. `omx_clap_note_midi` and
-`omx_clap_midi_size` (`omx_clap_midi.h`) are the conversion above, the LV2
+`omx_clap_midi_size` (`omx-clap/midi.h`) are the conversion above, the LV2
 adapter's too.
 
 LV2 plugins
@@ -1166,7 +1166,7 @@ omx-clap-host shares with plugin-hostd, declared by plugin-hostd-protocol's doma
 - `param_info <N> <param_id>` answers what a parameter's value means:
   `resp 0 <unit> <scale> <min> <max> <default> <step> <stable_symbol>`. The
   unit, the scale, the step and the symbol come from the plugin's
-  `org.openmixer.param-contract/1` (`omx_clap_ext.h`); the range and the
+  `org.openmixer.param-contract/1` (`omx-clap/ext.h`); the range and the
   default from `clap.params` when asked. A plugin that offers no contract at
   all is answered from `clap.params` alone, never a mixture of the two: unit
   `none`, scale `stepped` and step 1 for `CLAP_PARAM_IS_STEPPED` or

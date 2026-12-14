@@ -6,7 +6,7 @@
  * OMX_BENCH_LV2_BUNDLES (absolute directories, ':'-separated) through libomx-clap-lv2, so the bench can measure
  * "omx-clap-host + the adapter" with the host as it is. Its factory lists every plugin of every bundle, each by its LV2
  * URI, and creates one through the bundle's own entry. Built into build/bench only: the adapter is never a .clap a
- * third-party host loads (omx_clap_lv2.h), and this file is no exception outside the bench.
+ * third-party host loads (omx-clap/lv2.h), and this file is no exception outside the bench.
  */
 #include <stdlib.h>
 #include <string.h>

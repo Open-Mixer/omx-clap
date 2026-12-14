@@ -68,9 +68,10 @@ def spec_sections(spec_text, name):
     current = None
     kind = None
     for line in spec_text.splitlines():
-        m = re.match(r"^%(package|files)\s+(-n\s+)?(\S+)", line)
+        m = re.match(r"^%(package|files)(?:\s+(-n\s+)?(\S+))?\s*$", line)
         if m:
-            sub = m.group(3) if m.group(2) else f"{name}-{m.group(3)}"
+            # a bare %files is the main package's, named by the spec's Name
+            sub = name if not m.group(3) else m.group(3) if m.group(2) else f"{name}-{m.group(3)}"
             pkgs.setdefault(sub, ([], []))
             current, kind = sub, m.group(1)
             continue
@@ -80,7 +81,7 @@ def spec_sections(spec_text, name):
         if current is None:
             continue
         if kind == "package" and line.startswith("Requires:"):
-            pkgs[current][0].append(line.split(":", 1)[1].strip())
+            pkgs[current][0].append(line.split(":", 1)[1].strip().replace("%{name}", name))
         elif kind == "files" and line.strip() and not line.startswith("%license") and not line.startswith("%doc"):
             pkgs[current][1].append(line.strip())
     return pkgs
@@ -138,7 +139,7 @@ def self_test(root):
         base = rpm_problems(t)
         spec = glob.glob(os.path.join(t, "packaging", "*.spec"))[0]
         stext = open(spec).read()
-        devel = re.search(r"(%package -n omx-clap-devel\n(?:.*\n)*?)Requires: omx-clap-libs%\{\?_isa\} = %\{version\}-%\{release\}\n", stext)
+        devel = re.search(r"(%package -n omx-clap-devel\n(?:.*\n)*?)Requires: %\{name\}%\{\?_isa\} = %\{version\}-%\{release\}\n", stext)
         if not devel:
             print("FAIL self-test: the spec's omx-clap-devel Requires line is not where the sabotage expects it")
             return False

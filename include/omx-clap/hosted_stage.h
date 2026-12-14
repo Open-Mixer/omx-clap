@@ -26,7 +26,7 @@
 *
 * The format-free RT stage of a hosted plugin, part of libomx-clap: the private bounce, the commanded bypass, the
 * one-block constant-gain crossfade and the deliver, the clamp, the non-finite strike, the finite scan, the preamble
-* and the tail of a run, the warm-up drive and the parameter queue. clap_stage.h is the CLAP body over it.
+* and the tail of a run, the warm-up drive and the parameter queue. omx-clap/stage.h is the CLAP body over it.
 *
 * Every function here is called from the RT body of a stage and from nowhere else: no allocation, no lock, no system
 * call, pure arithmetic over the caller's buffers. The functions are inline so the consumer's own RT thread runs them

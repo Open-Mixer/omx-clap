@@ -49,9 +49,9 @@ VERB_ITEMS = ('PLUGIN_HOSTD_PROTOCOL_SHARED_VERBS', 'PLUGIN_HOSTD_PROTOCOL_CLAP_
 # mod-host.h whose reply its host-dispatch writes from a struct it declares, and property_list, whose family the
 # protocol's PHD_REPLY_ARGS types; their typed form is the protocol's to give
 PROTOCOL_OWNED = {
-    'remotePages': 'include/host-dispatch.h (host_plugin_info_t.remote_pages, the count the dispatcher answers)',
-    'remotePageGet': 'include/host-dispatch.h (host_remote_page_t, the fields the dispatcher writes)',
-    'paramInfo': 'include/host-dispatch.h (host_param_info_t, the fields the dispatcher writes)',
+    'remotePages': 'include/plugin-hostd-protocol/dispatch.h (host_plugin_info_t.remote_pages, the count the dispatcher answers)',
+    'remotePageGet': 'include/plugin-hostd-protocol/dispatch.h (host_remote_page_t, the fields the dispatcher writes)',
+    'paramInfo': 'include/plugin-hostd-protocol/dispatch.h (host_param_info_t, the fields the dispatcher writes)',
     'propertyList': 'include/plugin-hostd-protocol/surface.h (PHD_REPLY_ARGS, which types property_info and property_get)',
 }
 # this package's replies not typed yet, each with what it needs

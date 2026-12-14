@@ -7,7 +7,7 @@
 # which the same domain renders for the idle and window dimensions (hosting.idle.*, #296); contract-dir-check.sh holds both files
 # to the data. Never a literal of their own.
 #
-#   hosting-codes-check.sh [--self-test] [--root <dir>] [<omx_clap_vocabulary.h>]
+#   hosting-codes-check.sh [--self-test] [--root <dir>] [<omx-clap/vocabulary.h>]
 #
 # The sources are src/ and lv2/ (their .c and .h, lv2/tests/ left out: a test compares against the literal on purpose,
 # an oracle the macro cannot be; include/omx-clap/host_limits.h and include/omx-clap/vocabulary.h left out: they are the
@@ -54,7 +54,7 @@ check() {
       while ($text =~ m{\G(?:("(?:\\.|[^"\\\n])*")|(\x27(?:\\.|[^\x27\\\n])*\x27)|(/\*.*?\*/)|(//[^\n]*)|([A-Za-z_][A-Za-z0-9_]*)|(.))}gs) {
         my ($tok, $str, $id) = ($&, $1, $5);
         if (defined $str && $str =~ /(?<![A-Za-z0-9_.-])(hosting\.[a-z][a-z0-9.-]*)/) {
-          print STDERR "hosting-codes-check: $f:$line: \"$1\" is hand-typed: write the OMX_HOSTING_ macro of omx_clap_vocabulary.h\n";
+          print STDERR "hosting-codes-check: $f:$line: \"$1\" is hand-typed: write the OMX_HOSTING_ macro of omx-clap/vocabulary.h\n";
           $bad = 1;
         } elsif (defined $id && $id =~ /^OMX_HOSTING_/) {
           $used{$id} = 1;

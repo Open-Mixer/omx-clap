@@ -36,7 +36,7 @@
 * and copy directories), and the instance's directory is removed when the instance is freed: the copies stay.
 *
 * The worker. One non-RT thread per instance whose plugin has a worker interface, started at the end of activate and
-* joined at deactivate, before LV2 deactivate. Two rings (omx_msgring.h), requests and responses. schedule_work never waits:
+* joined at deactivate, before LV2 deactivate. Two rings (omx-clap/msgring.h), requests and responses. schedule_work never waits:
 * a full request ring answers LV2_WORKER_ERR_NO_SPACE and is counted. respond is legal only inside work(), which a
 * thread-local marker says; a stray one is refused and struck. schedule_work wakes the worker with a semaphore post, which
 * neither allocates nor waits, so a request is worked at once and its response lands on the next block. The worker sleeps

@@ -19,7 +19,7 @@
  */
 
 /*
- * clap_stage_test.c: the CLAP stage (clap_stage.h) against closed forms, offline, with fake clap_plugin_t instances this
+ * clap_stage_test.c: the CLAP stage (omx-clap/stage.h) against closed forms, offline, with fake clap_plugin_t instances this
  * file owns. Every arm runs at each rate in RATES: the fake proves it received the rate, and its latency is a duration
  * it reports in frames at that rate.
  *

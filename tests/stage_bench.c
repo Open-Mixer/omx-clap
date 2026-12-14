@@ -20,7 +20,7 @@
 
 /* stage_bench.c: what one omx_clap_run block costs, a -20 dB pad behind the stage, 64-frame stereo blocks, in ns per
  * block (the median of 9 runs of 200 000 blocks). Built twice by 'make bench-stage': as the header is, and with the two
- * in_cycle stores of omx_clap_run relaxed (a copy of clap_stage.h patched under build/), so the two figures say what
+ * in_cycle stores of omx_clap_run relaxed (a copy of omx-clap/stage.h patched under build/), so the two figures say what
  * their ordering costs. A measurement, not a test: it prints and exits 0. */
 
 #include <stdio.h>

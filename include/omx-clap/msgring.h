@@ -22,7 +22,7 @@
  * @brief A single-producer single-consumer ring of length-prefixed records. */
 
 /*
- * omx_msgring.h: the variable-length SPSC message ring between an in-process plugin's RT `run()`
+ * omx-clap/msgring.h: the variable-length SPSC message ring between an in-process plugin's RT `run()`
  * and its own non-RT worker thread. Part of the shared host-services layer: used by the CLAP
  * core's hosts and by an LV2 adapter's worker, with nothing of any one console in it.
  *

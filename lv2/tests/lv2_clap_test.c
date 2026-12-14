@@ -4501,7 +4501,7 @@ static void t_core(double rate)
     omx_clap_lv2_entry_release(entry);
 }
 
-/* ---- the adapter as a chain member (clap_chain.h) ---- */
+/* ---- the adapter as a chain member (omx-clap/chain.h) ---- */
 
 #define CHAIN_N 4u
 

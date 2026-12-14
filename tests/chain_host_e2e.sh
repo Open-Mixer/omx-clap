@@ -77,7 +77,7 @@ for c in chain_expect mono_in_stereo; do
     printf '%s\n' "$caps" | grep -qx "$c"
     step $? "--capabilities declares $c"
 done
-# the chain's capacity, spelled once in clap_chain.h, so a planner opens the next chain where this one is full
+# the chain's capacity, spelled once in omx-clap/chain.h, so a planner opens the next chain where this one is full
 printf '%s\n' "$caps" | grep -qx "chain_members=64"
 step $? "--capabilities declares chain_members=64"
 # an option the host does not know ends it with an error and starts nothing: a planner that asks an older host for an

@@ -19,7 +19,7 @@
  */
 
 /*
- * lv2_features_test.c — the feature provider of a host of its own (omx_lv2_features.h), and each of its options as a
+ * lv2_features_test.c — the feature provider of a host of its own (omx-clap/lv2_features.h), and each of its options as a
  * plugin observes it: the feature-probe fixture is opened through omx_lv2_open, instantiated with the array
  * omx_lv2_features_build makes, and read back through dlsym. No lilv: this is the path a host that reads the TTL itself
  * takes.
