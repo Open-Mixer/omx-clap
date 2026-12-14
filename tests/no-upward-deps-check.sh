@@ -26,7 +26,7 @@
 set -euo pipefail
 
 # the forms a build reads omx-plugins by; PACKAGE, the package names, is held everywhere but the runtime places
-BUILD='(#[[:space:]]*include[[:space:]]*[<"]omx-plugins/|omxplugins|^[[:space:]]*Requires(\.private)?:.*omx-?plugins|-I[[:space:]]*[^[:space:]]*omx-plugins|\.\./omx-plugins|git[^[:alnum:]#]{1,4}clone[^#]*omx-plugins|repository:[[:space:]]*[^[:space:]#]*/omx-plugins)'
+BUILD='(#[[:space:]]*include[[:space:]]*[<"]omx-plugins/|omxplugins|pkg-config[[:space:]]+(--[a-z-]+[[:space:]]+)*omx-plugins([[:space:]]|$)|^[[:space:]]*Requires(\.private)?:.*omx-?plugins|-I[[:space:]]*[^[:space:]]*omx-plugins|\.\./omx-plugins|git[^[:alnum:]#]{1,4}clone[^#]*omx-plugins|repository:[[:space:]]*[^[:space:]#]*/omx-plugins)'
 PACKAGE='omx-plugins-[[:alnum:]]+'
 PATTERN="($BUILD|$PACKAGE)"
 
@@ -77,7 +77,7 @@ self_test() {
     printf 'BuildRequires: gcc\n\n%%changelog\n' >"$tmp/clean/packaging/x.spec"
     printf 'Source: x\nBuild-Depends: gcc\n' >"$tmp/clean/debian/control"
     printf '#!/usr/bin/make -f\n%%:\n\tdh $@\n' >"$tmp/clean/debian/rules"
-    printf 'Name: x\nRequires: omxdsp >= 0.34.0\n' >"$tmp/clean/x.pc.in"
+    printf 'Name: x\nRequires: omx-dsp >= 0.34.0\n' >"$tmp/clean/x.pc.in"
     printf 'plugin-hostd 0.20.0\n' >"$tmp/clean/packaging/deps.txt"
     printf '#!/bin/bash\ngit clone -q https://github.com/Open-Mixer/plugin-hostd "$1"\n' >"$tmp/clean/.github/fetch.sh"
     # the runtime places may name the plugin packages under test: bench reports their installed versions
@@ -86,7 +86,7 @@ self_test() {
     if ! "$0" --root "$tmp/clean" >/dev/null; then echo "FAIL the clean tree is refused"; return 1; fi
     local arm n=0 file line what
     local arms=(
-        "src/planted.c|#include <omx-plugins/omx_panel_description.h>|an include"
+        "src/planted.c|#include <omx-plugins/panel_description.h>|an include"
         "Makefile|	@pkg-config --exists omx-plugins|a pkg-config ask"
         ".github/workflows/ci.yml|          dnf install -y omx-plugins-devel|a CI install"
         ".github/workflows/ci.yml|          dnf install -y omx-dsp-devel omx-plugins-clap|a CI install of the CLAP plugin package"
@@ -101,7 +101,7 @@ self_test() {
         ".github/workflows/ci.yml|          git clone --depth 1 https://github.com/Open-Mixer/omx-plugins /tmp/p|a git clone in CI"
         ".github/workflows/ci.yml|          repository: Open-Mixer/omx-plugins|a checkout of omx-plugins in CI"
         ".github/fetch.sh|git clone -q https://github.com/Open-Mixer/omx-plugins \"\$1\"|a git clone in .github's scripts"
-        "x.pc.in|Requires: omxdsp >= 0.34.0, omxplugins|a .pc.in Requires"
+        "x.pc.in|Requires: omx-dsp >= 0.34.0, omx-plugins|a .pc.in Requires"
         "x.pc.in|Requires.private: omx-plugins|a .pc.in Requires.private"
         "debian/rules|	dh_auto_build -- CFLAGS=-I/usr/include/omx-plugins|an -I path in debian/rules"
         "packaging/deps.txt|omx-plugins-devel  omx-plugins-dev  0.19.0|a deps.txt row"
