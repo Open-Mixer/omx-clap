@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.39.1
+Version:        0.40.0
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -344,6 +344,18 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Mon Dec 14 2026 Pau Aliagas <linuxnow@gmail.com> - 0.40.0-1
+- The naming standard (omx-contract docs/naming.md), an incompatible change:
+  the source package is omx-clap, and its main package omx-clap is the
+  library (libomx-clap.so.1 and the hosting TypeScript modules), which
+  obsoletes omx-clap-libs; omx-clap-host stays the tool's package and
+  requires it. The core's and the LV2 adapter's headers install into one
+  directory, include/omx-clap/, named without the words omx-clap says and
+  guarded by their paths (<omx-clap/host.h>, <omx-clap/lv2.h>, ...); the
+  fault trap's header installs beside them. The protocol's headers are
+  included by their standard paths (<plugin-hostd-protocol/dispatch.h>, ...)
+  and the loader is libomx-contract-domain.
+
 * Thu Dec 10 2026 Pau Aliagas <linuxnow@gmail.com> - 0.39.1-1
 - omx-clap-devel requires pkgconfig(libcrypto) and libomx-clap-dev depends on
   libssl-dev: omx-clap.pc lists libcrypto in Requires.private (#347).

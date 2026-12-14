@@ -1,3 +1,18 @@
+omx-clap (0.40.0) unstable; urgency=medium
+
+  * The naming standard (omx-contract docs/naming.md), an incompatible
+    change: the source package is omx-clap, and the new binary package
+    omx-clap brings the library (libomx-clap1) and its definitions
+    (omx-clap-contract); omx-clap-host stays the tool's package and depends
+    on it. The core's and the LV2 adapter's headers install into one
+    directory, include/omx-clap/, named without the words omx-clap says and
+    guarded by their paths (<omx-clap/host.h>, <omx-clap/lv2.h>, ...); the
+    fault trap's header installs beside them. The protocol's headers are
+    included by their standard paths and the loader is
+    libomx-contract-domain.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Mon, 14 Dec 2026 09:30:00 +0100
+
 omx-clap (0.39.1) unstable; urgency=medium
 
   * libomx-clap-dev depends on libssl-dev and omx-clap-devel requires
