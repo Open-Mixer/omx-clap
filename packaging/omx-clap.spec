@@ -7,7 +7,7 @@ License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
 URL: https://github.com/Open-Mixer/omx-clap
 
-Source0: %{url}/archive/v%{version}/omx-clap-host-%{version}.tar.gz
+Source0: %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 
 BuildRequires: gcc
 BuildRequires: make
