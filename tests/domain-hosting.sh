@@ -15,7 +15,7 @@ set -eu
 : "${MAKE:=make}"
 : "${OMX_DOMAIN:=omx-domain}"
 [ -n "${INSTALL_CONTRACT_DIR:-}" ] || { echo "FAIL domain-hosting: INSTALL_CONTRACT_DIR is not set: no install-contract-dir.sh" >&2; exit 1; }
-command -v "$OMX_DOMAIN" >/dev/null || { echo "FAIL domain-hosting: no $OMX_DOMAIN command: install libomx-domain" >&2; exit 1; }
+command -v "$OMX_DOMAIN" >/dev/null || { echo "FAIL domain-hosting: no $OMX_DOMAIN command: install libomx-contract-domain" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # the Makefile with the one makefile it includes (tests/fixtures.mk), VERSION and the contract sources

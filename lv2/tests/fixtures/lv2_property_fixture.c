@@ -20,7 +20,7 @@
 
 /*
  * lv2_property_fixture.c: the plugin of omx-property-fixture.lv2, a test fixture and never a shipped plugin
- * (lv2-as-clap-adapter spec §10.3, omx-clap-core#15).
+ * (lv2-as-clap-adapter spec §10.3, omx-clap#15).
  *
  *   urn:openmixer:test:property-fixture   out = in x gain. Its patch:writable, patch:readable atom:Path `gainfile`
  *                                         names a file holding a gain in dB: a patch:Set of it in run() is handed to

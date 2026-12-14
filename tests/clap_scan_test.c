@@ -573,7 +573,7 @@ static void panel_checks(const char *scan, const char *fake, const char *panel, 
 
 /* the control layout fake_panel.clap's panel plugin publishes (org.openmixer.control-layout.draft/1, the cut-down shape
  * of proposal clap.control-layout/1), as a host may draw it: the entries kept in the plugin's order, and every entry that
- * breaks a rule of src/omx_clap_ext.h left out with its reason, one per rule; its panel-hostile plugin counts its
+ * breaks a rule of include/omx-clap/ext.h left out with its reason, one per rule; its panel-hostile plugin counts its
  * controls UINT32_MAX, which the scan refuses whole while it still reads the other tables */
 static void layout_checks(const char *scan, const char *fake, const char *panel, char *out)
 {

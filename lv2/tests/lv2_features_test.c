@@ -45,7 +45,7 @@
 #include <lv2/urid/urid.h>
 #include <lv2/worker/worker.h>
 
-#include "omx_lv2_features.h"
+#include <omx-clap/lv2_features.h>
 #include <pthread.h>
 #include <stdint.h>
 #include "lv2_rtmempool.h"

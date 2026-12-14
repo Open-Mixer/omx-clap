@@ -13,7 +13,7 @@
 
 #include <clap/plugin.h>
 
-#include "omx_clap_ext.h"
+#include <omx-clap/ext.h>
 
 /* The tables of org.openmixer.panel-description/1, SCAN_PANEL_SECTIONS and on, by their OMX_CLAP_PANEL_TABLES code. */
 #define SCAN_PANEL_TABLE_CODE(code, name, id) SCAN_PANEL_##id = code,

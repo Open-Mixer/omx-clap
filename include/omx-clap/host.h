@@ -38,8 +38,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef CLAP_HOST_H
-#define CLAP_HOST_H
+#ifndef OMX_CLAP_HOST_H
+#define OMX_CLAP_HOST_H
 
 
 /*
@@ -50,18 +50,18 @@
 
 #include <clap/clap.h>
 #include <math.h>
-#include <omxcontract/omx_resource_hints.h>
+#include <omx_resource_hints.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#include "clap_host_extensions.h"
-#include "clap_stage.h"
-#include "omx_clap_ext.h"
-#include "omx_clap_vocabulary.h"
-#include "omx_msgring.h"
+#include <omx-clap/host_extensions.h>
+#include <omx-clap/stage.h>
+#include <omx-clap/ext.h>
+#include <omx-clap/vocabulary.h>
+#include <omx-clap/msgring.h>
 
 
 /*
@@ -625,7 +625,7 @@ struct omx_clap_instance
     uint32_t prop_n;  ///< 0 or 1: the block's property event, at index 0 and time 0
     omx_clap_event_property_t prop_ev;  ///< that event; its value points into the ring until the next block
 
-    // ABI 23: what the instance holds is what its plugin declares (omx-clap-core#277). Each side's auxiliary ports are
+    // ABI 23: what the instance holds is what its plugin declares (omx-clap#277). Each side's auxiliary ports are
     // one block, sized at describe from the ports and channels the plugin declares: their description (aux_in,
     // aux_in_base), the caller's bindings (aux_in_bound, aux_in_frames) and the process list's storage; kept, bindings
     // and all, across a rescan that keeps its size. The note input's storage (the block's notes, sysex and ids) is held
@@ -907,7 +907,7 @@ OMX_CLAP_EXPORT int omx_clap_host_param_value(struct omx_clap_instance *in, clap
  * (refused, never truncated) or refused. state.load from `buf`, before activate or after. */
 OMX_CLAP_EXPORT int omx_clap_host_state_save(struct omx_clap_instance *in, void *buf, size_t cap, size_t *len);
 
-/* ---- org.openmixer.properties/1: a plugin's file and text properties (lv2-as-clap-adapter spec §9, omx-clap-core#15) ----
+/* ---- org.openmixer.properties/1: a plugin's file and text properties (lv2-as-clap-adapter spec §9, omx-clap#15) ----
  * The host answers OMX_CLAP_EVENT_SPACE_PROPERTIES in clap.event-registry, so a plugin presents its properties; a table
  * that breaks the rules a host checks at load (P1-P4) is read as none, the reason kept. */
 
@@ -924,7 +924,7 @@ OMX_CLAP_EXPORT int32_t omx_clap_host_property_get(struct omx_clap_instance *in,
 OMX_CLAP_EXPORT int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const char *value, char why[OMX_CLAP_WHY_MAX]);
 /** What a load answers when the plugin took the preset or the state and had not run once since, so had not applied it,
  * when OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US ran out: an instance that was processing is answered only once its
- * plugin ran again (omx-clap-core#24). */
+ * plugin ran again (omx-clap#24). */
 #define OMX_CLAP_HOST_NOT_APPLIED (-3)
 
 /** Load the plugin state from `buf`, `len` bytes: 0 once applied, -1 when the plugin has no state extension or refuses
@@ -1063,7 +1063,7 @@ OMX_CLAP_EXPORT int omx_clap_host_state_save_context(struct omx_clap_instance *i
 /** state-context's load, the same way (OMX_CLAP_HOST_NOT_APPLIED included): the plain state load for a plugin without
  * the extension. For CLAP_STATE_CONTEXT_FOR_PRESET the plugin's own bypass (each parameter flagged
  * CLAP_PARAM_IS_BYPASS) is set back to off after the load, before the plugin runs again: a preset never carries bypass,
- * so a preset saved bypassed elsewhere does not silence the plugin it is recalled on (omx-clap-core#20). A load for a
+ * so a preset saved bypassed elsewhere does not silence the plugin it is recalled on (omx-clap#20). A load for a
  * project or a duplicate, like omx_clap_host_state_load, keeps the plugin's own last state, bypassed included. Control
  * thread. */
 OMX_CLAP_EXPORT int omx_clap_host_state_load_context(struct omx_clap_instance *in, uint32_t context, const void *buf, size_t len);
@@ -1236,7 +1236,7 @@ OMX_CLAP_EXPORT int omx_clap_host_tick(struct omx_clap_instance *in);
  * Control thread. */
 OMX_CLAP_EXPORT int omx_clap_host_wake_fd(void);
 
-/** Wake the control loop (0.40): any thread, the audio thread included, real-time safe (omx-rt-gate class `wake`). A
+/** Wake the control loop (0.40): any thread, the audio thread included, real-time safe (omx-dsp-rt-gate class `wake`). A
  * flag exchanged from 0 to 1, and on that step alone one sem_post; a wake while one waits costs one load. Nothing
  * before omx_clap_host_wake_fd armed it. A host calls it for work of its own (a JACK callback, an xrun). */
 OMX_CLAP_EXPORT void omx_clap_host_wake(void);

@@ -6,7 +6,7 @@
  */
 
 /* The control layout a plugin publishes (org.openmixer.control-layout.draft/1), read once for omx-clap-scan, with the
- * host's rules of src/omx_clap_ext.h applied: a table counted past OMX_CLAP_CONTROL_LAYOUT_MAX_ENTRIES is ignored whole
+ * host's rules of include/omx-clap/ext.h applied: a table counted past OMX_CLAP_CONTROL_LAYOUT_MAX_ENTRIES is ignored whole
  * and the other tables are still read; an entry the plugin's get refuses or that breaks a rule is left out, named with
  * its reason, and the rest is kept in the plugin's order. Every text is cut at its field's end. */
 
@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include "scan_layout.h"
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 #define TERMINATE(field) ((field)[sizeof(field) - 1] = '\0')
 

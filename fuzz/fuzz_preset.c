@@ -40,7 +40,7 @@
  * level, ": " after a member name, the closing bracket on a line of its own under its opener unless the container is
  * empty, and a newline at the end. A string escapes '"' and '\\' with a backslash, a backspace, tab, newline, form feed
  * and carriage return as \b, \t, \n, \f and \r, and every other byte under 0x20 as \u00xx in lower case (omx-contract's
- * one writer, <omxcontract/omx_json_write.h>); a number is written as its own text, which the reader took only when it
+ * one writer, <omx_json_write.h>); a number is written as its own text, which the reader took only when it
  * is one RFC 8259 number.
  */
 

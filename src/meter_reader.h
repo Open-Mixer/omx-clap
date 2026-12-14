@@ -35,7 +35,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
-#include <omxdsp/mix/omx_meter_view.h>
+#include <omx-dsp/mix/meter_view.h>
 
 /* the rate a host reads a plugin's held meter at, and the idle interval that gives it: both from omx-dsp's declaration,
  * METER_VIEW.hostReadHz in data/primitives/meter.json, which the installed omxdsp_definitions.h carries */

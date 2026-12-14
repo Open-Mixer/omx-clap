@@ -19,7 +19,7 @@
  */
 
 /*
- * transport_seqlock_test.c: the published transport (src/clap_stage.h, struct omx_clap_transport_src) with an audio
+ * transport_seqlock_test.c: the published transport (include/omx-clap/stage.h, struct omx_clap_transport_src) with an audio
  * thread as its one writer and other audio threads reading it in the same cycle (#121).
  *
  *   make test-transport          the arm below, then the same under ThreadSanitizer
@@ -40,7 +40,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "clap_stage.h"
+#include <omx-clap/stage.h>
 
 #define READERS     3
 #define CYCLES      1000000u

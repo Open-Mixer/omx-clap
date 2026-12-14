@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 /*
- * instance_footprint_test.c: an instance holds what its plugin declares (omx-clap-core#277). The heap an instance takes
+ * instance_footprint_test.c: an instance holds what its plugin declares (omx-clap#277). The heap an instance takes
  * is measured, not its struct's size guessed: the test defines the whole malloc family, so every allocation the core
  * and the plugin make lands here, and counts the bytes live (malloc_usable_size) and the calls inside the RT.
  *
@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/clap_host.h"
+#include <omx-clap/host.h>
 
 /* the ceilings, in bytes of live heap. The plain one is the measured 2-in/2-out instance (22 112 B, the parameter queue
  * 6 144 B, the read-back shadows) and the fake's own state (16 680 B), 45 584 B, with a margin; the 64x64 auxiliary and

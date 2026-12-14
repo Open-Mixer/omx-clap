@@ -67,18 +67,18 @@ arm nn-main lv2/core/lv2_world.c \
     make -j"$jobs" test-lv2-core
 
 # 3. a bound auxiliary input is read: every channel pointed at the silence, the aux-wide fake reads none of its side chain
-arm aux-silence src/clap_stage.h \
+arm aux-silence include/omx-clap/stage.h \
     's/= bufs \&\& bufs\[c\] ? bufs\[c\] : a->aux_silence\[0\];/= bufs \&\& bufs[c] \&\& 0 ? bufs[c] : a->aux_silence[0];/' \
     "the plugin read the side chain's fourth channel" host_test
 
 # 4. every dry path silences the auxiliary outputs: without it a bypassed plugin's auxiliary outputs repeat its last block
-arm aux-out-silence src/clap_stage.h \
+arm aux-out-silence include/omx-clap/stage.h \
     's/            memset(s->aout\[1 + i\]\.data32\[c\], 0, m \* sizeof(float));/            (void)m;/' \
     'bypassed, the plugin idles and its auxiliary outputs are silent' \
     sh -c "make -j$jobs tests/clap_stage_test && ./tests/clap_stage_test"
 
 # 5. a bound auxiliary output is scanned: without the scan a NaN on it reaches the carrier, unstruck
-arm aux-out-nonfinite src/clap_stage.h \
+arm aux-out-nonfinite include/omx-clap/stage.h \
     's/ \&\& !omx_block_finite(s->aout\[1 + i\]\.data32\[c\], n))/ \&\& 0)/' \
     'a NaN on an auxiliary output' \
     sh -c "make -j$jobs tests/clap_stage_test && ./tests/clap_stage_test"

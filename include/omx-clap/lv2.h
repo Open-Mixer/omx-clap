@@ -38,7 +38,7 @@
 
 #include <clap/entry.h>
 
-#include "omx_lv2_features.h"
+#include <omx-clap/lv2_features.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -91,7 +91,7 @@ uint32_t omx_clap_lv2_saved_dir(const clap_plugin_t *plugin, char *buf, uint32_t
 
 struct omx_abi_clobber;
 /* [any thread] The first call into the LV2 plugin behind `plugin` (one this adapter created) that returned with a
- * callee-saved register changed: its registers, its function and its run block (src/abi_guard.h). The adapter put them
+ * callee-saved register changed: its registers, its function and its run block (include/omx-clap/abi_guard.h). The adapter put them
  * back inside the shim, so the CLAP host's own guard sees nothing: a host asks here. 1 and *out filled when there was
  * one; 0 otherwise, and for a plugin the adapter did not create. Such a plugin is run only in a worker of its own. */
 int omx_clap_lv2_abi_clobber(const clap_plugin_t *plugin, struct omx_abi_clobber *out);

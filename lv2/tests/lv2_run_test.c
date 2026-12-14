@@ -48,7 +48,7 @@
 #include <xmmintrin.h>
 #endif
 
-#include "hosted_stage.h"
+#include <omx-clap/hosted_stage.h>
 #include "lv2_core.h"
 #include "fixtures/lv2_fakes.h"
 #include "lv2_test_util.h"

@@ -46,7 +46,7 @@
 #include <xcb/xcb.h>
 #endif
 
-#include "clap_host_limits.h"
+#include <omx-clap/host_limits.h>
 #include "effects.h"
 #include "window.h"
 

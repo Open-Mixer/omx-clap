@@ -40,7 +40,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "clap_chain.h"
+#include <omx-clap/chain.h>
 
 
 /*

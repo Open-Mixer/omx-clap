@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
 # no-upward-deps-check.sh — omx-clap is the lower layer: nothing in its build, tests, CI or packaging needs an
-# omx-plugins header or devel package (#117). The panel-description layout is declared here (src/omx_clap_ext.h,
+# omx-plugins header or devel package (#117). The panel-description layout is declared here (include/omx-clap/ext.h,
 # tests/panel_abi_test.c) and omx-plugins holds its copy to this tree's installed header, never the other way round.
 #
 #   no-upward-deps-check.sh [--self-test] [--root <dir>]
@@ -12,7 +12,7 @@
 # packaging/ (a spec up to its %changelog), debian/control, debian/rules and the .install files, every *.pc.in and
 # .gitmodules (the changelogs are history, docs/ and contract.d/ prose and provenance). A failure is a line that
 #   includes <omx-plugins/...>,
-#   asks pkg-config for omxplugins, or names it in a Requires (a .pc.in that pulls omx-plugins in),
+#   asks pkg-config for omx-plugins, or names it in a Requires (a .pc.in that pulls omx-plugins in),
 #   passes an -I path into an omx-plugins tree (-I/usr/include/omx-plugins, -I../omx-plugins/include),
 #   reads a sibling checkout (../omx-plugins),
 #   clones omx-plugins (git clone ... omx-plugins, a checkout's repository: .../omx-plugins), or
@@ -87,7 +87,7 @@ self_test() {
     local arm n=0 file line what
     local arms=(
         "src/planted.c|#include <omx-plugins/omx_panel_description.h>|an include"
-        "Makefile|	@pkg-config --exists omxplugins|a pkg-config ask"
+        "Makefile|	@pkg-config --exists omx-plugins|a pkg-config ask"
         ".github/workflows/ci.yml|          dnf install -y omx-plugins-devel|a CI install"
         ".github/workflows/ci.yml|          dnf install -y omx-dsp-devel omx-plugins-clap|a CI install of the CLAP plugin package"
         ".github/workflows/ci.yml|          dnf install -y omx-plugins-lv2|a CI install of the LV2 plugin package"

@@ -34,9 +34,9 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../src/clap_host.h"
-#include <omxcontract/omx_contract.h>
-#include <omxdsp/omxdsp_definitions.h>
+#include <omx-clap/host.h>
+#include <omx_contract.h>
+#include <omx-dsp/definitions.h>
 #include "test_util.h"
 
 #define EXT_ID  "org.omx-clap-host.test.ext"
@@ -431,7 +431,7 @@ int main(int argc, char **argv)
           "a load for a duplicate goes through state-context with its context");
     CHECK(omx_clap_host_state_save_context(in, 9, buf, sizeof(buf), &len) == -1, "an unknown context: -1");
 
-    /* a preset never carries the plugin's own bypass (omx-clap-core#20): after a load for a preset, the parameter flagged
+    /* a preset never carries the plugin's own bypass (omx-clap#20): after a load for a preset, the parameter flagged
      * CLAP_PARAM_IS_BYPASS reads off whatever the state said; a project or session load keeps the plugin's own last
      * state, bypassed included. A state that begins with 'B' was saved bypassed. */
     {

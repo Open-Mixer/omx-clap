@@ -17,7 +17,7 @@
 # the check it names. The source is restored before each run and on every exit path.
 #
 # Usage: FUZZ_BUILD=build/fuzz FUZZ_CC=clang PROTOCOL_CFLAGS=-I<dir> records.sh
-# PROTOCOL_CFLAGS: where <plugin-hostd/protocol.h> is, which src/preset_file.h includes; make fuzz-records passes it
+# PROTOCOL_CFLAGS: where <plugin-hostd-protocol/surface.h> is, which src/preset_file.h includes; make fuzz-records passes it
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"

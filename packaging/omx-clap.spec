@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-Name: omx-clap-host
+Name: omx-clap
 Version:        0.39.1
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: Use CLAP and LV2 plugins on a JACK or PipeWire rig, driven like mod-host
-URL: https://github.com/Open-Mixer/omx-clap-core
+URL: https://github.com/Open-Mixer/omx-clap
 
-Source0: %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+Source0: %{url}/archive/v%{version}/omx-clap-host-%{version}.tar.gz
 
 BuildRequires: gcc
 BuildRequires: make
@@ -26,17 +26,17 @@ BuildRequires: plugin-db-devel
 BuildRequires: clap-devel
 BuildRequires: pkgconfig(libcrypto)
 BuildRequires: omx-dsp-devel
-# make install ships the core's call graphs (make install-rt-gate-graphs) for a plugin's omx-rt-gate run to join
-BuildRequires: omx-rt-gate
+# make install ships the core's call graphs (make install-rt-gate-graphs) for a plugin's omx-dsp-rt-gate run to join
+BuildRequires: omx-dsp-rt-gate
 # omx_clap_ext.h's panel words (families, widgets, display sources, placements) are omx-panel's: its domain's codes header,
-# omxdomain/panel_codes.h, which omx-panel-contract installs (data only; omx-panel does not build against this package)
+# omx-panel/codes.h, which omx-panel-contract installs (data only; omx-panel does not build against this package)
 BuildRequires: omx-panel-contract
 # make install puts data/ into omx-contract's contract directory with omx-contract's install script, and the sources
 # the codes under contract.d; preset_file.c and scan.c include omx_json_write.h
 BuildRequires: omx-contract-devel
 # the C loader of the contract's domains: omx-clap-scan reads the scan domain's scopes through it at start-up (with the
 # installer's domain mode and the %%{omx_contract_dir} macro this spec names the domain by)
-BuildRequires: libomx-domain-devel
+BuildRequires: libomx-contract-domain-devel
 BuildRequires: lv2-devel
 BuildRequires: lilv-devel
 # make test-fake reads the sources for hand-typed hosting codes with perl (tests/hosting-codes-check.sh) and for
@@ -49,16 +49,19 @@ BuildRequires: pkgconfig(xcb)
 # --ump-input=alsa: the MIDI 2.0 input from the ALSA sequencer in UMP mode (plugin-hostd#363), alsa-lib 1.2.10 or later (every channel's)
 BuildRequires: pkgconfig(alsa)
 BuildRequires: systemd-rpm-macros
+
+%package -n omx-clap-host
+Summary: Use CLAP and LV2 plugins on a JACK or PipeWire rig, driven like mod-host
 Requires: omx-clap-libs%{?_isa} = %{version}-%{release}
 Requires: plugin-hostd-protocol%{?_isa}
 # omx-clap-scan reads the scan domain at start-up through the loader, and refuses (status 78) on an install without it: the loader, and
 # the data package that holds the domain (noarch data, so this package's own requirement of it is no cycle)
-Requires: libomx-domain
+Requires: libomx-contract-domain
 Requires: omx-clap-contract = %{version}-%{release}
 # an LV2 plugin is a lilv instance, mapped by the adapter linked into the host, which loads lilv on the first LV2 add
 Recommends: lilv-libs
 
-%description
+%description -n omx-clap-host
 omx-clap-host hosts CLAP and LV2 plugins in a live JACK or PipeWire rig. Each
 plugin runs as a JACK client with its own ports, and an instrument gets a MIDI
 input as well. Anything that already controls mod-host can control it over the
@@ -70,11 +73,11 @@ comes with omx-clap-scan, which lists what is in a CLAP bundle and survives a
 plugin that crashes while loading.
 Its documentation is on openmixer.org.
 
-%package tests
+%package -n omx-clap-host-tests
 Summary: Fixtures to test a program that drives omx-clap-host
-Requires: %{name}%{?_isa} = %{version}-%{release}
+Requires: omx-clap-host%{?_isa} = %{version}-%{release}
 
-%description tests
+%description -n omx-clap-host-tests
 Plugins and a signal source for testing a program that runs omx-clap-host as
 its CLAP worker: a plugin that reads the track information the host passes
 it, a compressor that reports meters, a gain that aborts on a write of 0.9 or
@@ -110,9 +113,9 @@ Requires: omx-clap-libs%{?_isa} = %{version}-%{release}
 Requires: clap-devel
 # hosted_stage.h includes omx-dsp's headers
 Requires: omx-dsp-devel
-# omxcontract/omx_resource_hints.h, which clap_host.h includes
+# omx_resource_hints.h, which clap_host.h includes
 Requires: omx-contract-devel
-# omxdomain/panel_codes.h, which omx_clap_ext.h includes
+# omx-panel/codes.h, which omx_clap_ext.h includes
 Requires: omx-panel-contract
 Requires: omx-clap-contract = %{version}-%{release}
 # omx-clap.pc lists libcrypto in Requires.private: pkg-config resolves it for every program that builds on this package
@@ -184,7 +187,7 @@ sed -i 's,LDFLAGS += -s,LDFLAGS +=,g' Makefile
 
 make test-package
 
-%files
+%files -n omx-clap-host
 %license COPYING
 %doc README.md
 %{_bindir}/omx-clap-host
@@ -195,7 +198,7 @@ make test-package
 %{_udevrulesdir}/60-omx-clap-host.rules
 %{_libdir}/lv2/omx-lv2-supplements.lv2/
 
-%files tests
+%files -n omx-clap-host-tests
 %license COPYING
 %doc README.md
 %{_libexecdir}/omx-clap-host/tests/
@@ -212,7 +215,17 @@ make test-package
 %doc README.md
 %{_libdir}/libomx-clap.so
 %{_libdir}/pkgconfig/omx-clap.pc
-%{_includedir}/omx-clap-host/
+%{_includedir}/omx-clap/chain.h
+%{_includedir}/omx-clap/ext.h
+%{_includedir}/omx-clap/host.h
+%{_includedir}/omx-clap/hosted_stage.h
+%{_includedir}/omx-clap/hosted_stage_limits.h
+%{_includedir}/omx-clap/meters.h
+%{_includedir}/omx-clap/param_scales.h
+%{_includedir}/omx-clap/param_unit_ids.h
+%{_includedir}/omx-clap/param_units.h
+%{_includedir}/omx-clap/raw.h
+%{_includedir}/omx-clap/stage.h
 %{_datadir}/omx-clap/omx-clap.map
 %{_datadir}/omx-clap/rt-gate/
 %{_datadir}/omx-clap/fixtures/
@@ -234,91 +247,92 @@ make test-package
 %doc README.md
 %{_libdir}/libomx-clap-lv2.a
 %{_libdir}/pkgconfig/omx-clap-lv2.pc
-%{_includedir}/omx-clap-lv2/
+%{_includedir}/omx-clap/abi_guard.h
+%{_includedir}/omx-clap/lv2_features.h
 
 # BEGIN langpacks: generated by langpacks.py, do not edit
-%package langpack-ca
+%package -n omx-clap-host-langpack-ca
 Summary: The ca catalog of omx-clap-host's codes
 BuildArch: noarch
 Requires: omx-clap-contract = %{version}-%{release}
 Supplements: (omx-clap-contract and langpacks-ca)
 
-%description langpack-ca
+%description -n omx-clap-host-langpack-ca
 The sentences of omx-clap-host's codes in the language ca, read by every
 surface that shows them on a host in that locale; without it a surface shows
 the English source sentence.
 
-%files langpack-ca
+%files -n omx-clap-host-langpack-ca
 %{_datadir}/omx-clap/catalogs/ca.json
 
-%package langpack-es
+%package -n omx-clap-host-langpack-es
 Summary: The es catalog of omx-clap-host's codes
 BuildArch: noarch
 Requires: omx-clap-contract = %{version}-%{release}
 Supplements: (omx-clap-contract and langpacks-es)
 
-%description langpack-es
+%description -n omx-clap-host-langpack-es
 The sentences of omx-clap-host's codes in the language es, read by every
 surface that shows them on a host in that locale; without it a surface shows
 the English source sentence.
 
-%files langpack-es
+%files -n omx-clap-host-langpack-es
 %{_datadir}/omx-clap/catalogs/es.json
 
-%package langpack-fr
+%package -n omx-clap-host-langpack-fr
 Summary: The fr catalog of omx-clap-host's codes
 BuildArch: noarch
 Requires: omx-clap-contract = %{version}-%{release}
 Supplements: (omx-clap-contract and langpacks-fr)
 
-%description langpack-fr
+%description -n omx-clap-host-langpack-fr
 The sentences of omx-clap-host's codes in the language fr, read by every
 surface that shows them on a host in that locale; without it a surface shows
 the English source sentence.
 
-%files langpack-fr
+%files -n omx-clap-host-langpack-fr
 %{_datadir}/omx-clap/catalogs/fr.json
 
-%package langpack-de
+%package -n omx-clap-host-langpack-de
 Summary: The de catalog of omx-clap-host's codes
 BuildArch: noarch
 Requires: omx-clap-contract = %{version}-%{release}
 Supplements: (omx-clap-contract and langpacks-de)
 
-%description langpack-de
+%description -n omx-clap-host-langpack-de
 The sentences of omx-clap-host's codes in the language de, read by every
 surface that shows them on a host in that locale; without it a surface shows
 the English source sentence.
 
-%files langpack-de
+%files -n omx-clap-host-langpack-de
 %{_datadir}/omx-clap/catalogs/de.json
 
-%package langpack-it
+%package -n omx-clap-host-langpack-it
 Summary: The it catalog of omx-clap-host's codes
 BuildArch: noarch
 Requires: omx-clap-contract = %{version}-%{release}
 Supplements: (omx-clap-contract and langpacks-it)
 
-%description langpack-it
+%description -n omx-clap-host-langpack-it
 The sentences of omx-clap-host's codes in the language it, read by every
 surface that shows them on a host in that locale; without it a surface shows
 the English source sentence.
 
-%files langpack-it
+%files -n omx-clap-host-langpack-it
 %{_datadir}/omx-clap/catalogs/it.json
 
-%package langpack-pt
+%package -n omx-clap-host-langpack-pt
 Summary: The pt catalog of omx-clap-host's codes
 BuildArch: noarch
 Requires: omx-clap-contract = %{version}-%{release}
 Supplements: (omx-clap-contract and langpacks-pt)
 
-%description langpack-pt
+%description -n omx-clap-host-langpack-pt
 The sentences of omx-clap-host's codes in the language pt, read by every
 surface that shows them on a host in that locale; without it a surface shows
 the English source sentence.
 
-%files langpack-pt
+%files -n omx-clap-host-langpack-pt
 %{_datadir}/omx-clap/catalogs/pt.json
 # END langpacks
 

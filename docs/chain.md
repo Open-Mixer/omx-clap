@@ -203,7 +203,7 @@ and freed by the library. The functions are in the version node `OMX_CLAP_CORE_0
 - the cycles on a thread of their own while the control thread bypasses, adds and removes members hundreds of times:
   every block is one whole walk, never part of the old one and part of the new.
 
-The cycle's code (`pass_dry`, `omx_clap_chain_process`) is omx-rt-gate's to judge (`make test-rt-gate`).
+The cycle's code (`pass_dry`, `omx_clap_chain_process`) is omx-dsp-rt-gate's to judge (`make test-rt-gate`).
 `make test-chain-sabotage` (`tests/chain_sabotage.sh`, in CI) breaks each guard in a copy of the tree and
 sees the test red on the check that names it: a bypassed member left in the walk, a bypassed member's latency counted,
 the sum replaced by the last member's, a change never told, a removal that does not publish the walk again, the long

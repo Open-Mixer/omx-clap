@@ -15,8 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <omxdsp/omxdsp_definitions.h>
-#include "clap_stage.h"
+#include <omx-dsp/definitions.h>
+#include <omx-clap/stage.h>
 #include "ump_input.h"
 
 static volatile int in_rt = 0, rt_allocs = 0;

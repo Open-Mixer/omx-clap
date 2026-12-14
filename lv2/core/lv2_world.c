@@ -58,7 +58,7 @@
 #include <lv2/units/units.h>
 #include <lv2/urid/urid.h>
 
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 #include "lv2_core_internal.h"
 #include "lv2_param_order.h"
 #include "lv2_ll_midi.h"

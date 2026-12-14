@@ -36,7 +36,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 #ifdef __cplusplus
 extern "C" {

@@ -52,8 +52,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "clap_host.h"
-#include "clap_meters.h"
+#include <omx-clap/host.h>
+#include <omx-clap/meters.h>
 #include "idle_hold.h"
 #include "param_contract.h"
 #include "resource_hints.h"
@@ -131,7 +131,7 @@ static pthread_mutex_t g_binaries_lock = PTHREAD_MUTEX_INITIALIZER;
 /* the defaults until a host configures the process */
 static struct omx_clap_host_config g_config =
 {
-    OMX_CLAP_CORE_ABI, sizeof(struct omx_clap_host_config), 1, 1, 1, 0, 0, "omx-clap", "Pau Aliagas", "https://github.com/Open-Mixer/omx-clap-core", "0", 0, 0, 2, OMX_HOSTED_STAGE_IDLE_HOLD_US
+    OMX_CLAP_CORE_ABI, sizeof(struct omx_clap_host_config), 1, 1, 1, 0, 0, "omx-clap", "Pau Aliagas", "https://github.com/Open-Mixer/omx-clap", "0", 0, 0, 2, OMX_HOSTED_STAGE_IDLE_HOLD_US
 };
 static int g_configured;
 static _Atomic int g_sealed;    // a binary was opened: the configuration can no longer change
@@ -375,7 +375,7 @@ static struct omx_clap_instance *instance_of(const clap_host_t *host)
 }
 
 /* the embedder's audio-role predicate and its context, read as one pair: the predicate is called through its field,
-   which omx-rt-gate's omx-clap-core.abi declares audio (ruled 2026-11-15) */
+   which omx-dsp-rt-gate's omx-clap-core.abi declares audio (ruled 2026-11-15) */
 struct omx_clap_audio_role
 {
     omx_clap_audio_role_fn is_audio;
@@ -1139,7 +1139,7 @@ static const char *read_layout(const struct omx_clap_instance *in, struct omx_cl
 }
 
 /*
- * What an instance holds is what its plugin declares (omx-clap-core#277): the auxiliary ports of each side, their
+ * What an instance holds is what its plugin declares (omx-clap#277): the auxiliary ports of each side, their
  * channels, the note input and the note output are sized from the plugin's own description, never to the limits
  * (OMX_HOSTED_STAGE_AUX_INPUTS and _OUTPUTS ports of OMX_HOSTED_STAGE_PORT_CHANNELS, a note input every plugin may
  * have). The limits still refuse a plugin past them; they size nothing. OMX_CLAP_SABOTAGE_FIXED_CAPACITY (a test build
@@ -2542,7 +2542,7 @@ void omx_clap_host_config_default(struct omx_clap_host_config *config)
 {
     static const struct omx_clap_host_config defaults =
     {
-        OMX_CLAP_CORE_ABI, sizeof(struct omx_clap_host_config), 1, 1, 1, 0, 0, "omx-clap", "Pau Aliagas", "https://github.com/Open-Mixer/omx-clap-core", "0", 0, 0, 2, 0
+        OMX_CLAP_CORE_ABI, sizeof(struct omx_clap_host_config), 1, 1, 1, 0, 0, "omx-clap", "Pau Aliagas", "https://github.com/Open-Mixer/omx-clap", "0", 0, 0, 2, 0
     };
 
     *config = defaults;
@@ -4450,7 +4450,7 @@ static int state_load_begin(struct omx_clap_instance *in)
  * plugin is woken, so a sleeping one runs the next block, and armed; the first cycle after that turns it PROCESSING and
  * calls process(), so PROCESSING with no cycle under way is that cycle done. 0 when it was, or when the instance was not
  * processing (nothing runs it until it is, and nothing here can tell); OMX_CLAP_HOST_NOT_APPLIED when
- * OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US passed first (omx-clap-core#24). */
+ * OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US passed first (omx-clap#24). */
 static int state_load_done(struct omx_clap_instance *in, int stopped)
 {
     unsigned waited = 0;
@@ -4469,7 +4469,7 @@ static int state_load_done(struct omx_clap_instance *in, int stopped)
     return 0;
 }
 
-/* A preset never carries the plugin's own bypass (omx-clap-core#20): after a load for a preset, each parameter flagged
+/* A preset never carries the plugin's own bypass (omx-clap#20): after a load for a preset, each parameter flagged
  * CLAP_PARAM_IS_BYPASS that does not read its minimum is set back to it through params.flush, a main-thread call the
  * plugin takes while it does not process, which state_load_begin made so. One place, for every host this library
  * runs (the console, plugin-hostd, the Zynthian adapter). A project or session load keeps the plugin's own last state,

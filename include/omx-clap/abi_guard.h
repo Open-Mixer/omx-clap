@@ -15,8 +15,8 @@
  * LV2 adapter's (omx-clap-lv2/), whose static archive carries its own hidden copy: a program that links only the archive
  * (plugin-qualify's measurers) defines OMX_ABI_LV2 before it includes this header, and gets that copy's names.
  */
-#ifndef OMX_ABI_GUARD_H
-#define OMX_ABI_GUARD_H
+#ifndef OMX_CLAP_ABI_GUARD_H
+#define OMX_CLAP_ABI_GUARD_H
 
 #include <stdatomic.h>
 #include <stdint.h>

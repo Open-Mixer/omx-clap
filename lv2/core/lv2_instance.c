@@ -82,11 +82,11 @@
 #include <lv2/time/time.h>
 #include <lv2/worker/worker.h>
 
-#include "hosted_stage.h"
-#include "omx_msgring.h"
+#include <omx-clap/hosted_stage.h>
+#include <omx-clap/msgring.h>
 #include "lv2_core_internal.h"
 #include "lv2_ll_midi.h"
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 // the event and uri-map extensions are deprecated upstream, and the plugins written to them (ll-plugins) are hosted as
 // they are: their types are used here without the deprecation warning
@@ -462,7 +462,7 @@ static int event_append(LV2_Event_Buffer *buf, uint32_t capacity, uint32_t frame
     return lv2_event_write(&it, frame, 0, type, (uint16_t)size, data) ? 0 : -1;
 }
 
-/* the host's audio-role predicate and its context: called through its field, which omx-rt-gate's omx-clap-core.abi
+/* the host's audio-role predicate and its context: called through its field, which omx-dsp-rt-gate's omx-clap-core.abi
    declares audio (ruled 2026-11-15) */
 struct lv2_audio_role
 {
@@ -748,7 +748,7 @@ static LV2_Worker_Status respond(LV2_Worker_Respond_Handle h, uint32_t size, con
     return LV2_WORKER_SUCCESS;
 }
 
-/* [worker] every queued request through work(); how many. omx-rt-gate's view (make test-rt-gate defines
+/* [worker] every queued request through work(); how many. omx-dsp-rt-gate's view (make test-rt-gate defines
    OMX_RT_GATE_VIEW; never a build): work() called through its field, so the gate sees respond handed to it as
    parameter 1 and judges respond as the worker root lv2.abi declares. The build calls it through omx_abi_g, whose
    trampoline the gate cannot read (src/thread_pool.c, run_task's note) */

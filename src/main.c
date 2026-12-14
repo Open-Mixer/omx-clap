@@ -58,11 +58,11 @@
 #include "host_verbs.h"
 // plugin-hostd's verbs this host answers (preset_list, preset_get, pin_layout, chain): their words and formats are the
 // protocol library's declaration
-#include <plugin-hostd/plugin_hostd_protocol_host_verbs.h>
-#include <plugin-hostd/plugin_hostd_protocol_vocabulary.h>
-#include <plugin-hostd/protocol.h>
+#include <plugin-hostd-protocol/verbs.h>
+#include <plugin-hostd-protocol/vocabulary.h>
+#include <plugin-hostd-protocol/surface.h>
 #include "utils.h"
-#include "clap_chain.h"
+#include <omx-clap/chain.h>
 #include "quiet_death.h"
 #include "ump_input.h"
 

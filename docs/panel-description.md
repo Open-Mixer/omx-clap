@@ -9,7 +9,7 @@ mixer strip, a device panel, a touch screen or a control surface. Nothing in it 
 colour. Range, default, value text and flags stay in `clap.params`.
 
 This page is for a host other than ours that wants to read the extension. The layout is declared in
-[`src/omx_clap_ext.h`](../src/omx_clap_ext.h) and pinned member by member by `tests/panel_abi_test.c`
+[`include/omx-clap/ext.h`](../include/omx-clap/ext.h) and pinned member by member by `tests/panel_abi_test.c`
 (`make test-panel-abi`). omx-clap-scan's reader, [`src/scan_panel.c`](../src/scan_panel.c), is the reference for
 the rules below, and `tests/clap_scan_test.c:panel_checks` holds it.
 
@@ -44,7 +44,7 @@ order is the drawing order: sections in index order, controls in index order wit
 | 4 | placement defaults | `omx_clap_panel_description_default_t` | `placement` (return, bus, master; never insert), `param_id`, `value` (its plain value there) |
 
 The codes of families, widgets, display sources and placements are omx-panel's `panel` domain, installed as
-`omxdomain/panel_codes.h`. The widgets are `auto` (0, the host chooses from the parameter's info), `knob`, `fader`,
+`omx-panel/codes.h`. The widgets are `auto` (0, the host chooses from the parameter's info), `knob`, `fader`,
 `switch` and `selector`. We suggest that a host which does not know a code treats the widget as `auto` and leaves the
 display out.
 

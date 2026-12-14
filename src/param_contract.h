@@ -59,9 +59,9 @@
 #include <clap/clap.h>
 #include <openssl/evp.h>
 
-#include "omx_clap_ext.h"
-#include "omx_param_unit_ids.h"
-#include "abi_guard.h"
+#include <omx-clap/ext.h>
+#include <omx-clap/param_unit_ids.h>
+#include <omx-clap/abi_guard.h>
 
 
 /*

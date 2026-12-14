@@ -44,7 +44,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "omx_msgring.h"
+#include <omx-clap/msgring.h>
 
 #define UMP_INPUT_OFF           0
 #define UMP_INPUT_ALSA          1

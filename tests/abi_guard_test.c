@@ -10,7 +10,7 @@
 #include <string.h>
 #include <unwind.h>
 
-#include "../src/abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 static int failures;
 #define CHECK(cond, what) do { if (cond) printf("ok   %s\n", what); else { printf("FAIL %s\n", what); failures++; } } while (0)

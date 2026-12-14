@@ -5,7 +5,7 @@
 # A package build's tests are the plain tier: the targets the spec's %check and debian/rules' dh_auto_test call build
 # nothing with a sanitizer. The sanitizer tiers (thread, address) are jobs of this repository's CI, which has the
 # environment they need; a package build has none of it (no libtsan in an rpm build root, a container whose address
-# space ThreadSanitizer cannot map), and a tier there fails the release (omx-clap-core#32).
+# space ThreadSanitizer cannot map), and a tier there fails the release (omx-clap#32).
 #
 #   tests/package-check-plain.sh            the spec and debian/rules of this tree
 #   tests/package-check-plain.sh --self-test a scratch copy whose %check calls a sanitizer tier is refused
@@ -40,13 +40,13 @@ check() {  # check <spec> <rules>: 0 when the test steps of both build no saniti
 if [ "${1:-}" = --self-test ]; then
     t=$(mktemp -d)
     trap 'rm -rf "$t"' EXIT
-    sed 's/^make test-package$/make test-lv2/' packaging/omx-clap-host.spec > "$t/omx-clap-host.spec"
-    if check "$t/omx-clap-host.spec" debian/rules 2>/dev/null; then
+    sed 's/^make test-package$/make test-lv2/' packaging/omx-clap.spec > "$t/omx-clap.spec"
+    if check "$t/omx-clap.spec" debian/rules 2>/dev/null; then
         echo "package-check-plain --self-test: a %check calling test-lv2 (its sanitizer tiers) was not refused" >&2
         exit 1
     fi
     echo "package-check-plain --self-test: ok (a %check calling test-lv2 is refused)"
     exit 0
 fi
-check packaging/omx-clap-host.spec debian/rules || exit 1
+check packaging/omx-clap.spec debian/rules || exit 1
 echo "package-check-plain: the package builds' test steps build no sanitizer"

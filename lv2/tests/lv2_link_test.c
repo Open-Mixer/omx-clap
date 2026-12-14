@@ -30,9 +30,9 @@
 
 #include <clap/clap.h>
 #include <dlfcn.h>
-#include <omx-clap-host/omx_clap_raw.h>
-#include <omx_clap_lv2.h>
-#include <omx_lv2_features.h>
+#include <omx-clap/raw.h>
+#include <omx-clap/lv2.h>
+#include <omx-clap/lv2_features.h>
 
 static uint32_t in_size(const clap_input_events_t *l)
 {

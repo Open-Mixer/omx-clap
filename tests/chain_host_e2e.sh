@@ -71,7 +71,7 @@ step() {
     fi
 }
 
-# what the host declares it runs, one word a line: a planner reads this, not a version (omx-clap-core#447)
+# what the host declares it runs, one word a line: a planner reads this, not a version (omx-clap#447)
 caps=$("$host" --capabilities 2>/dev/null)
 for c in chain_expect mono_in_stereo; do
     printf '%s\n' "$caps" | grep -qx "$c"

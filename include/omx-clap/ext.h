@@ -49,9 +49,9 @@
 
 #include <clap/plugin.h>
 #include <clap/string-sizes.h>
-#include "omx_param_scales.h"
-#include "omx_param_units.h"
-#include <omxdomain/panel_codes.h>
+#include <omx-clap/param_scales.h>
+#include <omx-clap/param_units.h>
+#include <omx-panel/codes.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -181,7 +181,7 @@ static const char OMX_CLAP_EXT_PANEL_DESCRIPTION[] = "org.openmixer.panel-descri
 
 /*
  * The codes. The tables are this extension's own and declared here, X(code, name, enumerator). The words of the
- * families, widgets, display sources and placements are omx-panel's: its panel domain, rendered as omxdomain/panel_codes.h
+ * families, widgets, display sources and placements are omx-panel's: its panel domain, rendered as omx-panel/codes.h
  * (omx-panel-contract), and the four lists below are its X-macros, X(code, WORD): the code the panel domain gives the
  * word and the word as the header spells it, upper case, which is also the enumerator after the prefixes OMX_CLAP_FAMILY_,
  * OMX_CLAP_WIDGET_, OMX_CLAP_DISPLAY_FROM_ and OMX_CLAP_PLACEMENT_. The word as a plugin and the scan write it is the same

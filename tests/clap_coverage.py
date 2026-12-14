@@ -28,7 +28,7 @@ host     adds each plugin of plugins.tsv on omx-clap-host (`add clap:<file>#<id>
 classify writes coverage.tsv (id, file, answer, code, missing extensions) and coverage.md: hosted N of M,
          the refusals by code with three example ids, the crashes and hangs by file, and per extension id
          declared in the installed CLAP headers the count of plugins that asked for it and whether the host
-         offers it (src/clap_host_extensions.h, and the ones omx-clap-host's configuration turns on in
+         offers it (include/omx-clap/host_extensions.h, and the ones omx-clap-host's configuration turns on in
          src/effects.c, named by their header constants).
 
 The desk run is `make clap-coverage` (desk only, never in CI: the plugins are the desk's); its outputs land

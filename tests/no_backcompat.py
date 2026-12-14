@@ -83,7 +83,7 @@ def relations(root):
     """row 8: the spec and debian/control carry a rename's relations exactly as packaging/renamed.txt states them"""
     bad = []
     rows = renamed(root)
-    spec = text(root, "packaging/omx-clap-host.spec")
+    spec = text(root, "packaging/omx-clap.spec")
     control = text(root, "debian/control")
     want_rpm, want_deb = set(), set()
     for f in rows:
@@ -116,7 +116,7 @@ def relations(root):
     head = spec.split("%package", 1)[0]
     for n, line in enumerate(head.splitlines(), 1):
         if re.match(r"^(Obsoletes|Conflicts):", line):
-            bad.append("row 8 spec: packaging/omx-clap-host.spec:%d: %s is no rename of packaging/renamed.txt" % (n, line.strip()))
+            bad.append("row 8 spec: packaging/omx-clap.spec:%d: %s is no rename of packaging/renamed.txt" % (n, line.strip()))
     for pkg, rel in sorted(have_rpm - want_rpm):
         bad.append("row 8 spec: %s carries %s, no rename of packaging/renamed.txt" % (pkg, rel))
     for pkg, rel in sorted(want_rpm - have_rpm):
@@ -144,9 +144,9 @@ def check(root):
         bad.append("row 2: .github/workflows/abi.yml is still there")
     bad += grep(root, ["Makefile"], r"abi-(stage|baseline|check|sabotage|format|layout)|^ABI_|abi/", "row 2 Makefile ABI gate")
     bad += grep(root, wf, r"abi\.yml|abi-check|test-abi-|\.so\.1\.abi|^  abi:|needs:.*\babi\b", "row 2 workflow ABI gate")
-    bad += grep(root, ["packaging/omx-clap-host.spec", "debian/libomx-clap-dev.install"], r"\.abi\b", "row 2 installed baseline")
+    bad += grep(root, ["packaging/omx-clap.spec", "debian/libomx-clap-dev.install"], r"\.abi\b", "row 2 installed baseline")
     # 7: the meters declaration is ours alone
-    bad += grep(root, ["src/clap_meters.h"], r"__has_include|OMX_CLAP_METERS_FROM_SDK", "row 7 either/or SDK branch")
+    bad += grep(root, ["include/omx-clap/meters.h"], r"__has_include|OMX_CLAP_METERS_FROM_SDK", "row 7 either/or SDK branch")
     # 8: no Breaks/Replaces/Conflicts/Obsoletes but a rename's, as packaging/renamed.txt declares it
     bad += relations(root)
     bad += grep(root, wf, r"\^ (Breaks|Replaces):|^\s*moved:", "row 8 CI grep or langpacks moved")
@@ -159,19 +159,19 @@ def check(root):
 
 def self_test():
     cases = [
-        ("src/clap_host.h", "#define OMX_CLAP_CORE_ABI_OLDEST 18u\n"),
+        ("include/omx-clap/host.h", "#define OMX_CLAP_CORE_ABI_OLDEST 18u\n"),
         ("src/clap_host.c", "void omx_clap_host_config_default_sized(void);\n"),
         ("abi/libomx-clap.so.1.abi", "x\n"),
         ("tests/abi-check.sh", "x\n"),
         (".github/workflows/abi.yml", "x\n"),
         ("Makefile", "abi-check: abi-stage\n"),
         (".github/workflows/ci.yml", "    needs: [abi]\n"),
-        ("packaging/omx-clap-host.spec", "%{_datadir}/omx-clap/libomx-clap.so.*.abi\n"),
-        ("src/clap_meters.h", "#if __has_include(<clap/ext/draft/meters.h>)\n"),
+        ("packaging/omx-clap.spec", "%{_datadir}/omx-clap/libomx-clap.so.*.abi\n"),
+        ("include/omx-clap/meters.h", "#if __has_include(<clap/ext/draft/meters.h>)\n"),
         ("debian/control", "Breaks: foo (<< 1~)\n"),
-        ("packaging/omx-clap-host.spec", "Conflicts: foo < 1\n"),
-        ("packaging/omx-clap-host.spec", "Obsoletes: foo < 1\n"),
-        ("packaging/omx-clap-host.spec", "Provides: omx-clap-core-contract = 0.34.1\n"),
+        ("packaging/omx-clap.spec", "Conflicts: foo < 1\n"),
+        ("packaging/omx-clap.spec", "Obsoletes: foo < 1\n"),
+        ("packaging/omx-clap.spec", "Provides: omx-clap-core-contract = 0.34.1\n"),
         ("debian/control", "Provides: libomx-clap-core1\n"),
         ("packaging/renamed.txt", "omx-clap-x omx-clap-y libomx-clap-x libomx-clap-y 0.34.0\n"),
         (".github/workflows/ci.yml", "          moved: ca:0.32.1\n"),
@@ -185,7 +185,7 @@ def self_test():
         return 1
     failed = 0
     # a rename's relation taken away is found: each line naming an old name dropped from a scratch copy
-    for rel, line in (("packaging/omx-clap-host.spec", "Obsoletes: omx-clap-core-contract < 0.34.0\n"),
+    for rel, line in (("packaging/omx-clap.spec", "Obsoletes: omx-clap-core-contract < 0.34.0\n"),
                       ("debian/control", "Breaks: libomx-clap-core-dev (<< 0.34.0~)\n"),
                       ("debian/control", "Replaces: libomx-clap-core1 (<< 0.34.0~)\n")):
         with tempfile.TemporaryDirectory() as tmp:

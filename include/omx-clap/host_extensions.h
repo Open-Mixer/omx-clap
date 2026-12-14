@@ -29,8 +29,8 @@
  * clap.gui, the caller's own object; this is the list they start from.
  */
 
-#ifndef CLAP_HOST_EXTENSIONS_H
-#define CLAP_HOST_EXTENSIONS_H
+#ifndef OMX_CLAP_HOST_EXTENSIONS_H
+#define OMX_CLAP_HOST_EXTENSIONS_H
 
 /** how many extensions the host object offers: the ids of CLAP_HOST_EXTENSIONS_INIT */
 #define CLAP_HOST_EXTENSION_COUNT 17u
@@ -40,4 +40,4 @@
                                     "clap.timer-support", "clap.posix-fd-support", "clap.thread-pool", "clap.tail", \
                                     "clap.surround/4", "clap.ambisonic/3", "clap.audio-ports-config", NULL }
 
-#endif ///< CLAP_HOST_EXTENSIONS_H
+#endif ///< OMX_CLAP_HOST_EXTENSIONS_H

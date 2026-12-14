@@ -22,8 +22,8 @@
 
 #include <clap/clap.h>
 
-#include "omx_clap_lv2.h"
-#include "omx_clap_raw.h"
+#include <omx-clap/lv2.h>
+#include <omx-clap/raw.h>
 
 #define Q 256u
 #define BLOCKS 400

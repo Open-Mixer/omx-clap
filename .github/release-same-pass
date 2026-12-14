@@ -14,6 +14,6 @@ plugin-hostd
 # moves with plugin-hostd in this pass.
 plugin-qualify
 #
-# plugin-qualification-records: the rpm source and binary, and a deb binary (the deb source is plugin-db-qualification);
+# plugin-qualification-db-base: the rpm source and binary, and a deb binary (the deb source is plugin-qualification-db);
 # it installs through plugin-qualify.
-plugin-qualification-records
+plugin-qualification-db-base

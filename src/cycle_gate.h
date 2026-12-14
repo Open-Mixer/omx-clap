@@ -41,7 +41,7 @@
 #include <stdint.h>
 #include <unistd.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 
 /** A gate: open while both are zero, as a zeroed one is. */
 struct omx_cycle_gate {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-"""Every number the host answers is named in the vocabulary (omx-clap-core#34): each ERR_* name src/ uses, resolved to
+"""Every number the host answers is named in the vocabulary (omx-clap#34): each ERR_* name src/ uses, resolved to
 its number by plugin-hostd-protocol's host-errors.h, has a code with an English sentence in data/, in a domain of
 contract.d/ or in a domain document named by --domain (HOST_REPLY_CODES is plugin-hostd-protocol's domain host since ruling
 R5: its installed host/host.json, or a checkout's contract.d/host/host.json), so a table built from the vocabularies

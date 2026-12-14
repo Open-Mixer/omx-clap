@@ -331,27 +331,27 @@ lv2/clap/lv2_clap.c	output_collect	MIXED	ports/layouts/aux	AUDIO	needs fmt.port_
 lv2/clap/lv2_clap.c	hints_get	NEUTRAL	other	MAIN	copies the omx_resource_hints_t the bundle read; the CLAP extension face
 lv2/clap/lv2_clap.c	omx_clap_lv2_resource_hints_why	NEUTRAL	refusal/errors	MAIN	answers the hints refusal code kept on the plugin record; no LV2 call
 lv2/clap/lv2_clap.c	omx_clap_lv2_abi_clobber	MIXED	other	ANY	needs fmt.abi_clobber (lv2_instance_abi_clobber); the shim lookup is generic
-src/omx_msgring.h	omx_msgring_record_bytes	NEUTRAL	worker/threading/rings	ANY	pure arithmetic; static inline omx_msgring.h:72; no LV2/CLAP type
-src/omx_msgring.h	omx_msgring_init	NEUTRAL	worker/threading/rings	MAIN	static inline omx_msgring.h:78; control-thread bind, no format type
-src/omx_msgring.h	omx_msgring_used	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:88; audio thread (effects.c:2108) and worker (lv2_instance.c:2190)
-src/omx_msgring.h	omx_msgring_push	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:97; RT producer (schedule_work) and worker producer (respond)
-src/omx_msgring.h	omx_msgring_peek	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:124; worker thread and audio-thread response drain
-src/omx_msgring.h	omx_msgring_pop	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:143; same dual-thread consumer as peek
-src/hosted_stage.h	omx_hosted_count	NEUTRAL	process/run	ANY	static inline hosted_stage.h:177; called from RT, worker and main-thread counters alike
-src/hosted_stage.h	omx_hosted_clamp	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:183; RT ceiling clamp, only caller clap_stage.h:1708,2130
-src/hosted_stage.h	omx_hosted_strike_as	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:200; RT fault counter, called only from run_end_why internally
-src/hosted_stage.h	omx_hosted_strike	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:208; convenience wrapper, no call site found outside this header
-src/hosted_stage.h	omx_hosted_deliver	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:218; RT crossfade/copy, only caller clap_stage.h:1888
-src/hosted_stage.h	omx_hosted_stage_init	NEUTRAL	process/run	MAIN	static inline hosted_stage.h:247; control-thread one-time bind, clap_stage.h:681
-src/hosted_stage.h	omx_hosted_out_finite	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:281; RT finite-output scan, clap_stage.h:1667 only
-src/hosted_stage.h	omx_hosted_run_begin	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:293; RT block preamble, clap_stage.h:1893 only
-src/hosted_stage.h	omx_hosted_run_end_why	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:323; RT block tail, clap_stage.h:1910,2123
-src/hosted_stage.h	omx_hosted_run_end	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:361; simplified entry point, no call site found anywhere (unused today)
-src/hosted_stage.h	omx_hosted_prime	NEUTRAL	process/run	MAIN	static inline hosted_stage.h:372; control-thread warm-up loop, clap_stage.h:2247
-src/hosted_stage.h	omx_hosted_queue_init	NEUTRAL	params/contract	MAIN	static inline hosted_stage.h:392; control-thread bind, aliased omx_clap_queue_init clap_stage.h:127
-src/hosted_stage.h	omx_hosted_queue_push	NEUTRAL	params/contract	MAIN	static inline hosted_stage.h:404; control-thread producer, aliased clap_stage.h:128
-src/hosted_stage.h	omx_hosted_queue_drain	NEUTRAL	params/contract	AUDIO	static inline hosted_stage.h:422; RT consumer, clap_stage.h:991
-src/hosted_stage.h	omx_hosted_queue_pending	NEUTRAL	params/contract	ANY	static inline hosted_stage.h:442; advisory, aliased clap_stage.h:129, read from either thread
+include/omx-clap/msgring.h	omx_msgring_record_bytes	NEUTRAL	worker/threading/rings	ANY	pure arithmetic; static inline omx_msgring.h:72; no LV2/CLAP type
+include/omx-clap/msgring.h	omx_msgring_init	NEUTRAL	worker/threading/rings	MAIN	static inline omx_msgring.h:78; control-thread bind, no format type
+include/omx-clap/msgring.h	omx_msgring_used	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:88; audio thread (effects.c:2108) and worker (lv2_instance.c:2190)
+include/omx-clap/msgring.h	omx_msgring_push	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:97; RT producer (schedule_work) and worker producer (respond)
+include/omx-clap/msgring.h	omx_msgring_peek	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:124; worker thread and audio-thread response drain
+include/omx-clap/msgring.h	omx_msgring_pop	NEUTRAL	worker/threading/rings	ANY	static inline omx_msgring.h:143; same dual-thread consumer as peek
+include/omx-clap/hosted_stage.h	omx_hosted_count	NEUTRAL	process/run	ANY	static inline hosted_stage.h:177; called from RT, worker and main-thread counters alike
+include/omx-clap/hosted_stage.h	omx_hosted_clamp	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:183; RT ceiling clamp, only caller clap_stage.h:1708,2130
+include/omx-clap/hosted_stage.h	omx_hosted_strike_as	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:200; RT fault counter, called only from run_end_why internally
+include/omx-clap/hosted_stage.h	omx_hosted_strike	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:208; convenience wrapper, no call site found outside this header
+include/omx-clap/hosted_stage.h	omx_hosted_deliver	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:218; RT crossfade/copy, only caller clap_stage.h:1888
+include/omx-clap/hosted_stage.h	omx_hosted_stage_init	NEUTRAL	process/run	MAIN	static inline hosted_stage.h:247; control-thread one-time bind, clap_stage.h:681
+include/omx-clap/hosted_stage.h	omx_hosted_out_finite	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:281; RT finite-output scan, clap_stage.h:1667 only
+include/omx-clap/hosted_stage.h	omx_hosted_run_begin	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:293; RT block preamble, clap_stage.h:1893 only
+include/omx-clap/hosted_stage.h	omx_hosted_run_end_why	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:323; RT block tail, clap_stage.h:1910,2123
+include/omx-clap/hosted_stage.h	omx_hosted_run_end	NEUTRAL	process/run	AUDIO	static inline hosted_stage.h:361; simplified entry point, no call site found anywhere (unused today)
+include/omx-clap/hosted_stage.h	omx_hosted_prime	NEUTRAL	process/run	MAIN	static inline hosted_stage.h:372; control-thread warm-up loop, clap_stage.h:2247
+include/omx-clap/hosted_stage.h	omx_hosted_queue_init	NEUTRAL	params/contract	MAIN	static inline hosted_stage.h:392; control-thread bind, aliased omx_clap_queue_init clap_stage.h:127
+include/omx-clap/hosted_stage.h	omx_hosted_queue_push	NEUTRAL	params/contract	MAIN	static inline hosted_stage.h:404; control-thread producer, aliased clap_stage.h:128
+include/omx-clap/hosted_stage.h	omx_hosted_queue_drain	NEUTRAL	params/contract	AUDIO	static inline hosted_stage.h:422; RT consumer, clap_stage.h:991
+include/omx-clap/hosted_stage.h	omx_hosted_queue_pending	NEUTRAL	params/contract	ANY	static inline hosted_stage.h:442; advisory, aliased clap_stage.h:129, read from either thread
 src/param_contract.h	pc_sha256_init	NEUTRAL	params/contract	MAIN	generic SHA-256 init, no format type
 src/param_contract.h	pc_sha256_update	NEUTRAL	params/contract	MAIN	generic SHA-256 update, no format type
 src/param_contract.h	pc_sha256_hex	NEUTRAL	params/contract	MAIN	generic SHA-256 finalize/hex, no format type
@@ -368,16 +368,16 @@ src/param_contract.h	pc_read	NEUTRAL	params/contract	MAIN	reads clap_plugin_t ge
 src/param_contract.h	pc_fingerprint_of	NEUTRAL	params/contract	MAIN	pointer arithmetic on the shared omx_clap_param_contract_entry_t layout only
 src/param_contract.h	pc_same	NEUTRAL	params/contract	MAIN	version+fingerprint compare generic; operand struct pc_contract is CLAP-read-specific; CLAP is the face every adapter presents, so neutral
 src/param_contract.h	pc_entry	NEUTRAL	params/contract	MAIN	lookup logic generic; container struct pc_contract is CLAP-host-specific; CLAP is the face every adapter presents, so neutral
-src/omx_clap_midi.h	omx_clap_midi_size	NEUTRAL	midi/events/time	AUDIO	static inline omx_clap_midi.h:42; pure MIDI status-byte length table, no CLAP/LV2 type at all
-src/omx_clap_midi.h	omx_clap_note_midi	NEUTRAL	midi/events/time	AUDIO	static inline omx_clap_midi.h:61; MIDI-byte encoding generic, but input is clap_event_note_t/header_t; CLAP is the face every adapter presents, so neutral
+include/omx-clap/midi.h	omx_clap_midi_size	NEUTRAL	midi/events/time	AUDIO	static inline omx_clap_midi.h:42; pure MIDI status-byte length table, no CLAP/LV2 type at all
+include/omx-clap/midi.h	omx_clap_note_midi	NEUTRAL	midi/events/time	AUDIO	static inline omx_clap_midi.h:61; MIDI-byte encoding generic, but input is clap_event_note_t/header_t; CLAP is the face every adapter presents, so neutral
 
-src/abi_guard.h	omx_abi_guard_block	NEUTRAL	process/run	AUDIO	static inline abi_guard.h:114; the block counter, relaxed atomic
-src/abi_guard.h	omx_abi_guard_note	NEUTRAL	other	ANY	static inline abi_guard.h:120; records a clobbering call, any thread
-src/abi_guard.h	omx_abi_guard_first	NEUTRAL	other	ANY	static inline abi_guard.h:138; reads the first clobber record
-src/abi_guard.h	omx_abi_g	NEUTRAL	process/run	ANY	static inline abi_guard.h:158; the guarded call trampoline, integer return; every plugin entry point
-src/abi_guard.h	omx_abi_gd	NEUTRAL	process/run	ANY	static inline abi_guard.h:170; the guarded call trampoline, double return
-src/abi_guard.h	omx_abi_gf	NEUTRAL	process/run	ANY	static inline abi_guard.h:182; the guarded call trampoline, float return
-src/abi_guard.h	omx_abi_reg_name	NEUTRAL	other	MAIN	static inline abi_guard.h:221; a register's name per architecture
+include/omx-clap/abi_guard.h	omx_abi_guard_block	NEUTRAL	process/run	AUDIO	static inline abi_guard.h:114; the block counter, relaxed atomic
+include/omx-clap/abi_guard.h	omx_abi_guard_note	NEUTRAL	other	ANY	static inline abi_guard.h:120; records a clobbering call, any thread
+include/omx-clap/abi_guard.h	omx_abi_guard_first	NEUTRAL	other	ANY	static inline abi_guard.h:138; reads the first clobber record
+include/omx-clap/abi_guard.h	omx_abi_g	NEUTRAL	process/run	ANY	static inline abi_guard.h:158; the guarded call trampoline, integer return; every plugin entry point
+include/omx-clap/abi_guard.h	omx_abi_gd	NEUTRAL	process/run	ANY	static inline abi_guard.h:170; the guarded call trampoline, double return
+include/omx-clap/abi_guard.h	omx_abi_gf	NEUTRAL	process/run	ANY	static inline abi_guard.h:182; the guarded call trampoline, float return
+include/omx-clap/abi_guard.h	omx_abi_reg_name	NEUTRAL	other	MAIN	static inline abi_guard.h:221; a register's name per architecture
 src/resource_hints.h	resource_hint_max	NEUTRAL	other	MAIN	static inline resource_hints.h:57; the ceiling of a hint's member
 src/resource_hints.h	resource_hint_get	NEUTRAL	other	MAIN	static inline resource_hints.h:73; a hint's member as a figure
 src/resource_hints.h	resource_hint_set	NEUTRAL	other	MAIN	static inline resource_hints.h:88; sets a hint's member, capped

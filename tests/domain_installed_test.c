@@ -3,7 +3,7 @@
 /* The installed tree is the one the loader reads (omx-contract docs/consumer-move.md, step 6 and the recipe's test 7): `make install-contract`
  * into a scratch directory, then omx_domain_open_at() opens the scan domain there, finds the meter scope and a catalog sentence of it.
  * usage: domain_installed_test <installed contract directory> */
-#include <omxcontract/omx_domain.h>
+#include <omx_domain.h>
 
 #include <stdio.h>
 #include <string.h>

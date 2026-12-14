@@ -351,7 +351,7 @@ arrived on, in the dialect the note port prefers:
   MIDI 2.0 rather than counted (`t_midi2` in `tests/clap_stage_test.c`;
   `synth-midi2` in `tests/fake_synth.c` plays from them).
 
-The message types each dialect passes, as `src/clap_stage.h` documents them
+The message types each dialect passes, as `include/omx-clap/stage.h` documents them
 (`tests/dialect_doc_check.sh` fails when the two lists differ):
 
 Passes, CLAP only: note on, note off, all sound off, all notes off, pitch bend, channel pressure, poly pressure.
@@ -769,7 +769,7 @@ Resource hints
 --------------
 
 A plugin may state its own footprint, omx-contract's `RESOURCE_HINTS`
-(3.1.0, `omxcontract/omx_resource_hints.h`): footprint-at-rest,
+(3.1.0, `omx_resource_hints.h`): footprint-at-rest,
 footprint-per-voice and shared-load in bytes, threads-spawned a count,
 streams-from-disk and opens-sockets flags, activate-time in ms. Its entry
 states them by plugin id through the factory
@@ -819,7 +819,7 @@ The host object offers a plugin `clap.note-ports`, `clap.note-name` and
 `clap.event-registry` (below), the four of a full host (A full host,
 below), `clap.surround`, `clap.ambisonic` and the host half of
 `clap.audio-ports-config`, seventeen in all
-(`src/clap_host_extensions.h`); the two layout extensions answer their
+(`include/omx-clap/host_extensions.h`); the two layout extensions answer their
 draft ids too.
 
 - `note-ports.supported_dialects` answers what a note input can be fed in:
@@ -896,7 +896,7 @@ What a plugin may ask of any host besides its audio and its parameters:
   `CLAP_PARAM_IS_BYPASS`) is set back to off before the plugin runs again, so
   a preset saved bypassed elsewhere does not silence the plugin it is recalled
   on. Bypass is the host's, per stage; a project or session reload keeps the
-  plugin's own last state, bypassed included (omx-clap-core#20).
+  plugin's own last state, bypassed included (omx-clap#20).
 - `org.openmixer.properties/1`, a plugin's file and text properties: the host
   answers `org.openmixer.properties` in `clap.event-registry`, reads the
   plugin's table once at load (P1 to P3: unique ids, no symbol a parameter's,
@@ -1022,7 +1022,7 @@ instance that is initialised, read and destroyed without being activated:
   the declaration is refused, every figure then `null`. The text form is
   one line of the declared hints. Absent when the plugin states none;
 - the panel the plugin publishes (`org.openmixer.panel-description/1`, as
-  `src/omx_clap_ext.h` declares it), in the extension's own
+  `include/omx-clap/ext.h` declares it), in the extension's own
   shape: `family`, `fingerprint`, then its five tables in their published
   order, `sections` (`key`, `labelKey`, `label`), `controls` (`paramId`,
   `section`, `widget`, `labelKey`, `label`, `visibleParamId`, `visibleMask`),
@@ -1037,7 +1037,7 @@ instance that is initialised, read and destroyed without being activated:
   plugin leaves empty or cannot count is `[]`, an entry its `get` refuses is
   left out, a family or fingerprint it has no function for is `null`. A
   table the plugin counts past `OMX_CLAP_PANEL_DESCRIPTION_MAX_ENTRIES`
-  (4096, `src/omx_clap_ext.h`) is refused before anything is reserved for
+  (4096, `include/omx-clap/ext.h`) is refused before anything is reserved for
   it and none of its entries is read: in place of its array it is
   `{"refused":"too-many","count":<the plugin's count>,"max":4096}`, and the
   other tables print as they are.
@@ -1264,6 +1264,6 @@ this table does not; a row for a header an older CLAP lacks is kept.
 | `ext/draft/webview.h` | not planned in the console | a plugin's own UI, as `gui` (the GUI decision) |
 
 Besides the headers: `clap.meters/1`, the console's own meters extension
-(`src/clap_meters.h`, docs/meters.md), is supported, and so is the
+(`include/omx-clap/meters.h`, docs/meters.md), is supported, and so is the
 preset-discovery factory (Presets above).
 

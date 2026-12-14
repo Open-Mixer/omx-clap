@@ -70,7 +70,7 @@
 #define OMX_HOSTING_FEATURES_MISSING "hosting.features.missing" ///< unsuitable: the plugin requires a feature the host does not provide; the LV2 adapter refuses it at add from its TTL, before its binary is opened
 /** The source sentence (English) of OMX_HOSTING_FEATURES_MISSING. */
 #define OMX_HOSTING_FEATURES_MISSING_TEXT_EN "This plugin is missing a feature it needs to run here. Provide that feature, or run it elsewhere."
-#define OMX_HOSTING_FEATURES_PORTS_UNREADABLE "hosting.features.ports-unreadable" ///< the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap-core#255)
+#define OMX_HOSTING_FEATURES_PORTS_UNREADABLE "hosting.features.ports-unreadable" ///< the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap#255)
 /** The source sentence (English) of OMX_HOSTING_FEATURES_PORTS_UNREADABLE. */
 #define OMX_HOSTING_FEATURES_PORTS_UNREADABLE_TEXT_EN "This plugin declares ports its reader cannot read, so none of them reach the host. The fault is in the plugin\342\200\231s own bundle, not in this host."
 #define OMX_HOSTING_FEATURES_ALL_PROVIDED "hosting.features.all-provided" ///< suitable: every feature the plugin requires is provided, and nothing in its descriptor is a caution

@@ -42,7 +42,7 @@
 #include <clap/events.h>
 #include <clap/fixedpoint.h>
 
-#include "clap_stage.h"
+#include <omx-clap/stage.h>
 
 /** mod-host's ranges for set_bpm and set_bpb: a value outside them answers ERR_JACK_VALUE_OUT_OF_RANGE */
 #define HOST_TRANSPORT_BPM_MIN      20.0

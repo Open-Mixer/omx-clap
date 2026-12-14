@@ -18,8 +18,8 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-#ifndef CLAP_HOST_LIMITS_H
-#define CLAP_HOST_LIMITS_H
+#ifndef OMX_CLAP_HOST_LIMITS_H
+#define OMX_CLAP_HOST_LIMITS_H
 /*
  * GENERATED: DO NOT EDIT BY HAND.
  * Rendered from HOSTING_IDLE_CODES and HOSTING_WINDOW_CODES of contract.d/hosting/hosting.json, the hosting domain, where
@@ -48,4 +48,4 @@
 /** The source sentence (English) of CLAP_HOST_CODE_WINDOW_REFUSED. */
 #define CLAP_HOST_CODE_WINDOW_REFUSED_TEXT_EN "The plugin refused to create, embed or show its own window when asked. Run it without a window."
 
-#endif /* CLAP_HOST_LIMITS_H */
+#endif /* OMX_CLAP_HOST_LIMITS_H */

@@ -17,7 +17,7 @@ For where the cost sits today, see the technical note
 
 ## What the stage promises today, and what replaces it
 
-`src/clap_stage.h` opens with "Out of place, always": the lane is copied into private bounce inputs, the plugin writes
+`include/omx-clap/stage.h` opens with "Out of place, always": the lane is copied into private bounce inputs, the plugin writes
 private bounce outputs, and `omx_hosted_stage_init` refuses a bounce whose four buffers are not distinct. That promise
 gives three things, and each must survive it:
 

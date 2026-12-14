@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "omx_clap_ext.h"
+#include <omx-clap/ext.h>
 
 /* PRECONDITION: the pins below are the LP64 layout (x86_64, aarch64): 8-byte pointers and an 8-byte, 8-aligned double.
  * Every target this tree ships for is LP64; a 32-bit build fails here, by name, before any offset could mislead. */

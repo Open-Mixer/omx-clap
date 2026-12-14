@@ -91,7 +91,7 @@ def copies(tree):
 def self_test():
     plants = [
         ("protocol/plugin-hostd.json", '{\n  "protocol": "plugin-hostd",\n  "version": 1\n}\n'),
-        ("include/plugin-hostd/protocol.h", "#ifndef PLUGIN_HOSTD_PROTOCOL_H\n#define PLUGIN_HOSTD_PROTOCOL_H\n#endif\n"),
+        ("include/plugin-hostd-protocol/surface.h", "#ifndef PLUGIN_HOSTD_PROTOCOL_H\n#define PLUGIN_HOSTD_PROTOCOL_H\n#endif\n"),
         ("src/verbs_copy.h", "#define PHD_VERBS(X) \\\n    X(A, \"a\", \"\", \"\", \"\")\n"),
         ("lv2/clap/old_verbs.h", '#define OMX_VERB_CHAIN_FMT "chain %i %i ..."\n'),
         ("data/more.json", '{\n  "V": {\n    "kind": "verbs",\n    "verbs": {}\n  }\n}\n'),

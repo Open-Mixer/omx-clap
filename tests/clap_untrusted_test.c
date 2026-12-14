@@ -22,9 +22,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/clap_host.h"
-#include "../src/clap_host_limits.h"
-#include "../src/hosted_stage_limits.h"
+#include <omx-clap/host.h>
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "../src/layout_pin.h"
 
 static int failures = 0;

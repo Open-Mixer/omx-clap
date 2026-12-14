@@ -28,7 +28,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "clap_stage.h"
+#include <omx-clap/stage.h>
 
 #define BLOCK 64u
 #define BLOCKS 200000u

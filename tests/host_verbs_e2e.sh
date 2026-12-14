@@ -16,7 +16,7 @@
 # HOST_VERBS_FIXTURES:    the directory of fake.clap and fake_synth.clap (default tests/)
 # HOST_VERBS_REGISTRATION: the registration table (default src/main.c)
 # PHD_PIN_LAYOUT_SCHEME:  the layout scheme plugin-db's pin.h declares, read from it by make test-host-verbs
-# HOST_VERBS_HEADER:      plugin-hostd-protocol's plugin-hostd/plugin_hostd_protocol_host_verbs.h, whose OMX_VERB_*_FMT the
+# HOST_VERBS_HEADER:      plugin-hostd-protocol's plugin-hostd-protocol/verbs.h, whose OMX_VERB_*_FMT the
 #                         registration table names (the render of the verbs this host answers since ruling R5; make
 #                         test-host-verbs finds it on the protocol's include path)
 

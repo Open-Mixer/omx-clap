@@ -77,8 +77,8 @@
 #include <xmmintrin.h>
 #endif
 
-#include <omxdsp/omxdsp_definitions.h>
-#include "clap_stage.h"
+#include <omx-dsp/definitions.h>
+#include <omx-clap/stage.h>
 
 static const float RATES[] = {44100.0f, 48000.0f, 88200.0f, 96000.0f, 176400.0f, 192000.0f};
 /** The rate the arm now running activates its plugin at — set only by main's loop. */

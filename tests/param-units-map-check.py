@@ -18,7 +18,7 @@ scale-maps-check.py.
       a words item whose words copy PARAM_UNITS by x-from, each id its word's const; any other kind is refused), and every mapped id is a standard id of omx-contract's PARAM_UNITS, a word's const as released (dB, Hz, deg, dBPerOct;
       never the lowercase key the word is filed under, which is this level's spelling), and no two codes map to one id;
   (r) the renders are omx-clap's (project omx-clap, guards OMX_CLAP_*), the ids item has its own x-file and renders
-      src/omx_param_unit_ids.h (OMX_PARAM_UNIT_IDS(X), X(OMX_CLAP_UNIT_<TOKEN>, "<token>", "<id>")), and the committed
+      include/omx-clap/param_unit_ids.h (OMX_PARAM_UNIT_IDS(X), X(OMX_CLAP_UNIT_<TOKEN>, "<token>", "<id>")), and the committed
       header holds the item's rows in its order. --self-test plants each
       failure (an id removed from a copy of PARAM_UNITS, two codes onto one id, a code moved, a token with no id) and
       each must be red.
@@ -52,8 +52,8 @@ def const_case(s):
     return re.sub(r"[^A-Za-z0-9]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)).upper()
 
 
-IDS_HEADER = "src/omx_param_unit_ids.h"
-UNITS_HEADER = "src/omx_param_units.h"
+IDS_HEADER = "include/omx-clap/param_unit_ids.h"
+UNITS_HEADER = "include/omx-clap/param_units.h"
 
 
 def is_string_sheet(value):

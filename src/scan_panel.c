@@ -18,7 +18,7 @@
 #include <clap/ext/draft/mini-curve-display.h>
 
 #include "scan_panel.h"
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 /* the size of each table's structure */
 static const size_t g_row_size[SCAN_PANEL_TABLE_COUNT] = {

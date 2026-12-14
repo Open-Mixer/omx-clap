@@ -8,7 +8,7 @@ name: fuzz
 # it names; every check's own record met; the coverage witness held to its floor; the corpus current; and each harness
 # linked fully static. An input that crashes a harness is uploaded as the fuzz-findings artifact. Fedora's toolchain is
 # installed and, of the OpenMixer channel, omx-contract-devel alone: the preset reader the harnesses are built from
-# writes JSON strings through its one writer, <omxcontract/omx_json_write.h> (3.9.0).
+# writes JSON strings through its one writer, <omx_json_write.h> (3.9.0).
 
 on:
   push:
@@ -92,8 +92,8 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False --setopt=retries=10 git clang compiler-rt llvm make gawk \
             diffutils glibc-static
 
-      # src/preset_file.c, which every harness is built from, includes <omxcontract/omx_json_write.h>, and its
-      # src/preset_file.h <plugin-hostd/protocol.h> for the ceiling its file limit is asserted under
+      # src/preset_file.c, which every harness is built from, includes <omx_json_write.h>, and its
+      # src/preset_file.h <plugin-hostd-protocol/surface.h> for the ceiling its file limit is asserted under
       - name: Add the OpenMixer repository
         uses: Open-Mixer/.github/.github/actions/add-openmixer@openmixer-v1
         with:
@@ -105,7 +105,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install omx-contract-devel and plugin-hostd-protocol-devel from the OpenMixer channel
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
 
       # fuzz-sabotage applies each mutant with git and restores it with git checkout
       - name: Let git work in the checkout

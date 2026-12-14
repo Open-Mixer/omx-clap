@@ -13,7 +13,7 @@
 
 #include <clap/clap.h>
 
-#include "omx_clap_lv2.h"
+#include <omx-clap/lv2.h>
 
 #define MAX_BUNDLES 16
 

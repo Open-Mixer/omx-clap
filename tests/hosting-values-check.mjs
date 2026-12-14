@@ -106,7 +106,7 @@ const sources = cSources(dir);
 const bad = [...check(want, texts), ...respellings(want.fields, sources)];
 if (bad.length) { for (const b of bad) console.error(`hosting-values-check: ${b}`); process.exit(1); }
 const total = want['clap_host_limits.h'].size + want['hosted_stage_limits.h'].size;
-if (!self) { console.log(`hosting-values-check: ${total} declared values held by src/hosted_stage_limits.h and src/clap_host_limits.h, each spelled once in ${Object.keys(sources).length} C files`); process.exit(0); }
+if (!self) { console.log(`hosting-values-check: ${total} declared values held by include/omx-clap/hosted_stage_limits.h and include/omx-clap/host_limits.h, each spelled once in ${Object.keys(sources).length} C files`); process.exit(0); }
 
 // one sabotage arm per declared value, and one per define the declaration does not name
 let arms = 0;

@@ -90,9 +90,9 @@
 #include <lv2/urid/urid.h>
 #include <lv2/state/state.h>
 
-#include "../../src/clap_chain.h"
-#include "../../src/clap_host.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/chain.h>
+#include <omx-clap/host.h>
+#include <omx-clap/lv2.h>
 #include "fixtures/lv2_fakes.h"
 #include "fixtures/lv2_worker_gain.h"
 #include "fixtures/lv2_time_probe.h"

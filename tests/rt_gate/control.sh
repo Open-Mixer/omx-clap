@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
-# control.sh <omx-rt-gate> <cc>: the gate against tests/rt_gate/host_roots.c as this tree binds it (make
+# control.sh <omx-dsp-rt-gate> <cc>: the gate against tests/rt_gate/host_roots.c as this tree binds it (make
 # test-rt-gate-control). Every host root is derived with its role; the clean unit reads green; a malloc, a lock and a
 # sleep planted in try_push, and a malloc planted in respond, each read red with its code. RT_GATE_TABLES=<dir> runs it
 # on other tables (tests/rt_gate/sabotage.sh). Exit 0 when all hold, 1 on the first that does not.
 set -u
-gate=${1:?usage: control.sh <omx-rt-gate> <cc>}; cc=${2:?usage: control.sh <omx-rt-gate> <cc>}
+gate=${1:?usage: control.sh <omx-dsp-rt-gate> <cc>}; cc=${2:?usage: control.sh <omx-dsp-rt-gate> <cc>}
 here=$(cd "$(dirname "$0")" && pwd)
 tables=()
 [ -n "${RT_GATE_TABLES:-}" ] && tables=(--tables "$RT_GATE_TABLES")

@@ -59,12 +59,12 @@
 #include <lv2/uri-map/uri-map.h>
 #include <lv2/urid/urid.h>
 #include <lv2/worker/worker.h>
-#include <omxcontract/omx_resource_hints.h>
+#include <omx_resource_hints.h>
 
-#include "omx_lv2_features.h"
+#include <omx-clap/lv2_features.h>
 #include "lv2_rtmempool.h"
-#include "omx_clap_vocabulary.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/vocabulary.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 /* The pool's URI as the specification spells it: the header's LV2_RTSAFE_MEMORY_POOL__Pool macro drops the '#'
  * ("…/rtmempoolPool"), and that is what a plugin compiled against it asks for, while a description written by hand
@@ -515,7 +515,7 @@ void lv2_plugin_close(struct lv2_plugin *plugin);
 struct lv2_instance *lv2_instance_new(const struct lv2_plugin *plugin);
 
 struct omx_abi_clobber;
-/* the instance's first plugin call that returned with a callee-saved register changed (src/abi_guard.h): 1 and *out
+/* the instance's first plugin call that returned with a callee-saved register changed (include/omx-clap/abi_guard.h): 1 and *out
  * filled when there was one, 0 otherwise; any thread */
 int lv2_instance_abi_clobber(const struct lv2_instance *in, struct omx_abi_clobber *out);
 

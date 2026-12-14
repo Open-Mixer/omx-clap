@@ -64,8 +64,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef CLAP_STAGE_H
-#define CLAP_STAGE_H
+#ifndef OMX_CLAP_STAGE_H
+#define OMX_CLAP_STAGE_H
 
 
 /*
@@ -80,11 +80,11 @@
 #include <clap/plugin.h>
 #include <clap/process.h>
 
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 #include "fault_trap.h"
-#include "hosted_stage.h"
-#include "omx_clap_midi.h"
-#include "omx_msgring.h"
+#include <omx-clap/hosted_stage.h>
+#include <omx-clap/midi.h>
+#include <omx-clap/msgring.h>
 
 
 /*
@@ -280,7 +280,7 @@ struct omx_clap_stage
     // guard that records the first change is the instance's, guard_off bytes after the stage (omx_clap_host_abi_clobber)
     uint32_t guard_off;                                 ///< bytes from the stage to the instance's guard; 0: a stage of its own,
                                                         ///< whose calls are guarded and not recorded
-    // ABI 23: the stage holds only what its plugin declares (omx-clap-core#277). The auxiliary outputs' and the notes'
+    // ABI 23: the stage holds only what its plugin declares (omx-clap#277). The auxiliary outputs' and the notes'
     // storage is the binder's, sized from the ports and note ports the plugin declares; a stage with none holds none
     clap_audio_buffer_t aout_main;                      ///< the main output's buffer while no auxiliary store is bound: aout points here
     uint32_t aux_cap;                                   ///< auxiliary output ports the bound store holds, 0 with none

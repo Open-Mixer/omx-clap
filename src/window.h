@@ -32,7 +32,7 @@
 #ifndef WINDOW_H
 #define WINDOW_H
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 
 /* offer the host's clap.gui to every plugin opened from now on: before the first add (omx_clap_host_offer_gui) */
 void window_init(void);

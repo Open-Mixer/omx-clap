@@ -10,4 +10,4 @@ Version: @VERSION@
 Requires: clap
 Requires.private: omx-clap, libcrypto
 Libs: -L${libdir} -lomx-clap-lv2 -lcrypto -ldl -lpthread -lm
-Cflags: -I${includedir}/omx-clap-lv2
+Cflags: -I${includedir}

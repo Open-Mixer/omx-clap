@@ -7,7 +7,7 @@ make [PROTOCOL_DIR=<plugin-hostd-protocol checkout>] [CLAP_CFLAGS=-I<clap header
 
 The protocol is plugin-hostd-protocol's `libplugin-hostd-protocol.so.0`, linked
 as a shared library, with its headers and the declaration of plugin-hostd's
-verbs (`plugin-hostd/plugin_hostd_protocol_host_verbs.h`): from `pkg-config
+verbs (`plugin-hostd-protocol/verbs.h`): from `pkg-config
 plugin-hostd-protocol` when it is installed (the plugin-hostd-protocol-devel
 package), otherwise from `PROTOCOL_DIR` (default `../plugin-hostd-protocol`), a
 checkout where the library is built if missing and whose path becomes the
@@ -100,7 +100,7 @@ run the MIDI 2.0 input's closed-form tests (plugin-hostd#363):
 `tests/ump_input_test` (a packet's place in its JACK cycle, JACK's time to a
 frame, the ring drained into the note layer: a per-note bend on its note id at
 its frame) and every guard of `t_ump` in `tests/clap_stage_test.c` broken in a
-copy of `src/clap_stage.h` and seen red.
+copy of `include/omx-clap/stage.h` and seen red.
 
     make test-jack-ump-pw
 
@@ -428,7 +428,7 @@ their records and their seeds; `.github/workflows/fuzz.yml` runs them all.
 The hosting limits are declared in `data/hosting.json` and the hosting codes in
 the hosting domain, `contract.d/hosting/hosting.json` (each item's `x-file` the data
 path the render rebuilds it into); every hosting code the
-sources write is an `OMX_HOSTING_*` macro of `src/omx_clap_vocabulary.h`, their
+sources write is an `OMX_HOSTING_*` macro of `include/omx-clap/vocabulary.h`, their
 render (`render --package omx-clap`), and
 `make test-codes` (in `make test` and `make test-fake`, `tests/hosting-codes-check.sh`)
 fails on a `"hosting.` literal in `src/` or `lv2/` and on an `OMX_HOSTING_*`
@@ -457,12 +457,12 @@ shares with plugin-hostd (`track_info`, `remote_pages`, `remote_page_get`,
 `all_notes_off`) and its own (`audio_ports`, `hide_external_ui`, `idle_hold`,
 `note_drops`, `note_out_drops`), each with its format, its reply, the refusal
 codes it answers (`HOST_REPLY_CODES` of its domain `host`) and what each host
-owes it. Their render, `<plugin-hostd/plugin_hostd_protocol_host_verbs.h>`,
+owes it. Their render, `<plugin-hostd-protocol/verbs.h>`,
 names a verb `OMX_VERB_<VERB>` and `OMX_VERB_<VERB>_FMT`, its refusals' numbers
 `OMX_VERB_<VERB>_CODES_INIT`, and `plugin_hostd_protocol_host_verbs()` is the
 table of what each host owes each verb;
 another host renders the same macros from the installed contract directory
-(`omx-contract render --target c --installed`, `omxcontract/omx_host_verbs.h`).
+(`omx-contract render --target c --installed`, `omx_host_verbs.h`).
 `src/host_verbs.h` holds the grammar over it.
 `make test-codes` runs `tests/host-verbs-check.sh`, which fails on a verb's word
 or format typed in `src/` or `lv2/` and on a `HOST_REPLY_*` number that is not
@@ -490,7 +490,7 @@ omx-contract's reader and renders the package's own files with
 `omx-contract render --package omx-clap --with-domain <dir>/hosting` (and the
 other domains this tree owns), framed by the `render` word of `data/hosting.json`
 and the hosting domain's `x-render` (header, guard, project, banner, prefixes, the
-omitted fields, the level rule): `src/clap_host_limits.h`, `src/hosted_stage_limits.h`
+omitted fields, the level rule): `include/omx-clap/host_limits.h`, `include/omx-clap/hosted_stage_limits.h`
 and the TypeScript modules `ts/omx-clap-hosting.js` and `ts/omx-clap-hosting-codes.js`
 with their `.d.ts` must be that render, byte for byte. Beside that, `tests/hosting-values-check.mjs` takes the
 values of `HOSTED_STAGE_LIMITS` as the reader parsed them (`render --target json`) and holds every
@@ -512,7 +512,7 @@ never needs it.
 `lv2/core` is the LV2 host, with no CLAP in it: the bundle and its ports, the
 refusals, the features the plugin is given, the worker thread and the LV2 half of a
 block. `lv2/clap` is the shim that makes it a CLAP plugin; its header,
-`lv2/clap/omx_clap_lv2.h`, and the feature provider's, `lv2/core/omx_lv2_features.h`,
+`include/omx-clap/lv2.h`, and the feature provider's, `include/omx-clap/lv2_features.h`,
 are the whole public surface:
 
     omx_clap_lv2_configure(&cfg, why);           /* once per process: the features to provide, the numbers */
@@ -534,7 +534,7 @@ feature array with `omx_lv2_features_build`, checks a plugin's required features
 `omx_lv2_features_admit` and opens its binary with `omx_lv2_open`, all without CLAP.
 
 `make install` installs the archive, `omx-clap-lv2/omx_clap_lv2.h`,
-`omx-clap-lv2/omx_lv2_features.h` and `omx-clap-lv2.pc`; the packages are
+`omx-clap/lv2_features.h` and `omx-clap-lv2.pc`; the packages are
 `omx-clap-lv2-devel` (RPM) and `libomx-clap-lv2-dev` (deb).
 
     make test-lv2
@@ -560,4 +560,4 @@ source file spells it. A release is: put the
 version in `VERSION`, the spec's `Version` and a new top entry of `debian/changelog`, run `make render-domain` and commit `contract.d/hosting/hosting.json` (it carries `VERSION`; see the README's release steps), and tag `v<version>`. `make version-check` and the version job in CI refuse a tree
 whose files disagree. There is no changelog file: git history is the changelog.
 
-The contract ratchet: `make contract-ratchet` runs omx-contract's installed `omx-contract-ratchet` (its `docs/contract-ratchet.md`) against the merge base with devel; every exported C function a change touches needs a doc comment with `PRE:` and `POST:` lines and its PRE checked (an `assert`, or `OMXC_PRE` from `<omxcontract/omx_check.h>`; `OMXC_RT_PRE` on the audio thread, compiled out under `NDEBUG`), and every touched public Python function a docstring with both lines. Old code gets its contract when it is next touched.
+The contract ratchet: `make contract-ratchet` runs omx-contract's installed `omx-contract-ratchet` (its `docs/contract-ratchet.md`) against the merge base with devel; every exported C function a change touches needs a doc comment with `PRE:` and `POST:` lines and its PRE checked (an `assert`, or `OMXC_PRE` from `<omx_check.h>`; `OMXC_RT_PRE` on the audio thread, compiled out under `NDEBUG`), and every touched public Python function a docstring with both lines. Old code gets its contract when it is next touched.

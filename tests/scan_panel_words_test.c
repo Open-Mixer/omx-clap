@@ -5,7 +5,7 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-/* The panel words of the extension are omx-panel's (omxdomain/panel_codes.h), read through omx_clap_ext.h's lists: the
+/* The panel words of the extension are omx-panel's (omx-panel/codes.h), read through omx_clap_ext.h's lists: the
  * scan's lookups of a code's word and enumerator, called, answer what omx-panel's domain says at its 1.1.0 (the golden
  * below, frozen from the lists omx_clap_ext.h spelled before): 13 families, 5 widgets, 4 display sources, 4 placements.
  * A header without a word is red (the sabotage arm of `make test-panel-words`). */

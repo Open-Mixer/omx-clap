@@ -19,7 +19,7 @@
  */
 
 /*
- * msgring_test.c: closed-form test of the worker message ring (src/omx_msgring.h).
+ * msgring_test.c: closed-form test of the worker message ring (include/omx-clap/msgring.h).
  *
  *   make test-msgring
  *
@@ -35,8 +35,8 @@
  *    it is empty. A record is contiguous, so an empty ring is only sure to take cap/2 bytes; a 4096-byte ring cannot
  *    take that request from any position.
  */
-#include "../src/omx_msgring.h"
-#include "../src/hosted_stage_limits.h"
+#include <omx-clap/msgring.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 #include <limits.h>
 

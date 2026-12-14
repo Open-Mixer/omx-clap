@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
-# The parameter unit codes are this tree's own, rendered into src/omx_param_units.h from the omx-param-contract domain, and
+# The parameter unit codes are this tree's own, rendered into include/omx-clap/param_units.h from the omx-param-contract domain, and
 # the JSON string writer is omx-contract's: no other file keeps a copy of either. The units are that header's
 # OMX_PARAM_UNITS(X) (omx_clap_ext.h names that table and spells no row), and a
-# JSON string is written by <omxcontract/omx_json_write.h> (omx_json_escape_byte, omx_json_write_string,
+# JSON string is written by <omx_json_write.h> (omx_json_escape_byte, omx_json_write_string,
 # omx_json_string), never by an escape loop of a file's own. A copy that comes back drifts from the sheet the other
 # consumers read, or spells an escape the one writer does not.
 #
@@ -33,14 +33,14 @@ MARKS = [
     # a quote or a backslash escaped by hand, through a format
     (re.compile(r'"\\\\%c"'), "a quote or backslash escaped by hand"),
     # omx-contract's old copy of the unit codes: this tree reads its own render, "omx_param_units.h"
-    (re.compile(r'^#\s*include\s*[<"]omxcontract/omx_param_units\.h[>"]', re.M), "an include of omx-contract's old unit header"),
+    (re.compile(r'^#\s*include\s*[<"]omx_param_units\.h[>"]', re.M), "an include of omx-contract's old unit header"),
 ]
 # where the marks are looked for: the sources and the headers; the fuzz harnesses render the writer's format on
 # purpose, as its oracle, and the tests plant copies on purpose
 SCANNED = ("src", "lv2", "tools")
 SUFFIXES = (".c", ".h")
 # the one file that holds the units table on purpose: the render of the domain that owns it
-RENDERED = ("src/omx_param_units.h",)
+RENDERED = ("include/omx-clap/param_units.h",)
 
 
 def tracked(tree):
@@ -80,9 +80,9 @@ def self_test():
          "a \\u escape loop of its own"),
         ("tools/json_copy.c", "static void esc(FILE *f, int c) { fprintf(f, \"\\\\%c\", c); }\n",
          "a quote or backslash escaped by hand"),
-        ("src/old_units_include.h", "#include <omxcontract/omx_param_units.h>\n",
+        ("src/old_units_include.h", "#include <omx_param_units.h>\n",
          "an include of omx-contract's old unit header"),
-        ("lv2/old_units_quoted.h", "#include \"omxcontract/omx_param_units.h\"\n",
+        ("lv2/old_units_quoted.h", "#include \"omx_param_units.h\"\n",
          "an include of omx-contract's old unit header"),
     ]
     failed = 0

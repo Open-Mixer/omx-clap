@@ -32,7 +32,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "../src/clap_chain.h"
+#include <omx-clap/chain.h>
 #include "test_util.h"
 
 #define COMPRESSOR      "org.omx-clap-host.test.compressor"

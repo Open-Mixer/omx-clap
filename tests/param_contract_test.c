@@ -34,9 +34,9 @@
 // the reading half (pc_read, pc_entry) is the host test's, through the library
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "../src/param_contract.h"
-#include "../src/omx_param_unit_ids.h"
+#include <omx-clap/param_unit_ids.h>
 
-#include <omxcontract/omx_contract.h>
+#include <omx_contract.h>
 
 // the scale codes are omx-contract's PARAM_SCALES positions: how many scales there are, here; which word stands at which
 // ordinal, in main

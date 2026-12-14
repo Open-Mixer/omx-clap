@@ -19,7 +19,7 @@
  */
 
 /*
- * lv2_activate_run_race_test.c — omx-clap-core#3: activate is serialised against the first run.
+ * lv2_activate_run_race_test.c — omx-clap#3: activate is serialised against the first run.
  *
  * One instance of the host fixture, activated once to prime it, then raced for ROUNDS iterations: one thread calls
  * lv2_instance_activate at an alternating rate (48000/96000), which drops and remakes the instance every time (a

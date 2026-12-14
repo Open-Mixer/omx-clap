@@ -15,7 +15,7 @@ Version: @VERSION@
 Requires: clap
 # hosted_stage.h takes its DSP words from omx-dsp's headers, which name omx-contract's; clap_host.h its hosting codes
 # from omx_clap_vocabulary.h, installed beside it, and the resource hints from omx-contract's
-# omxcontract/omx_resource_hints.h; nothing of either is linked. Named without a version: no floor (owner ruling 2026-11-24)
-Requires.private: omxdsp, omx-contract, libcrypto
+# omx_resource_hints.h; nothing of either is linked. Named without a version: no floor (owner ruling 2026-11-24)
+Requires.private: omx-dsp, omx-contract, libcrypto
 Libs: -L${libdir} -lomx-clap
 Cflags: -I${includedir}

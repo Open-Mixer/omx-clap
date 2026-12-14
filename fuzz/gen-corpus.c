@@ -21,7 +21,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include <omxcontract/omx_vocabulary.h>
+#include <omx_vocabulary.h>
 
 #include "fuzz.h"
 #include "lv2_locate.h"

@@ -46,7 +46,7 @@ $tool validate --contract-dir "$dir" --needs "omx-clap@>= $version" --catalogs c
 $tool links --check --root . --contract-dir "$dir" $with --package omx-clap
 
 # the renders this tree commits, as <target>:<committed path>; the output's name is the committed file's
-committed='c:src/clap_host_limits.h c:src/hosted_stage_limits.h c:src/omx_clap_vocabulary.h c:src/omx_param_units.h c:src/omx_param_unit_ids.h c:src/omx_param_scales.h ts:ts/omx-clap-hosting.js ts:ts/omx-clap-hosting.d.ts ts:ts/omx-clap-hosting-codes.js ts:ts/omx-clap-hosting-codes.d.ts ts:ts/omx-clap-vocabulary.js ts:ts/omx-clap-vocabulary.d.ts'
+committed='c:include/omx-clap/host_limits.h c:include/omx-clap/hosted_stage_limits.h c:include/omx-clap/vocabulary.h c:include/omx-clap/param_units.h c:include/omx-clap/param_unit_ids.h c:include/omx-clap/param_scales.h ts:ts/omx-clap-hosting.js ts:ts/omx-clap-hosting.d.ts ts:ts/omx-clap-hosting-codes.js ts:ts/omx-clap-hosting-codes.d.ts ts:ts/omx-clap-vocabulary.js ts:ts/omx-clap-vocabulary.d.ts'
 
 bad=0
 for target in c ts; do

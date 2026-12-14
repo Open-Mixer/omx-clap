@@ -620,7 +620,7 @@ static void t_layouts(void)
     }
 }
 
-/* ---- the port shapes of omx-clap-core#3: mixed, CV, side chain, atom, latency-only, aux-only, each asserting the
+/* ---- the port shapes of omx-clap#3: mixed, CV, side chain, atom, latency-only, aux-only, each asserting the
  * classified port set read_ports and read_roles produce, from the TTL alone except the rsz arm, which needs a run */
 
 /* aux-only: the only output is lv2:isSideChain, so read_side finds no main output; the port must stay auxiliary

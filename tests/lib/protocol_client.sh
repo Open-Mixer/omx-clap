@@ -5,7 +5,7 @@
 # plugin-hostd-protocol's python3-plugin-hostd-client (plugin_hostd_client.Client), or the clients/python of the
 # PROTOCOL_DIR checkout a build against one exports. Nothing here frames a command: the client writes the line and its
 # NUL and reads the reply up to its NUL. This tree sources no file of plugin-hostd's (a lower layer tests against
-# nothing above it: omx-clap-core#277, the n20 build-order cycle); the readiness wait is host_ready_wait.sh's.
+# nothing above it: omx-clap#277, the n20 build-order cycle); the readiness wait is host_ready_wait.sh's.
 #
 #   protocol_send FD SECONDS LINE           the reply to LINE on the open descriptor FD, on stdout (empty on a timeout)
 #   protocol_expect FD SECONDS LINE WANTED  0 when the reply is WANTED, 1 and a line on stderr when it is not

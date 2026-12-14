@@ -89,13 +89,13 @@
 #include <clap/factory/preset-discovery.h>
 #include <clap/ext/note-ports.h>
 
-#include "clap_host_limits.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "lv2_core.h"
-#include "omx_clap_midi.h"
-#include "abi_guard.h"
-#include "omx_clap_lv2.h"
-#include "omx_clap_ext.h"
+#include <omx-clap/midi.h>
+#include <omx-clap/abi_guard.h>
+#include <omx-clap/lv2.h>
+#include <omx-clap/ext.h>
 // the contract's canonical serialisation and fingerprint, the library's own (internal, header-only); the face uses a few
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"

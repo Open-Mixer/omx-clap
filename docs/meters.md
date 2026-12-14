@@ -44,7 +44,7 @@ for them, so the host does not forward them.
 A meter is read between blocks, so what it shows depends on who keeps the value until the read. Two halves, and each
 has one owner:
 
-- **The plugin holds.** A meter whose `flags` carry `OMX_CLAP_METER_IS_HELD` (bit 8, `src/clap_host.h`) keeps the block
+- **The plugin holds.** A meter whose `flags` carry `OMX_CLAP_METER_IS_HELD` (bit 8, `include/omx-clap/host.h`) keeps the block
   value until the host reads it: the largest level of the blocks since the last read, the deepest gain reduction,
   and any clip. `get_values()` hands that over and starts again. It may be called from any thread but the audio role,
   and the plugin has one reader. A burst of 10 ms between two reads is in the next read. The audio thread does the
@@ -97,7 +97,7 @@ own and passes nothing to the audio thread; the caller decides what to read and 
 
 ## The declaration
 
-No released CLAP SDK ships `clap/ext/draft/meters.h` yet, so `src/clap_meters.h` declares the draft's id and
+No released CLAP SDK ships `clap/ext/draft/meters.h` yet, so `include/omx-clap/meters.h` declares the draft's id and
 structures exactly as the draft does. If the extension's id or layout changes before it is merged, this header
 follows it.
 
