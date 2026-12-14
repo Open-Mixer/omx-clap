@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 # The library exports what its version script lists and what the header declares OMX_CLAP_EXPORT, and nothing else, and it
 # names no library of the jack or the protocol kind.
-#   exports.sh <libomx-clap.so.X.Y.Z> <omx-clap.map> <clap_host.h> [<header>...]
+#   exports.sh <libomx-clap.so.X.Y.Z> <omx-clap.map> <omx-clap/host.h> [<header>...]
 set -eu
 export LC_ALL=C
 
@@ -18,7 +18,7 @@ nm -D --defined-only "$lib" | awk '$2 ~ /^[TDBRVW]$/ { print $3 }' | sed 's/@.*/
 # what the version script lists
 sed -n '/global:/,/local:/p' "$map" | sed -n 's/^ *\([a-z_0-9]*\);$/\1/p' | sort -u > "$tmp/listed.txt"
 # what the headers declare: OMX_CLAP_EXPORT, the guard's OMX_ABI_EXPORT (include/omx-clap/abi_guard.h) and the trap's OMX_FAULT_TRAP_EXPORT
-# (src/fault_trap.h, include/omx-clap/stage.h)
+# (include/omx-clap/fault_trap.h, include/omx-clap/stage.h)
 cat "$@" | grep -E '(OMX_CLAP_EXPORT|OMX_ABI_EXPORT|OMX_FAULT_TRAP_EXPORT) [a-z]' | sed 's/(.*//; s/.*[ *]//' | sort -u > "$tmp/declared.txt"
 
 # a control that can see presence: the lists are not empty, or an empty diff proves nothing

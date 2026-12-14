@@ -3,8 +3,7 @@
   "render": {
     "c": [
       {
-        "header": "hosted_stage_limits.h",
-        "guard": "HOSTED_STAGE_LIMITS_H",
+        "header": "omx-clap/hosted_stage_limits.h",
         "project": "omx-clap-host",
         "banner": [
           "Rendered from HOSTED_STAGE_LIMITS of data/hosting.json: every number of the stage, spelled once,",

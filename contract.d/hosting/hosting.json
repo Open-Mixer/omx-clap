@@ -864,8 +864,7 @@
   "x-render": {
     "c": [
       {
-        "header": "clap_host_limits.h",
-        "guard": "CLAP_HOST_LIMITS_H",
+        "header": "omx-clap/host_limits.h",
         "project": "omx-clap-host",
         "banner": [
           "Rendered from HOSTING_IDLE_CODES and HOSTING_WINDOW_CODES of contract.d/hosting/hosting.json, the hosting domain, where",

@@ -26,12 +26,12 @@
  * Use, in this order: omx_fault_trap_install once per process (the control thread, before the first stage runs), then
  * omx_fault_trap_thread_arm on every thread that runs stages (the audio thread, before its first block: it maps the
  * signal stack, a system call, so never inside a block). From then on every instance's stage run on an armed thread
- * goes through the trap; the stage reaches it through omx_clap_stage_process_trapped (clap_stage.h), which a program
+ * goes through the trap; the stage reaches it through omx_clap_stage_process_trapped (omx-clap/stage.h), which a program
  * that links the stage header alone, without the library, does not have, and its stages call the plugin directly.
  * Built with -DOMX_NO_TRAP the library installs nothing: the sabotage build, in which a contained fault kills.
  */
-#ifndef OMX_FAULT_TRAP_H
-#define OMX_FAULT_TRAP_H
+#ifndef OMX_CLAP_FAULT_TRAP_H
+#define OMX_CLAP_FAULT_TRAP_H
 
 #include <stddef.h>
 #include <stdint.h>
