@@ -51,9 +51,11 @@ BuildRequires: pkgconfig(alsa)
 BuildRequires: systemd-rpm-macros
 
 # the main package: the library every other package of omx-clap and every program that hosts CLAP plugins on it runs on
-# the names this package had before (packaging/renamed.txt): omx-clap-core before 0.34.0, omx-clap-libs before 0.40.0
+# the names this package had before (packaging/renamed.txt): omx-clap-core before 0.34.0, omx-clap-libs before 0.40.0;
+# omx-clap-libs, a library package, is also provided for this one release (it goes in the next)
 Obsoletes: omx-clap-core < 0.34.0
 Obsoletes: omx-clap-libs < 0.40.0
+Provides: omx-clap-libs = %{version}-%{release}
 Requires: omx-clap-contract = %{version}-%{release}
 
 %description
