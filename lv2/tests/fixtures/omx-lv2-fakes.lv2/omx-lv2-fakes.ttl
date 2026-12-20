@@ -191,3 +191,24 @@
         lv2:symbol "a_control_whose_symbol_runs_past_the_sixty_three_bytes_a_contract_symbol_holds" ;
         lv2:name "Long" ; lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1
     ] .
+
+# lv2:sampleRate: the bounds and the default are fractions of the rate (swh bandpass_a_iir's centre, verbatim), the
+# value the plugin reads is Hz; width beside it is an ordinary port the property must leave alone
+<urn:omx:test:srate:mono#0>
+    a lv2:Plugin ;
+    doap:name "omx fake sample-rate bounds" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a lv2:ControlPort , lv2:OutputPort ; lv2:index 2 ; lv2:symbol "latency" ; lv2:name "Latency" ;
+        lv2:designation lv2:latency ; lv2:portProperty lv2:reportsLatency , lv2:integer
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 3 ; lv2:symbol "center" ; lv2:name "Center Frequency (Hz)" ;
+        lv2:portProperty lv2:sampleRate ; lv2:default 0.112575 ; lv2:minimum 0.0001 ; lv2:maximum 0.45
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 4 ; lv2:symbol "width" ; lv2:name "Bandwidth" ;
+        lv2:default 0.5 ; lv2:minimum 0 ; lv2:maximum 1
+    ] .

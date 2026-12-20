@@ -21,7 +21,7 @@
 /*
 ************************************************************************************************************************
 *
-* The LV2 to CLAP shim of libomx-clap-lv2 (see omx_clap_lv2.h): the entry and the factory of a bundle, and a
+* The LV2 to CLAP shim of libomx-clap-lv2 (see omx-clap/lv2.h): the entry and the factory of a bundle, and a
 * clap_plugin_t over one lv2/core instance. Everything LV2 is lv2/core's; this unit maps it.
 *
 *   create_plugin   the URI found in THIS bundle, its ports and required features read, refused before any binary is
@@ -89,13 +89,13 @@
 #include <clap/factory/preset-discovery.h>
 #include <clap/ext/note-ports.h>
 
-#include "clap_host_limits.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "lv2_core.h"
-#include "omx_clap_midi.h"
-#include "abi_guard.h"
-#include "omx_clap_lv2.h"
-#include "omx_clap_ext.h"
+#include <omx-clap/midi.h>
+#include <omx-clap/abi_guard.h>
+#include <omx-clap/lv2.h>
+#include <omx-clap/ext.h>
 // the contract's canonical serialisation and fingerprint, the library's own (internal, header-only); the face uses a few
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -200,6 +200,9 @@ static int g_configured;
 
 // the code of the last refusal of create_plugin, init or activate on this thread, "" after one that did not refuse
 static __thread char g_last_refusal[OMX_CLAP_LV2_WHY_MAX];
+_Static_assert(OMX_CLAP_LV2_DETAIL_MAX >= LV2_CORE_MISSING_MAX, "a refusal's detail holds every missing feature lv2/core names");
+// what that refusal names beyond its code (omx_clap_lv2_last_refusal_detail), "" when it names nothing
+static __thread char g_last_refusal_detail[OMX_CLAP_LV2_DETAIL_MAX];
 
 static const char *const g_features[] = { CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, NULL };
 // an lv2:InstrumentPlugin's (lv2_bundle_instrument): a host takes it as a synth, a chain as a source (docs/chain.md)
@@ -236,11 +239,23 @@ static void host_log(const clap_host_t *host, clap_log_severity severity, const 
         log->log(host, severity, msg);
 }
 
+/* a refusal of create_plugin, init or activate that names something beyond its code (`detail`, "" for nothing): the
+ * code and the detail on the host's clap.log, one line, and kept for omx_clap_lv2_last_refusal and
+ * omx_clap_lv2_last_refusal_detail */
+static void refuse_naming(const clap_host_t *host, const char *code, const char *detail)
+{
+    char line[OMX_CLAP_LV2_WHY_MAX + OMX_CLAP_LV2_DETAIL_MAX];
+
+    why_set(g_last_refusal, code);
+    snprintf(g_last_refusal_detail, sizeof(g_last_refusal_detail), "%s", detail);
+    snprintf(line, sizeof(line), "%s%s%s", code, detail[0] ? " " : "", detail);
+    host_log(host, CLAP_LOG_ERROR, line);
+}
+
 /* a refusal of create_plugin, init or activate: the code on the host's clap.log, and kept for omx_clap_lv2_last_refusal */
 static void refuse(const clap_host_t *host, const char *code)
 {
-    why_set(g_last_refusal, code);
-    host_log(host, CLAP_LOG_ERROR, code);
+    refuse_naming(host, code, "");
 }
 
 /* the host's audio role, by its own predicate: lv2/core classifies map, log and schedule_work by it */
@@ -299,6 +314,7 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
 {
     const struct shim *s = SHIM_OF(plugin);
     const struct lv2_control *c;
+    float min, max, def;
     uint32_t at;
 
     if (index >= s->lv2->n_controls + s->lv2->n_patches)
@@ -315,9 +331,12 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
         snprintf(info->module, sizeof(info->module), "%s", c->order.group);     // the page, as a patch parameter's
     info->id = c->port;
     snprintf(info->name, sizeof(info->name), "%s", c->name);
-    info->min_value = c->min;
-    info->max_value = c->max;
-    info->default_value = c->def;
+    // the port's own domain: an lv2:sampleRate port's declared fractions times the instance's rate, so the value the
+    // parameter carries is the value the plugin reads (Hz), as state and presets carry it
+    lv2_instance_control_range(s->in, at, &min, &max, &def);
+    info->min_value = min;
+    info->max_value = max;
+    info->default_value = def;
     switch (c->kind)
     {
     case LV2_CONTROL_BYPASS:
@@ -496,10 +515,14 @@ static void triggers_reset(struct shim *s, const clap_output_events_t *out)
     {
         const struct lv2_control *c = &s->lv2->controls[k];
         clap_event_param_value_t e;
+        float min, max, def;
 
-        if (c->kind != LV2_CONTROL_INPUT || !(c->props & LV2_PROP_TRIGGER) || lv2_instance_control_get(s->in, k) == c->def)
+        if (c->kind != LV2_CONTROL_INPUT || !(c->props & LV2_PROP_TRIGGER))
             continue;
-        lv2_instance_control_set(s->in, k, c->def);
+        lv2_instance_control_range(s->in, k, &min, &max, &def);
+        if (lv2_instance_control_get(s->in, k) == def)
+            continue;
+        lv2_instance_control_set(s->in, k, def);
         if (!out)
             continue;
         memset(&e, 0, sizeof(e));
@@ -508,7 +531,7 @@ static void triggers_reset(struct shim *s, const clap_output_events_t *out)
         e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
         e.header.type = CLAP_EVENT_PARAM_VALUE;
         e.param_id = c->port;
-        e.value = (double)c->def;
+        e.value = (double)def;
         out->try_push(out, &e.header);
     }
 }
@@ -933,7 +956,7 @@ static void midi_out_event(struct shim *s, int64_t frame, const uint8_t *data, u
 ************************************************************************************************************************
 */
 
-/* the console's code of an LV2 unit, by its local name: LV2's 24 units are codes 1 to 24 (omx_clap_ext.h); 0 for none */
+/* the console's code of an LV2 unit, by its local name: LV2's 24 units are codes 1 to 24 (omx-clap/ext.h); 0 for none */
 static uint32_t unit_code(const char *name)
 {
 #define UNIT_ROW(code, word) { code, word },
@@ -1054,6 +1077,7 @@ static bool plugin_init(const clap_plugin_t *plugin)
     uint32_t k;
 
     g_last_refusal[0] = '\0';
+    g_last_refusal_detail[0] = '\0';
     if (lv2_plugin_load(s->lv2, why) != 0)
     {
         refuse(s->host, why);
@@ -1094,15 +1118,41 @@ static void plugin_destroy(const clap_plugin_t *plugin)
     free(s);
 }
 
+/* An activate at a rate other than the one the lv2:sampleRate parameters were scaled at: their ranges and defaults
+ * moved with it (lv2_instance_activate). The contract is made again over them, and the host is told through
+ * params.rescan(ALL), the flag a range change takes; the plugin is not active yet, as ALL asks. Nothing for a plugin
+ * with no such parameter. */
+static void rate_rescan(struct shim *s)
+{
+    const clap_host_params_t *hp;
+    uint32_t k;
+
+    for (k = 0; k < s->lv2->n_controls; k++)
+        if ((s->lv2->controls[k].props & LV2_PROP_SAMPLE_RATE) && s->lv2->controls[k].kind != LV2_CONTROL_BYPASS)
+            break;
+    if (k == s->lv2->n_controls)
+        return;
+    free(s->contract);
+    s->contract = NULL;
+    s->n_contract = 0;
+    contract_make(s);
+    hp = s->host->get_extension ? s->host->get_extension(s->host, CLAP_EXT_PARAMS) : NULL;
+    if (hp && hp->rescan)
+        hp->rescan(s->host, CLAP_PARAM_RESCAN_ALL | CLAP_PARAM_RESCAN_VALUES);
+}
+
 static bool plugin_activate(const clap_plugin_t *plugin, double rate, uint32_t min_frames, uint32_t max_frames)
 {
     struct shim *s = SHIM_OF(plugin);
     char why[LV2_CORE_WHY_MAX];
 
     g_last_refusal[0] = '\0';
+    g_last_refusal_detail[0] = '\0';
     // the latency restart's activate keeps the LV2 instance it left running when nothing else changed
     if (!(s->lv2_kept && lv2_instance_keep(s->in, rate, min_frames, max_frames)))
     {
+        const double scaled = lv2_instance_scale_rate(s->in);
+
         s->ran = 0;
         if (lv2_instance_activate(s->in, rate, min_frames, max_frames, why) != 0)
         {
@@ -1110,6 +1160,8 @@ static bool plugin_activate(const clap_plugin_t *plugin, double rate, uint32_t m
             refuse(s->host, why);
             return false;
         }
+        if (lv2_instance_scale_rate(s->in) != scaled)
+            rate_rescan(s);
     }
     s->lv2_kept = 0;
     s->active = 1;
@@ -1791,12 +1843,14 @@ static const clap_plugin_t *factory_create(const clap_plugin_factory_t *factory,
     struct shim *s;
 
     g_last_refusal[0] = '\0';
+    g_last_refusal_detail[0] = '\0';
     if (!host || !id || !clap_version_is_compatible(host->clap_version))
         return NULL;
     lv2 = lv2_plugin_open(slot->bundle, id, why);
     if (!lv2)
     {
-        refuse(host, why);
+        // a plugin refused for features it requires names them: which one is the whole question
+        refuse_naming(host, why, lv2_plugin_missing_features());
         return NULL;
     }
     s = calloc(1, sizeof(*s));
@@ -2099,6 +2153,16 @@ void omx_clap_lv2_entry_release(const clap_plugin_entry_t *entry)
         memset(slot, 0, sizeof(*slot));
         return;
     }
+}
+
+void omx_clap_lv2_rate_set(double rate)
+{
+    lv2_core_rate_set(rate);
+}
+
+const char *omx_clap_lv2_last_refusal_detail(void)
+{
+    return g_last_refusal_detail;
 }
 
 const char *omx_clap_lv2_last_refusal(void)

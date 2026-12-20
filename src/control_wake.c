@@ -3,7 +3,7 @@
 
 /* The control loop's wake (docs/control-loop.md, plugin-hostd#377): the host's control thread is woken by work, never by
  * a clock. Whoever makes work for it, the audio thread included, calls omx_clap_host_wake(): one flag exchanged from 0
- * to 1, and on that step alone one sem_post (omx-rt-gate's class `wake`: an atomic increment, a futex wake only when the
+ * to 1, and on that step alone one sem_post (omx-dsp-rt-gate's class `wake`: an atomic increment, a futex wake only when the
  * waker sleeps). A semaphore cannot join a poll, so a waker thread blocks in sem_wait and writes an eventfd, and blocks
  * again: it runs only when there is work. The eventfd and the descriptors plugins register (posix-fd-support) are one
  * epoll set, the one descriptor the control loop waits on (omx_clap_host_wake_fd). */
@@ -21,7 +21,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "control_wake.h"
 
 static sem_t g_sem;

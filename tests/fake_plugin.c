@@ -109,7 +109,7 @@
 #include <clap/clap.h>
 #include <unistd.h>
 
-#include "omx_clap_ext.h"
+#include <omx-clap/ext.h>
 
 #define ID_WIDE         "org.omx-clap-host.test.wide"
 #define ID_SIDECHAIN    "org.omx-clap-host.test.sidechain"
@@ -1038,7 +1038,7 @@ static void plugin_reset(const clap_plugin_t *plugin)
 }
 
 /* abi-breaker: the passthrough's process, after which the third call returns with callee-saved registers changed, as
- * the LSP limiters' run() returned on a Raspberry Pi 5 (src/abi_guard.h). In assembly, and after the C process has
+ * the LSP limiters' run() returned on a Raspberry Pi 5 (include/omx-clap/abi_guard.h). In assembly, and after the C process has
  * returned: no C function can break the convention, and one that did would corrupt its own frame first. */
 /* used: only the assembly below names them, which link-time optimisation cannot see */
 __attribute__((used, visibility("hidden"))) int fake_abi_break;

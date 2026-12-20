@@ -80,7 +80,10 @@ int lv2_feature_on(enum lv2_feature_kind kind);
 /* the kinds on the configured list, as OMX_LV2_FEATURE_BIT bits */
 uint32_t lv2_features_configured(void);
 
-/* whether `o` offers `uri` among the kinds `allowed` (OMX_LV2_FEATURE_BIT bits) */
+/** whether `o` offers `uri` among the kinds `allowed` (OMX_LV2_FEATURE_BIT bits)
+ * PRE: o != NULL (a NULL uri is offered by no kind).
+ * POST: 1 when a kind in `allowed` that `o` offers provides `uri`, or `uri` is a buf-size declaration `o` makes (power
+ * of two admitted under a fixed block), or lv2:inPlaceBroken; 0 otherwise; nothing is changed. */
 int lv2_feature_offered_within(const struct omx_lv2_feature_options *o, uint32_t allowed, const char *uri);
 
 /* `features` and the NULL-terminated `ptrs` filled with what `o` offers among the kinds `allowed`, in the kinds' order,
@@ -89,6 +92,21 @@ int lv2_feature_offered_within(const struct omx_lv2_feature_options *o, uint32_t
  * LV2_FEATURE_SLOTS (OMX_LV2_FEATURE_SLOTS when `allowed` has none of the five), `ptrs` one more. */
 uint32_t lv2_features_fill(LV2_Feature *features, const LV2_Feature **ptrs, const struct omx_lv2_feature_options *o,
                            uint32_t allowed, void *const data[LV2_INSTANCE_KINDS]);
+
+/** the buf-size declarations (OMX_LV2_BLOCK_*) that hold at an activation of at most `max_frames` under `o`: those it
+ * declares, and power of two where it declares the fixed block and the fixed length (the options' maximum, else
+ * `max_frames`) is a power of two, since every block is then that length
+ * PRE: o != NULL.
+ * POST: o->block.declares, with OMX_LV2_BLOCK_POW2 added exactly when the fixed block is declared and its length is a
+ * nonzero power of two; `o` is unchanged. */
+uint32_t lv2_block_declares_at(const struct omx_lv2_feature_options *o, uint32_t max_frames);
+
+/** whether every buf-size declaration among `required` (NULL-terminated, NULL for none) is in `declares`; under options
+ * that are not strict, or that withhold the buf-size item, always 1: the plugin degrades or refuses in its instantiate
+ * PRE: o != NULL.
+ * POST: 0 when `o` is strict, offers the buf-size item, and a buf-size declaration in `required` is not in `declares`;
+ * 1 otherwise; nothing is changed. */
+int lv2_block_required_held(const struct omx_lv2_feature_options *o, uint32_t declares, char *const *required);
 
 /* the block lengths the options report for an activation of `min_frames` to `max_frames`: 0, or -1 when the minimum is
  * above the maximum or a length does not fit an Int */

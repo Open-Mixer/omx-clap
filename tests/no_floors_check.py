@@ -11,7 +11,7 @@
 #   - a data file's `requires`, or a domain's `info.x-requires`, that is not a list of package/domain names: a floor map
 #     (`{"omx-contract-schema": ">= 3.12.0"}`) is refused by name, and so is the `omx-contract-schema` entry.
 # A floor through a name is a floor: the value may be a number or a hand-kept macro or variable (`%{ocmin}`, `$(OMXDSP_MIN)`,
-# `${omxdsp:min}`); only the values a build generates stay (`%{version}`, `%{release}`, `${binary:Version}`, this tree's
+# `${dsp:min}`); only the values a build generates stay (`%{version}`, `%{release}`, `${binary:Version}`, this tree's
 # VERSION). pkg-config's --atleast-version/--exact-version/--max-version on our modules, and an install pinned by name
 # (`omx-contract-devel-3.22.0`), are refused too. Every refusal names the package and its relation.
 # Breaks/Replaces/Obsoletes of a renamed package (packaging/renamed.txt) are an upgrade path, no floor, and are not read.
@@ -220,12 +220,12 @@ def self_test():
         ("a spec = pin", lambda t: edit(glob.glob(os.path.join(t, "packaging", "*.spec"))[0], "BuildRequires: omx-dsp-devel\n", "BuildRequires: omx-dsp-devel = 0.34.0\n"), "on omx-dsp-devel (= 0.34.0)"),
         ("a control = pin", lambda t: edit(os.path.join(t, "debian", "control"), "libomxdsp-dev,", "libomxdsp-dev (= 0.34.0~),"), "on libomxdsp-dev (= 0.34.0~)"),
         ("a workflow floor", lambda t: edit(os.path.join(t, ".github", "workflows", "ci.yml"), "plugin-hostd-protocol-contract omx-contract", "plugin-hostd-protocol-contract 'omx-contract >= 3.22.0'"), "ci.yml"),
-        ("a Makefile floor", lambda t: open(os.path.join(t, "Makefile"), "a").write("\nOMXDSP_CFLAGS := $(shell pkg-config --cflags 'omxdsp >= 0.34.0')\n"), "Makefile"),
+        ("a Makefile floor", lambda t: open(os.path.join(t, "Makefile"), "a").write("\nOMXDSP_CFLAGS := $(shell pkg-config --cflags 'omx-dsp >= 0.34.0')\n"), "Makefile"),
         # a floor through a name: a spec macro, a Makefile variable; pkg-config's version flags; an install pinned by name
         ("a spec floor through a macro", lambda t: edit(glob.glob(os.path.join(t, "packaging", "*.spec"))[0], "BuildRequires: omx-dsp-devel\n", "%global ocmin 0.34.0\nBuildRequires: omx-dsp-devel >= %{ocmin}\n"), "on omx-dsp-devel (>= %{ocmin})"),
-        ("a control floor through a substvar", lambda t: edit(os.path.join(t, "debian", "control"), "libomxdsp-dev,", "libomxdsp-dev (>= ${omxdsp:min}),"), "on libomxdsp-dev (>= ${omxdsp:min})"),
-        ("a Makefile floor through a variable", lambda t: open(os.path.join(t, "Makefile"), "a").write("\nOMXDSP_MIN = 0.34.0\nOMXDSP_CFLAGS := $(shell pkg-config --cflags 'omxdsp >= $(OMXDSP_MIN)')\n"), "on omxdsp (>= $(OMXDSP_MIN))"),
-        ("pkg-config --atleast-version", lambda t: open(os.path.join(t, "Makefile"), "a").write("\ncheck-omxdsp:\n\tpkg-config --atleast-version=0.34.0 omxdsp\n"), "pkg-config asked for a version of omxdsp"),
+        ("a control floor through a substvar", lambda t: edit(os.path.join(t, "debian", "control"), "libomxdsp-dev,", "libomxdsp-dev (>= ${dsp:min}),"), "on libomxdsp-dev (>= ${dsp:min})"),
+        ("a Makefile floor through a variable", lambda t: open(os.path.join(t, "Makefile"), "a").write("\nOMXDSP_MIN = 0.34.0\nOMXDSP_CFLAGS := $(shell pkg-config --cflags 'omx-dsp >= $(OMXDSP_MIN)')\n"), "on omx-dsp (>= $(OMXDSP_MIN))"),
+        ("pkg-config --atleast-version", lambda t: open(os.path.join(t, "Makefile"), "a").write("\ncheck-omxdsp:\n\tpkg-config --atleast-version=0.34.0 omx-dsp\n"), "pkg-config asked for a version of omx-dsp"),
         ("pkg-config --exact-version, spaced", lambda t: open(os.path.join(t, "Makefile"), "a").write("\ncheck-omxdsp:\n\tpkg-config --exact-version 0.34.0 omx-contract\n"), "pkg-config asked for a version of omx-contract"),
         ("a dnf install pinned by name", lambda t: edit(os.path.join(t, ".github", "workflows", "ci.yml"), "plugin-hostd-protocol-contract omx-contract", "plugin-hostd-protocol-contract omx-contract-devel-3.22.0"), "an install pinned to a version of omx-contract-devel"),
         ("an empty x-requires", lambda t: edit(os.path.join(t, "contract.d", "omx-clap", "omx-clap.json"), '"x-stability": "experimental"\n  },', '"x-stability": "experimental",\n    "x-requires": []\n  },'), "info.x-requires is []"),

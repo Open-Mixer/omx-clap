@@ -28,7 +28,7 @@ host     adds each plugin of plugins.tsv on omx-clap-host (`add clap:<file>#<id>
 classify writes coverage.tsv (id, file, answer, code, missing extensions) and coverage.md: hosted N of M,
          the refusals by code with three example ids, the crashes and hangs by file, and per extension id
          declared in the installed CLAP headers the count of plugins that asked for it and whether the host
-         offers it (src/clap_host_extensions.h, and the ones omx-clap-host's configuration turns on in
+         offers it (include/omx-clap/host_extensions.h, and the ones omx-clap-host's configuration turns on in
          src/effects.c, named by their header constants).
 
 The desk run is `make clap-coverage` (desk only, never in CI: the plugins are the desk's); its outputs land
@@ -363,7 +363,7 @@ def configured_fields(effects=os.path.join(ROOT, 'src', 'effects.c')):
     return [f for f in CONFIGURED_FIELDS if f in on]
 
 
-def offered_extensions(extensions, fields=None, header=os.path.join(ROOT, 'src', 'clap_host_extensions.h')):
+def offered_extensions(extensions, fields=None, header=os.path.join(ROOT, 'include', 'omx-clap', 'host_extensions.h')):
     """the ids host_get_extension offers: the declared list, and for each configured field the ids the headers give
     CLAP_EXT_<FIELD> and CLAP_EXT_<FIELD>_COMPAT"""
     with open(header) as f:

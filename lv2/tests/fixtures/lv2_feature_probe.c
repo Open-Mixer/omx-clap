@@ -34,6 +34,7 @@ struct fp
 {
     const float *in;
     float *out;
+    const LV2_URID_Map *map;
 };
 
 static const struct
@@ -183,7 +184,13 @@ static LV2_Handle instantiate(const LV2_Descriptor *d, double rate, const char *
         p->pool_v1_round_trip = pool_v1 ? pool_v1_round_trip(pool_v1) : -1;
         p->pool_spelled_round_trip = pool_spelled ? pool_round_trip(pool_spelled) : -1;
     }
-    return calloc(1, sizeof(struct fp));
+    {
+        struct fp *f = calloc(1, sizeof(struct fp));
+
+        if (f)
+            f->map = map;
+        return f;
+    }
 }
 
 static void connect_port(LV2_Handle h, uint32_t port, void *data)
@@ -229,10 +236,46 @@ static const LV2_Descriptor g_needs_rtmempool_spelled =
     LV2_FEATURE_PROBE_RTMEMPOOL_SPELLED_URI, instantiate, connect_port, NULL, run, NULL, cleanup, NULL
 };
 
+/* options:interface of the twins that have it: a new block length told to the running instance, read as instantiate
+ * reads it, and counted */
+static uint32_t options_get(LV2_Handle h, LV2_Options_Option *options)
+{
+    (void)h;
+    (void)options;
+    return LV2_OPTIONS_ERR_UNKNOWN;
+}
+
+static uint32_t options_set(LV2_Handle h, const LV2_Options_Option *options)
+{
+    struct fp *f = h;
+
+    lv2_feature_probe.options_set_calls++;
+    if (f->map)
+        read_options(&lv2_feature_probe, f->map, options);
+    return LV2_OPTIONS_SUCCESS;
+}
+
+static const void *told_extension_data(const char *uri)
+{
+    static const LV2_Options_Interface options = { options_get, options_set };
+
+    return !strcmp(uri, LV2_OPTIONS__interface) ? &options : NULL;
+}
+
+static const LV2_Descriptor g_needs_pow2 =
+{
+    LV2_FEATURE_PROBE_POW2_URI, instantiate, connect_port, NULL, run, NULL, cleanup, told_extension_data
+};
+
+static const LV2_Descriptor g_told =
+{
+    LV2_FEATURE_PROBE_TOLD_URI, instantiate, connect_port, NULL, run, NULL, cleanup, told_extension_data
+};
+
 EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index)
 {
     return index == 0 ? &g_probe : index == 1 ? &g_needs_worker : index == 2 ? &g_needs_rtmempool
-         : index == 3 ? &g_needs_rtmempool_spelled : NULL;
+         : index == 3 ? &g_needs_rtmempool_spelled : index == 4 ? &g_needs_pow2 : index == 5 ? &g_told : NULL;
 }
 
 LV2_RESTORE_WARNINGS

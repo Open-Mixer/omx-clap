@@ -84,6 +84,7 @@ static LV2_Handle f_instantiate(const LV2_Descriptor *d, double rate, const char
     f->rate = rate;
     f->kind = (enum fake_kind)(d->URI[strlen(d->URI) - 1] - '0');
     f->legs = strstr(d->URI, "stereo") ? 2 : 1;
+    f->srate = strstr(d->URI, ":srate:") != NULL;
     if (f->kind == K_PROPS)
         f->kind = K_PAD;
     if (f->kind == K_NAN_ALWAYS)
@@ -109,6 +110,8 @@ static void f_connect(LV2_Handle h, uint32_t port, void *data)
         case 0: f->in[0] = data; break;
         case 1: f->out[0] = data; break;
         case 2: f->latency = data; break;
+        case 3: if (f->srate) f->center = data; break;     // the sample-rate fake's controls, read by every run
+        case 4: if (f->srate) f->width = data; break;
         case 11: f->readback = data; break;    // the props fake's output control, read by every run
         default: break;     // the props fake's other controls: connected, never read
         }
@@ -131,6 +134,10 @@ static void f_run(LV2_Handle h, uint32_t n)
     f->runs++;
     if (f->readback)
         f->saw_readback = *f->readback;
+    if (f->center)
+        f->saw_center = *f->center;
+    if (f->width)
+        f->saw_width = *f->width;
     if (f->legs == 2)
         f->saw_in_r0 = f->in[1][0];
     for (uint32_t k = 0; k < f->legs; k++)
@@ -252,7 +259,7 @@ static const LV2_Descriptor DESCRIPTORS[] =
 {
     DESC(FAKE_PAD, NULL), DESC(FAKE_PAD2, NULL), DESC(FAKE_BROKEN, NULL), DESC(FAKE_CLOBBER, NULL),
     DESC(FAKE_NAN, NULL), DESC(FAKE_HOT, NULL), DESC(FAKE_WORKER, f_extension_data), DESC(FAKE_NAN_ALWAYS, NULL), DESC(FAKE_PROPS, NULL),
-    DESC(FAKE_HOLD, NULL), DESC(FAKE_LONGSYM, NULL),
+    DESC(FAKE_HOLD, NULL), DESC(FAKE_LONGSYM, NULL), DESC(FAKE_SRATE, NULL),
 };
 
 LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index)

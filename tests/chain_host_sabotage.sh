@@ -273,9 +273,10 @@ $lock_probe" 'walked under it'
 }
 for site in chain_followers_each; do lock_site "$site"; done
 
-# 16. a client's thread on its instance's audio role from its first cycle, named with no lock: the thread-init
-# callback's store into the slot gone, so the plugin runs off the role in its own client (pass says so)
-arm slot src/effects.c '/^static void jack_thread_init(void \*arg)$/,/^}$/s/^    atomic_store_explicit(&effect->thread_named, pthread_self(), memory_order_release);$/    (void)0;/' \
+# 16. a client's thread on its instance's audio role from its first cycle, named with no lock: the cycle's store into
+# the slot gone (cycle_thread_name, which names the thread that runs the cycle, never the thread-init callback's, #8),
+# so the plugin runs off the role in its own client (pass says so)
+arm slot src/effects.c '/^static inline void cycle_thread_name(effect_t \*effect)$/,/^}$/s/^        atomic_store_explicit(&effect->thread_named, self, memory_order_release);$/        (void)0;/' \
     'pass ran on the audio role from its first cycle'
 
 # 16b. and a member on its head's thread: a joining member's role left on its own slot, not its head's, so the head's

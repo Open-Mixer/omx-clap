@@ -90,9 +90,9 @@
 #include <lv2/urid/urid.h>
 #include <lv2/state/state.h>
 
-#include "../../src/clap_chain.h"
-#include "../../src/clap_host.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/chain.h>
+#include <omx-clap/host.h>
+#include <omx-clap/lv2.h>
 #include "fixtures/lv2_fakes.h"
 #include "fixtures/lv2_worker_gain.h"
 #include "fixtures/lv2_time_probe.h"
@@ -205,6 +205,31 @@ static bool th_event_registry_query(const clap_host_t *host, const char *space_n
 
 static const clap_host_event_registry_t TH_EVENT_REGISTRY = { th_event_registry_query };
 
+// clap.params: the rescans a plugin asked for, by flag, summed over every host (the sample-rate test reads it)
+static uint32_t g_params_rescan_flags;
+static int g_params_rescans;
+
+static void th_params_rescan(const clap_host_t *host, clap_param_rescan_flags flags)
+{
+    (void)host;
+    g_params_rescan_flags |= flags;
+    g_params_rescans++;
+}
+
+static void th_params_clear(const clap_host_t *host, clap_id id, clap_param_clear_flags flags)
+{
+    (void)host;
+    (void)id;
+    (void)flags;
+}
+
+static void th_params_request_flush(const clap_host_t *host)
+{
+    (void)host;
+}
+
+static const clap_host_params_t TH_PARAMS = { th_params_rescan, th_params_clear, th_params_request_flush };
+
 static const void *th_get_extension(const clap_host_t *host, const char *id)
 {
     (void)host;
@@ -214,6 +239,8 @@ static const void *th_get_extension(const clap_host_t *host, const char *id)
         return &TH_THREAD;
     if (!strcmp(id, CLAP_EXT_EVENT_REGISTRY))
         return &TH_EVENT_REGISTRY;
+    if (!strcmp(id, CLAP_EXT_PARAMS))
+        return &TH_PARAMS;
     return NULL;
 }
 
@@ -547,12 +574,14 @@ static void t_entry(void)
 
 static void t_refusals(void)
 {
-    static const struct { const char *uri, *code; } cases[] =
+    static const struct { const char *uri, *code, *detail; } cases[] =
     {
-        { FIXTURE_URI "#atom", "hosting.features.atom-in-unfed" },
-        { FIXTURE_URI "#no-ports", "hosting.topology.no-audio-output" },
-        { FIXTURE_URI "#fixed", "hosting.features.missing" },
-        { "urn:openmixer:test:not-in-this-bundle", "hosting.no-realisation" },
+        { FIXTURE_URI "#atom", "hosting.features.atom-in-unfed", "" },
+        { FIXTURE_URI "#no-ports", "hosting.topology.no-audio-output", "" },
+        { FIXTURE_URI "#fixed", "hosting.features.missing", "http://lv2plug.in/ns/ext/buf-size#fixedBlockLength" },
+        { FIXTURE_URI "#pow2", "hosting.features.missing",
+          "http://lv2plug.in/ns/ext/buf-size#fixedBlockLength http://lv2plug.in/ns/ext/buf-size#powerOf2BlockLength" },
+        { "urn:openmixer:test:not-in-this-bundle", "hosting.no-realisation", "" },
     };
     char why[OMX_CLAP_LV2_WHY_MAX] = "";
     const clap_plugin_entry_t *e = omx_clap_lv2_entry(g_fixture, why);
@@ -561,16 +590,19 @@ static void t_refusals(void)
 
     for (i = 0; f && i < sizeof(cases) / sizeof(cases[0]); i++)
     {
-        char want[128];
+        char want[512];
         struct th t;
 
         th_init(&t);
-        snprintf(want, sizeof(want), "%s\n", cases[i].code);
+        // the code, then what it names: a refusal for missing features names their URIs, so the line says which
+        snprintf(want, sizeof(want), "%s%s%s\n", cases[i].code, cases[i].detail[0] ? " " : "", cases[i].detail);
         CHECK(f->create_plugin(f, &t.host, cases[i].uri) == NULL && strcmp(t.log, want) == 0,
-              "create_plugin refuses %s, and clap.log carries %s word for word (got '%.*s')", cases[i].uri, cases[i].code,
-              (int)(strlen(t.log) ? strlen(t.log) - 1 : 0), t.log);
+              "create_plugin refuses %s, and clap.log carries '%.*s' word for word (got '%.*s')", cases[i].uri,
+              (int)strlen(want) - 1, want, (int)(strlen(t.log) ? strlen(t.log) - 1 : 0), t.log);
         CHECK(strcmp(omx_clap_lv2_last_refusal(), cases[i].code) == 0, "the last refusal reads %s (got '%s')", cases[i].code,
               omx_clap_lv2_last_refusal());
+        CHECK(strcmp(omx_clap_lv2_last_refusal_detail(), cases[i].detail) == 0, "and its detail reads '%s' (got '%s')",
+              cases[i].detail, omx_clap_lv2_last_refusal_detail());
     }
     // a create that succeeds clears it: the code of an earlier add never names a later one
     if (f)
@@ -580,8 +612,9 @@ static void t_refusals(void)
 
         th_init(&t);
         p = f->create_plugin(f, &t.host, FIXTURE_URI);
-        CHECK(p && strcmp(omx_clap_lv2_last_refusal(), "") == 0, "a create that succeeds leaves no last refusal (got '%s')",
-              omx_clap_lv2_last_refusal());
+        CHECK(p && strcmp(omx_clap_lv2_last_refusal(), "") == 0 && strcmp(omx_clap_lv2_last_refusal_detail(), "") == 0,
+              "a create that succeeds leaves no last refusal (got '%s' '%s')", omx_clap_lv2_last_refusal(),
+              omx_clap_lv2_last_refusal_detail());
         if (p)
             p->destroy(p);
     }
@@ -846,16 +879,16 @@ static void t_state(double rate)
         CHECK(!state_of(&rc)->load(rc.plugin, &given.stream), "state %.0f: a text that does not parse is refused", rate);
         CHECK(rc.host.restarts == 1, "state %.0f: a refused load asks for no restart (%d)", rate, rc.host.restarts);
 
-        // E: a state that runs past 1 MiB is refused, though it parses, and so is a stream that never ends
+        // E: a state that runs past the largest the core loads is refused, though it parses, and so is a stream that never ends
         {
             struct pad_in long_in;
 
-            pi_init(&long_in, saved.buf, saved.n, 1048576u);
-            CHECK(!state_of(&rc)->load(rc.plugin, &long_in.stream), "state %.0f: A's state padded past 1 MiB is refused", rate);
+            pi_init(&long_in, saved.buf, saved.n, OMX_HOSTED_STAGE_STATE_MAX_BYTES);
+            CHECK(!state_of(&rc)->load(rc.plugin, &long_in.stream), "state %.0f: A's state padded past the largest is refused", rate);
             pi_init(&long_in, saved.buf, saved.n, UINT64_MAX);
             CHECK(!state_of(&rc)->load(rc.plugin, &long_in.stream), "state %.0f: a stream that never ends is refused", rate);
-            pi_init(&long_in, saved.buf, saved.n, 1048576u - saved.n);
-            CHECK(state_of(&rc)->load(rc.plugin, &long_in.stream), "state %.0f: A's state padded to 1 MiB loads", rate);
+            pi_init(&long_in, saved.buf, saved.n, OMX_HOSTED_STAGE_STATE_MAX_BYTES - saved.n);
+            CHECK(state_of(&rc)->load(rc.plugin, &long_in.stream), "state %.0f: A's state padded to the largest loads", rate);
         }
         rig_down(&rc);
     }
@@ -1941,6 +1974,180 @@ static void t_props(void)
                   "props: the core trusts the face's contract, version 1 (%s)", rule ? rule : "");
             CHECK(omx_clap_host_param_meaning(in, 8, &m) == 0 && m.unit == 16 && m.scale == 1 && !strcmp(omx_clap_param_unit_name(m.unit), "hz"),
                   "props: the meaning of freq through the core: hz, log");
+            omx_clap_host_close(in);
+        }
+        if (entry)
+            omx_clap_lv2_entry_release(entry);
+    }
+}
+
+/* ---- lv2:sampleRate: bounds and default are fractions of the rate, the value the plugin reads is Hz ---- */
+
+#define SRATE_CENTER    3u
+#define SRATE_WIDTH     4u
+#define SRATE_PRESET    "urn:omx:test:srate-preset:1k"
+
+static int near(double a, double b)
+{
+    return fabs(a - b) <= 1e-5 * fmax(1.0, fabs(b));
+}
+
+/* one block run: what the sample-rate fake's run() read from its two controls */
+static void srate_block(struct rig *g, struct evlist *ev)
+{
+    static float in[BLOCK], out[BLOCK];
+
+    process(g, in, NULL, out, NULL, BLOCK, ev);
+}
+
+/* swh bandpass_a_iir's centre (0.0001 .. 0.45, default 0.112575, lv2:sampleRate) must reach run() as 5403.6 Hz at
+ * 48 kHz, not as 0.11 Hz: the CLAP parameter is the port value, its range and default the declared fractions times the
+ * rate; state, presets and get_value carry the same Hz; a rate change moves the range and asks the host to rescan */
+static void t_sample_rate(void)
+{
+    const double R0 = 48000.0;     // the stated rate (lv2_core.h LV2_CORE_STATED_RATE): the console's
+    clap_param_info_t i;
+    struct evlist ev;
+    struct rig g, h;
+    struct mem_out saved;
+    struct mem_in given;
+    double v;
+
+    if (rig_up(&g, g_fakes, FAKE_SRATE, 0.0, BLOCK) != 0)
+        return;
+    CHECK(info_of(&g, SRATE_CENTER, &i) && near(i.min_value, 0.0001 * R0) && near(i.max_value, 0.45 * R0)
+          && near(i.default_value, 0.112575 * R0),
+          "srate: before activate the centre's range is the declared fractions at the stated %.0f Hz: %g..%g, default %g",
+          R0, i.min_value, i.max_value, i.default_value);
+    CHECK(info_of(&g, SRATE_WIDTH, &i) && i.min_value == 0.0 && i.max_value == 1.0 && near(i.default_value, 0.5),
+          "srate: a port without the property keeps its declared range (%g..%g, %g)", i.min_value, i.max_value, i.default_value);
+    CHECK(g.params->get_value(g.plugin, SRATE_CENTER, &v) && near(v, 0.112575 * R0), "srate: get_value reads the default in Hz (%g)", v);
+    g_params_rescans = 0;
+    CHECK(g.plugin->activate(g.plugin, 48000.0, 1, BLOCK) && g.plugin->start_processing(g.plugin), "srate: activates at 48 kHz");
+    CHECK(g_params_rescans == 0, "srate: an activate at the stated rate asks for no rescan (%d)", g_params_rescans);
+    srate_block(&g, NULL);
+    CHECK(fake_last() && near(fake_last()->saw_center, 0.112575 * 48000.0),
+          "srate: at 48 kHz the plugin's run() reads the default centre as %.4f Hz (want %.4f, the declared 0.112575 x 48000)",
+          fake_last() ? fake_last()->saw_center : -1.0f, 0.112575 * 48000.0);
+    CHECK(fake_last() && near(fake_last()->saw_width, 0.5), "srate: and the plain port as declared (%g)", fake_last() ? fake_last()->saw_width : -1.0f);
+    ev_init(&ev);
+    ev_param(&ev, SRATE_CENTER, 1000.0);
+    srate_block(&g, &ev);
+    CHECK(fake_last() && fake_last()->saw_center == 1000.0f && param(&g, SRATE_CENTER) == 1000.0,
+          "srate: a 1000 Hz parameter value reaches run() as 1000 (%g), and reads back so (%g)",
+          fake_last() ? fake_last()->saw_center : -1.0f, param(&g, SRATE_CENTER));
+
+    // state: saved at 1000 Hz, loaded into a fresh instance before its activate: run() reads 1000 Hz
+    mo_init(&saved);
+    CHECK(state_of(&g) && state_of(&g)->save(g.plugin, &saved.stream) && saved.n > 0, "srate: saves (%zu bytes)", saved.n);
+    if (rig_up(&h, g_fakes, FAKE_SRATE, 0.0, BLOCK) == 0)
+    {
+        mi_init(&given, saved.buf, saved.n);
+        CHECK(state_of(&h) && state_of(&h)->load(h.plugin, &given.stream), "srate: a fresh instance loads the state");
+        CHECK(h.plugin->activate(h.plugin, 48000.0, 1, BLOCK) && h.plugin->start_processing(h.plugin), "srate: and activates");
+        srate_block(&h, NULL);
+        CHECK(fake_last() && fake_last()->saw_center == 1000.0f && param(&h, SRATE_CENTER) == 1000.0,
+              "srate: after the state round trip run() reads 1000 Hz (%g), get_value 1000 (%g)",
+              fake_last() ? fake_last()->saw_center : -1.0f, param(&h, SRATE_CENTER));
+        rig_down(&h);
+    }
+    rig_down(&g);
+
+    // a preset's pset:value is a port value: 1000 means 1000 Hz
+    if (rig_up(&g, g_fakes, FAKE_SRATE, 0.0, BLOCK) == 0)
+    {
+        const clap_plugin_preset_load_t *pl = preset_of(&g);
+
+        CHECK(pl && pl->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, SRATE_PRESET), "srate: the 1 kHz preset loads");
+        CHECK(g.plugin->activate(g.plugin, 48000.0, 1, BLOCK) && g.plugin->start_processing(g.plugin), "srate: activates after the preset");
+        srate_block(&g, NULL);
+        CHECK(fake_last() && fake_last()->saw_center == 1000.0f && param(&g, SRATE_CENTER) == 1000.0,
+              "srate: the preset's 1000 reaches run() as 1000 Hz (%g), get_value 1000 (%g)",
+              fake_last() ? fake_last()->saw_center : -1.0f, param(&g, SRATE_CENTER));
+        rig_down(&g);
+    }
+
+    // another rate: the range and the default move with it, the host is asked for params.rescan(ALL), an untouched
+    // default follows the rate and a chosen frequency stays, held inside the new range
+    if (rig_up(&g, g_fakes, FAKE_SRATE, 0.0, BLOCK) == 0)
+    {
+        g_params_rescans = 0;
+        g_params_rescan_flags = 0;
+        CHECK(g.plugin->activate(g.plugin, 96000.0, 1, BLOCK) && g.plugin->start_processing(g.plugin), "srate: activates at 96 kHz");
+        CHECK(g_params_rescans == 1 && (g_params_rescan_flags & CLAP_PARAM_RESCAN_ALL),
+              "srate: an activate at another rate than the stated one asks for params.rescan(ALL) once (%d, 0x%x)", g_params_rescans,
+              g_params_rescan_flags);
+        CHECK(info_of(&g, SRATE_CENTER, &i) && near(i.max_value, 0.45 * 96000.0) && near(i.default_value, 0.112575 * 96000.0),
+              "srate: at 96 kHz the range reads %g..%g, default %g", i.min_value, i.max_value, i.default_value);
+        srate_block(&g, NULL);
+        CHECK(fake_last() && near(fake_last()->saw_center, 0.112575 * 96000.0),
+              "srate: an untouched default follows the rate: run() reads %.4f Hz at 96 kHz", fake_last() ? fake_last()->saw_center : -1.0f);
+        ev_init(&ev);
+        ev_param(&ev, SRATE_CENTER, 30000.0);
+        srate_block(&g, &ev);
+        restart(&g, 44100.0);
+        CHECK(info_of(&g, SRATE_CENTER, &i) && near(i.max_value, 0.45 * 44100.0), "srate: at 44.1 kHz the maximum reads %g", i.max_value);
+        srate_block(&g, NULL);
+        CHECK(fake_last() && near(fake_last()->saw_center, 0.45 * 44100.0),
+              "srate: 30 kHz chosen at 96 kHz is held at the new maximum at 44.1 kHz (%g)", fake_last() ? fake_last()->saw_center : -1.0f);
+        ev_init(&ev);
+        ev_param(&ev, SRATE_CENTER, 1000.0);
+        srate_block(&g, &ev);
+        g_params_rescans = 0;
+        restart(&g, 48000.0);
+        srate_block(&g, NULL);
+        CHECK(g_params_rescans == 1 && fake_last() && fake_last()->saw_center == 1000.0f,
+              "srate: a chosen 1000 Hz stays 1000 Hz across a rate change (%g), one rescan (%d)", fake_last() ? fake_last()->saw_center : -1.0f,
+              g_params_rescans);
+        rig_down(&g);
+    }
+
+    // the host says its rate before it creates the plugin (omx-clap-host: the graph's): presented at it, and the
+    // activate at it moves nothing and asks for no rescan
+    omx_clap_lv2_rate_set(44100.0);
+    if (rig_up(&g, g_fakes, FAKE_SRATE, 0.0, BLOCK) == 0)
+    {
+        CHECK(info_of(&g, SRATE_CENTER, &i) && near(i.max_value, 0.45 * 44100.0) && near(i.default_value, 0.112575 * 44100.0),
+              "srate: with the host's 44.1 kHz said first, the range reads %g..%g, default %g before activate", i.min_value,
+              i.max_value, i.default_value);
+        g_params_rescans = 0;
+        CHECK(g.plugin->activate(g.plugin, 44100.0, 1, BLOCK) && g.plugin->start_processing(g.plugin) && g_params_rescans == 0,
+              "srate: the activate at that rate asks for no rescan (%d)", g_params_rescans);
+        srate_block(&g, NULL);
+        CHECK(fake_last() && near(fake_last()->saw_center, 0.112575 * 44100.0), "srate: and run() reads %.4f Hz",
+              fake_last() ? fake_last()->saw_center : -1.0f);
+        rig_down(&g);
+    }
+    omx_clap_lv2_rate_set(0.0);
+    if (rig_up(&g, g_fakes, FAKE_SRATE, 0.0, BLOCK) == 0)
+    {
+        CHECK(info_of(&g, SRATE_CENTER, &i) && near(i.default_value, 0.112575 * R0), "srate: a rate of 0 goes back to the stated one (%g)",
+              i.default_value);
+        rig_down(&g);
+    }
+
+    // through the core, as omx-clap-host runs it: opened at the stated rate, activated at 96 kHz, the rescan is
+    // reported, the restart it asks for (ALL while active) runs once and asks for no other, and the value reads in Hz
+    {
+        char why[OMX_CLAP_LV2_WHY_MAX], cwhy[OMX_CLAP_WHY_MAX];
+        const clap_plugin_entry_t *entry = omx_clap_lv2_entry(g_fakes, why);
+        struct omx_clap_instance *in = NULL;
+        const char *rule = NULL;
+        uint32_t version = 0;
+
+        CHECK(entry && omx_clap_host_open_entry(entry, FAKE_SRATE, &in, cwhy) == 0, "srate: the core opens the fake (%s)", cwhy);
+        if (in)
+        {
+            CHECK(omx_clap_host_param_contract(in, &version, &rule) == 1, "srate: the core trusts its contract at the stated rate (%s)",
+                  rule ? rule : "");
+            CHECK(omx_clap_host_activate(in, 96000.0, MAXB, cwhy) == 0, "srate: the core activates it at 96 kHz (%s)", cwhy);
+            v = -1.0;
+            CHECK(omx_clap_host_param_value(in, SRATE_CENTER, &v) == 0 && near(v, 0.112575 * 96000.0),
+                  "srate: through the core the centre reads %g Hz at 96 kHz", v);
+            CHECK(omx_clap_host_tick(in) == 1 && (omx_clap_host_params_rescanned(in) & CLAP_PARAM_RESCAN_ALL),
+                  "srate: the core reports the rescan, and the restart that answers it");
+            CHECK(omx_clap_host_restart(in) == 0 && omx_clap_host_tick(in) == 0 && omx_clap_host_params_rescanned(in) == 0,
+                  "srate: that restart runs once and asks for no other");
             omx_clap_host_close(in);
         }
         if (entry)
@@ -3544,14 +3751,16 @@ static void make_path_no_root(void)
     e = omx_clap_lv2_entry(g_path, why);
     f = e ? e->get_factory(CLAP_PLUGIN_FACTORY_ID) : NULL;
     th_init(&t);
-    CHECK(f && f->create_plugin(f, &t.host, LV2_PATH_FIXTURE_URI) == NULL && !strcmp(t.log, "hosting.features.missing\n"),
-          "no root: a plugin that requires state:makePath is refused, hosting.features.missing (%.*s)", (int)strcspn(t.log, "\n"), t.log);
+    CHECK(f && f->create_plugin(f, &t.host, LV2_PATH_FIXTURE_URI) == NULL
+          && !strcmp(t.log, "hosting.features.missing http://lv2plug.in/ns/ext/state#makePath\n"),
+          "no root: a plugin that requires state:makePath is refused, hosting.features.missing naming it (%.*s)", (int)strcspn(t.log, "\n"), t.log);
     omx_clap_lv2_entry_release(e);
     e = omx_clap_lv2_entry(g_fixture, why);
     f = e ? e->get_factory(CLAP_PLUGIN_FACTORY_ID) : NULL;
     th_init(&t);
-    CHECK(f && f->create_plugin(f, &t.host, FIXTURE_URI "#makepath") == NULL && !strcmp(t.log, "hosting.features.missing\n"),
-          "no root: so is the host fixture's makePath twin");
+    CHECK(f && f->create_plugin(f, &t.host, FIXTURE_URI "#makepath") == NULL
+          && !strcmp(t.log, "hosting.features.missing http://lv2plug.in/ns/ext/state#makePath\n"),
+          "no root: so is the host fixture's makePath twin (%.*s)", (int)strcspn(t.log, "\n"), t.log);
     omx_clap_lv2_entry_release(e);
 }
 
@@ -4501,7 +4710,7 @@ static void t_core(double rate)
     omx_clap_lv2_entry_release(entry);
 }
 
-/* ---- the adapter as a chain member (clap_chain.h) ---- */
+/* ---- the adapter as a chain member (omx-clap/chain.h) ---- */
 
 #define CHAIN_N 4u
 
@@ -5196,6 +5405,7 @@ int main(int argc, char **argv)
     t_refusals();
     t_midi_refusal();
     t_props();
+    t_sample_rate();
     t_hints();
     for (r = 0; r < N_RATES; r++)
     {

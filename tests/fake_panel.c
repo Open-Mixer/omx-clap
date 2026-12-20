@@ -47,8 +47,8 @@
 #include <clap/clap.h>
 #include <clap/ext/draft/mini-curve-display.h>
 
-#include "omx_clap_ext.h"
-#include "clap_meters.h"
+#include <omx-clap/ext.h>
+#include <omx-clap/meters.h>
 
 #define ID_PANEL        "org.omx-clap-host.test.panel"
 #define ID_NONE         "org.omx-clap-host.test.panel-none"

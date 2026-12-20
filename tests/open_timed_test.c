@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../src/clap_host.h"
+#include <omx-clap/host.h>
 #include "test_util.h"
 
 #define SLOW_MS     300

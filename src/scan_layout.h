@@ -13,7 +13,7 @@
 
 #include <clap/plugin.h>
 
-#include "omx_clap_ext.h"
+#include <omx-clap/ext.h>
 
 /* The tables of org.openmixer.control-layout.draft/1, in the order a host reads them. */
 enum scan_layout_table

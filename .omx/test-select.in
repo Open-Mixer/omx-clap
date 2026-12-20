@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The hand-declared part of this repository's test map (CI protocol rule 2). .omx/test-select is DERIVED from it, the
+# Makefile and .github/workflows/ci.yml by the ops checkout's ops/tools/test-map-make.py; never edit that file by hand.
+# shared: a change here runs every suite (the build's inputs, the packaging the test jobs install from, the CI files)
+shared VERSION *.pc.in packaging/** debian/** .github/** .forgejo/** .githooks/** contract.d/** schema/** version-sites.txt
+# none: read by no test step (a suite that does read one still selects it: a suite's input wins over none)
+none docs/** doc/** *.md COPYING Doxyfile

@@ -7,7 +7,7 @@ make [PROTOCOL_DIR=<plugin-hostd-protocol checkout>] [CLAP_CFLAGS=-I<clap header
 
 The protocol is plugin-hostd-protocol's `libplugin-hostd-protocol.so.0`, linked
 as a shared library, with its headers and the declaration of plugin-hostd's
-verbs (`plugin-hostd/plugin_hostd_protocol_host_verbs.h`): from `pkg-config
+verbs (`plugin-hostd-protocol/verbs.h`): from `pkg-config
 plugin-hostd-protocol` when it is installed (the plugin-hostd-protocol-devel
 package), otherwise from `PROTOCOL_DIR` (default `../plugin-hostd-protocol`), a
 checkout where the library is built if missing and whose path becomes the
@@ -100,7 +100,7 @@ run the MIDI 2.0 input's closed-form tests (plugin-hostd#363):
 `tests/ump_input_test` (a packet's place in its JACK cycle, JACK's time to a
 frame, the ring drained into the note layer: a per-note bend on its note id at
 its frame) and every guard of `t_ump` in `tests/clap_stage_test.c` broken in a
-copy of `src/clap_stage.h` and seen red.
+copy of `include/omx-clap/stage.h` and seen red.
 
     make test-jack-ump-pw
 
@@ -288,40 +288,40 @@ and omx-clap-scan link it; a program that hosts plugins in its own process links
     make install-lib [PREFIX=/usr LIBDIR=/usr/lib64]
 
 installs the library, `omx-clap.pc`, the headers under
-`include/omx-clap-host/` and the export list. `pkg-config --cflags --libs
+`include/omx-clap/` and the export list. `pkg-config --cflags --libs
 omx-clap` builds a program against it; `tests/core_link_test.c` is one, linked
 to the `.so` alone. The library names no jack, no socket and no protocol library.
 
-- `hosted_stage.h`, `clap_stage.h`: the RT body, inline, so the caller's own RT thread
+- `hosted_stage.h`, `omx-clap/stage.h`: the RT body, inline, so the caller's own RT thread
   runs it without a call through the library. The layout of `struct omx_hosted_stage`,
   `struct omx_clap_stage` and `struct omx_clap_instance` is therefore part of the ABI.
-- `clap_host.h`: the control thread's side, the exported functions, `omx_clap_host_*`.
-- `clap_host_limits.h`: the codes of the idle and window dimensions, rendered from
+- `omx-clap/host.h`: the control thread's side, the exported functions, `omx_clap_host_*`.
+- `omx-clap/host_limits.h`: the codes of the idle and window dimensions, rendered from
   the hosting domain, `contract.d/hosting/hosting.json`, and committed here; never
   edited by hand. The refusal codes are this tree's, declared in that domain (their
-  one home) and rendered as `omx_clap_vocabulary.h` (committed, installed beside it,
-  never edited by hand): `clap_host.h` names the core's as `CLAP_HOST_CODE_*`.
+  one home) and rendered as `omx-clap/vocabulary.h` (committed, installed beside it,
+  never edited by hand): `omx-clap/host.h` names the core's as `CLAP_HOST_CODE_*`.
 - `hosted_stage_limits.h`: every number the core reads, as `OMX_HOSTED_STAGE_<FIELD>`,
   the LV2 worker's two included; rendered from `data/hosting.json` and committed here,
   never edited by hand.
-- `omx_clap_ext.h`: the openmixer vendor extension a plugin serves through `get_extension`,
+- `omx-clap/ext.h`: the openmixer vendor extension a plugin serves through `get_extension`,
   `org.openmixer.declaration/1`, `org.openmixer.param-contract/1` and
   `org.openmixer.panel-description/1`, as exact C structures. Header only: the library exports nothing
   for it. A plugin's meters are CLAP's own `clap.meters/1` ([docs/meters.md](docs/meters.md)).
-- `clap_meters.h`: `clap.meters/1`, the CLAP meters extension, for an SDK that does not ship it yet.
+- `omx-clap/meters.h`: `clap.meters/1`, the CLAP meters extension, for an SDK that does not ship it yet.
   A plugin includes this installed copy instead of carrying its own.
-- `omx_clap_raw.h`: the raw open a probe, a qualifier or an oracle runs, header only.
+- `omx-clap/raw.h`: the raw open a probe, a qualifier or an oracle runs, header only.
   `omx_clap_raw_open` dlopens a `.clap`, checks its `clap_entry`'s CLAP version, inits it and
   takes the plugin factory; `omx_clap_raw_create` creates and inits a plugin against
   `OMX_CLAP_RAW_NULL_HOST(name)`, a host that offers no extension and ignores every request;
   `omx_clap_raw_close` deinits and dlcloses. None of the hosted path's protections apply, on
   purpose: a program that judges a plugin sees what the plugin does alone. `make test-raw`
   runs it against the fake effect.
-- `omx_clap_midi.h`: the MIDI form of CLAP's note events, header only and safe on the audio
+- `omx-clap/midi.h`: the MIDI form of CLAP's note events, header only and safe on the audio
   thread: `omx_clap_midi_size` is a message's length from its status byte, `omx_clap_note_midi`
   the MIDI message of a CLAP note on, note off or choke. The host's note output and the LV2
   adapter's MIDI input both convert with it.
-- `clap_chain.h`: the chain, `omx_clap_chain_*`, an ordered list of stages (hosted instances
+- `omx-clap/chain.h`: the chain, `omx_clap_chain_*`, an ordered list of stages (hosted instances
   or the caller's own) that one call runs in order on the audio thread, with bypass, the summed
   latency and removal; every structure a consumer allocates carries its ABI and size first
   ([docs/chain.md](docs/chain.md)).
@@ -374,7 +374,7 @@ package name).
 The message ring
 ----------------
 
-`omx_msgring.h`, installed with the library's headers, is the variable-length
+`omx-clap/msgring.h`, installed with the library's headers, is the variable-length
 single-producer single-consumer ring between a plugin's RT thread and a non-RT
 thread of its host: a 4-byte size, then the payload, contiguous; a full ring refuses
 a record and never waits. Header only, so it changes nothing in the ABI. `make
@@ -409,7 +409,7 @@ one rename step, and broken by R1, R2, R4 or R5, each named; and the mover with
 changes a symbol (`follow`, refused under R3).
 
 `make test-panel-abi` pins `org.openmixer.panel-description/1` as
-`omx_clap_ext.h` declares it: the id, and the size and member offsets of each
+`omx-clap/ext.h` declares it: the id, and the size and member offsets of each
 structure, stated once in `tests/panel_abi_test.c`. omx-clap owns that
 layout; omx-plugins holds its `omx_panel_description.h` to this tree's
 installed header (its `make panel-abi`). Nothing here needs an omx-plugins
@@ -428,7 +428,7 @@ their records and their seeds; `.github/workflows/fuzz.yml` runs them all.
 The hosting limits are declared in `data/hosting.json` and the hosting codes in
 the hosting domain, `contract.d/hosting/hosting.json` (each item's `x-file` the data
 path the render rebuilds it into); every hosting code the
-sources write is an `OMX_HOSTING_*` macro of `src/omx_clap_vocabulary.h`, their
+sources write is an `OMX_HOSTING_*` macro of `include/omx-clap/vocabulary.h`, their
 render (`render --package omx-clap`), and
 `make test-codes` (in `make test` and `make test-fake`, `tests/hosting-codes-check.sh`)
 fails on a `"hosting.` literal in `src/` or `lv2/` and on an `OMX_HOSTING_*`
@@ -457,12 +457,12 @@ shares with plugin-hostd (`track_info`, `remote_pages`, `remote_page_get`,
 `all_notes_off`) and its own (`audio_ports`, `hide_external_ui`, `idle_hold`,
 `note_drops`, `note_out_drops`), each with its format, its reply, the refusal
 codes it answers (`HOST_REPLY_CODES` of its domain `host`) and what each host
-owes it. Their render, `<plugin-hostd/plugin_hostd_protocol_host_verbs.h>`,
+owes it. Their render, `<plugin-hostd-protocol/verbs.h>`,
 names a verb `OMX_VERB_<VERB>` and `OMX_VERB_<VERB>_FMT`, its refusals' numbers
 `OMX_VERB_<VERB>_CODES_INIT`, and `plugin_hostd_protocol_host_verbs()` is the
 table of what each host owes each verb;
 another host renders the same macros from the installed contract directory
-(`omx-contract render --target c --installed`, `omxcontract/omx_host_verbs.h`).
+(`omx-contract render --target c --installed`, `omx-contract/host_verbs.h`).
 `src/host_verbs.h` holds the grammar over it.
 `make test-codes` runs `tests/host-verbs-check.sh`, which fails on a verb's word
 or format typed in `src/` or `lv2/` and on a `HOST_REPLY_*` number that is not
@@ -479,7 +479,7 @@ verb in a copy of the sources, and requires each to go red.
 `make test-host-verbs-domains` holds where that check reads the protocol's
 verbs (`tests/host_verbs_domains.py`, no socket).
 The two rendered headers install with the other core headers under
-`include/omx-clap-host/`, and the TypeScript modules under
+`include/omx-clap/`, and the TypeScript modules under
 `share/omx-clap/ts/`, which `pkg-config --variable=tsdir omx-clap`
 names: a TypeScript build copies `omx-clap-hosting.js` (the stage's numbers),
 `omx-clap-hosting-codes.js` (the idle and window codes) and their `.d.ts`
@@ -490,7 +490,7 @@ omx-contract's reader and renders the package's own files with
 `omx-contract render --package omx-clap --with-domain <dir>/hosting` (and the
 other domains this tree owns), framed by the `render` word of `data/hosting.json`
 and the hosting domain's `x-render` (header, guard, project, banner, prefixes, the
-omitted fields, the level rule): `src/clap_host_limits.h`, `src/hosted_stage_limits.h`
+omitted fields, the level rule): `include/omx-clap/host_limits.h`, `include/omx-clap/hosted_stage_limits.h`
 and the TypeScript modules `ts/omx-clap-hosting.js` and `ts/omx-clap-hosting-codes.js`
 with their `.d.ts` must be that render, byte for byte. Beside that, `tests/hosting-values-check.mjs` takes the
 values of `HOSTED_STAGE_LIMITS` as the reader parsed them (`render --target json`) and holds every
@@ -512,7 +512,7 @@ never needs it.
 `lv2/core` is the LV2 host, with no CLAP in it: the bundle and its ports, the
 refusals, the features the plugin is given, the worker thread and the LV2 half of a
 block. `lv2/clap` is the shim that makes it a CLAP plugin; its header,
-`lv2/clap/omx_clap_lv2.h`, and the feature provider's, `lv2/core/omx_lv2_features.h`,
+`include/omx-clap/lv2.h`, and the feature provider's, `include/omx-clap/lv2_features.h`,
 are the whole public surface:
 
     omx_clap_lv2_configure(&cfg, why);           /* once per process: the features to provide, the numbers */
@@ -533,8 +533,8 @@ that instantiates LV2 plugins itself (a test host, a qualifier) builds the same
 feature array with `omx_lv2_features_build`, checks a plugin's required features with
 `omx_lv2_features_admit` and opens its binary with `omx_lv2_open`, all without CLAP.
 
-`make install` installs the archive, `omx-clap-lv2/omx_clap_lv2.h`,
-`omx-clap-lv2/omx_lv2_features.h` and `omx-clap-lv2.pc`; the packages are
+`make install` installs the archive, `omx-clap/lv2.h`,
+`omx-clap/lv2_features.h` and `omx-clap-lv2.pc`; the packages are
 `omx-clap-lv2-devel` (RPM) and `libomx-clap-lv2-dev` (deb).
 
     make test-lv2
@@ -560,4 +560,4 @@ source file spells it. A release is: put the
 version in `VERSION`, the spec's `Version` and a new top entry of `debian/changelog`, run `make render-domain` and commit `contract.d/hosting/hosting.json` (it carries `VERSION`; see the README's release steps), and tag `v<version>`. `make version-check` and the version job in CI refuse a tree
 whose files disagree. There is no changelog file: git history is the changelog.
 
-The contract ratchet: `make contract-ratchet` runs omx-contract's installed `omx-contract-ratchet` (its `docs/contract-ratchet.md`) against the merge base with devel; every exported C function a change touches needs a doc comment with `PRE:` and `POST:` lines and its PRE checked (an `assert`, or `OMXC_PRE` from `<omxcontract/omx_check.h>`; `OMXC_RT_PRE` on the audio thread, compiled out under `NDEBUG`), and every touched public Python function a docstring with both lines. Old code gets its contract when it is next touched.
+The contract ratchet: `make contract-ratchet` runs omx-contract's installed `omx-contract-ratchet` (its `docs/contract-ratchet.md`) against the merge base with devel; every exported C function a change touches needs a doc comment with `PRE:` and `POST:` lines and its PRE checked (an `assert`, or `OMXC_PRE` from `<omx-contract/check.h>`; `OMXC_RT_PRE` on the audio thread, compiled out under `NDEBUG`), and every touched public Python function a docstring with both lines. Old code gets its contract when it is next touched.

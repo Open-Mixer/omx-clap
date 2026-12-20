@@ -36,11 +36,20 @@
 * and copy directories), and the instance's directory is removed when the instance is freed: the copies stay.
 *
 * The worker. One non-RT thread per instance whose plugin has a worker interface, started at the end of activate and
-* joined at deactivate, before LV2 deactivate. Two rings (omx_msgring.h), requests and responses. schedule_work never waits:
+* joined at deactivate, before LV2 deactivate. Two rings (omx-clap/msgring.h), requests and responses. schedule_work never waits:
 * a full request ring answers LV2_WORKER_ERR_NO_SPACE and is counted. respond is legal only inside work(), which a
 * thread-local marker says; a stray one is refused and struck. schedule_work wakes the worker with a semaphore post, which
 * neither allocates nor waits, so a request is worked at once and its response lands on the next block. The worker sleeps
 * on that semaphore until a post; worker_poll_us is the longest it sleeps unwoken only when the semaphore could not be made.
+*
+* The inputs a request may point into. A request's bytes are copied into the ring, but a plugin may put a POINTER in
+* them, into the input its run() read: drumkv1 and samplv1 send their worker the address of the path inside the
+* patch:Set they were handed, and read it only when work() runs (omx-clap#351). So the input buffers a run
+* scheduled work from (the MIDI input, which carries a shared port's patch messages, and the patch input) are kept as
+* they are until the worker has serviced every request that run pushed: the next block is written into one of
+* INPUT_SPARES spare sets, its ports connected there (connect_port is an audio-class call, as run() is). A spare is free
+* again once the worker's tail passed the head its run left. With every spare still held the block writes over the
+* oldest-pinned set and counts it (inputs_overwritten): never a wait on the audio thread.
 *
 ************************************************************************************************************************
 */
@@ -82,11 +91,11 @@
 #include <lv2/time/time.h>
 #include <lv2/worker/worker.h>
 
-#include "hosted_stage.h"
-#include "omx_msgring.h"
+#include <omx-clap/hosted_stage.h>
+#include <omx-clap/msgring.h>
 #include "lv2_core_internal.h"
 #include "lv2_ll_midi.h"
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 
 // the event and uri-map extensions are deprecated upstream, and the plugins written to them (ll-plugins) are hosted as
 // they are: their types are used here without the deprecation warning
@@ -119,6 +128,7 @@ _Static_assert(EVENT_HEADER_BYTES % 8u == 0 && EVENT_HEADER_BYTES >= sizeof(LV2_
 // how often a quiesce looks at the request ring
 #define QUIESCE_POLL_US                 50u
 #define WORKER_DRAIN_ROUNDS            1024u
+#define INPUT_SPARES                    3u      // the input sets a run that scheduled work hands the next block to
 
 // the atom sequence header: the atom's own 8 bytes, and the sequence body's unit and pad
 #define SEQ_HEADER_BYTES                16u
@@ -177,6 +187,7 @@ struct lv2_instance
     const LV2_Worker_Interface *worker;     // NULL: the plugin has no worker, or the list provides none
     int lv2_active;
     double rate;
+    double scale_rate;                      // the rate the lv2:sampleRate controls are scaled at (lv2_instance_scale_rate)
     uint32_t min_frames, told_max_frames;   // the block lengths of the last activate that succeeded: the plugin was told
                                             // these, max_frames being the buffers', which a shorter block leaves as they are
     uint32_t max_frames;
@@ -225,6 +236,9 @@ struct lv2_instance
     LV2_Worker_Schedule schedule;
     // the feature options the instance was made under (lv2_core_feature_options), within the configured list
     struct omx_lv2_feature_options fopts;
+    // the buf-size declarations its handle was instantiated with (lv2_block_declares_at its length): a new length whose
+    // declarations differ instantiates it again, never tells it
+    uint32_t block_declares;
     LV2_Feature features[LV2_FEATURE_SLOTS];
     const LV2_Feature *feature_ptrs[LV2_FEATURE_SLOTS + 1];
     // the same less state:mapPath and state:freePath, for the state calls: lilv hands save and restore its own, which
@@ -242,6 +256,17 @@ struct lv2_instance
     _Atomic uint32_t schedule_refused;
     _Atomic uint32_t responses_refused;
     _Atomic uint32_t respond_strikes;
+    // the input sets a request may still point into (the note at the top): the MIDI input's and the patch input's
+    // buffers each, swapped with midi[0] and atom_in; `mark` the request ring's head the run that last read it left,
+    // `held` 1 until the worker's tail passed it. Made after instantiate for a plugin with a worker, NULL otherwise
+    struct
+    {
+        uint8_t *midi, *atom;
+        uint32_t mark;
+        int held;
+    } spare[INPUT_SPARES];
+    uint32_t midi_in_alloc;                 // the bytes midi[0] was allocated with, and each spare's MIDI buffer
+    _Atomic uint32_t inputs_overwritten;
 
     // the state held for the next activate: LV2 Turtle, NULL for none; dirty until an activate has applied a load
     char *state_text;
@@ -331,6 +356,9 @@ static _Thread_local const struct lv2_instance *g_in_restore;
 
 /* the instances' directories made in this process so far: the n of lv2-<pid>-<n> */
 static _Atomic uint32_t g_dir_serial;
+
+/* the rate the host said it runs at (lv2_core_rate_set), the scale rate of every instance made from then on */
+static double g_host_rate = LV2_CORE_STATED_RATE;
 
 
 /*
@@ -462,7 +490,7 @@ static int event_append(LV2_Event_Buffer *buf, uint32_t capacity, uint32_t frame
     return lv2_event_write(&it, frame, 0, type, (uint16_t)size, data) ? 0 : -1;
 }
 
-/* the host's audio-role predicate and its context: called through its field, which omx-rt-gate's omx-clap-core.abi
+/* the host's audio-role predicate and its context: called through its field, which omx-dsp-rt-gate's omx-clap-core.abi
    declares audio (ruled 2026-11-15) */
 struct lv2_audio_role
 {
@@ -748,7 +776,7 @@ static LV2_Worker_Status respond(LV2_Worker_Respond_Handle h, uint32_t size, con
     return LV2_WORKER_SUCCESS;
 }
 
-/* [worker] every queued request through work(); how many. omx-rt-gate's view (make test-rt-gate defines
+/* [worker] every queued request through work(); how many. omx-dsp-rt-gate's view (make test-rt-gate defines
    OMX_RT_GATE_VIEW; never a build): work() called through its field, so the gate sees respond handed to it as
    parameter 1 and judges respond as the worker root lv2.abi declares. The build calls it through omx_abi_g, whose
    trampoline the gate cannot read (src/thread_pool.c, run_task's note) */
@@ -1738,7 +1766,12 @@ static void features_build(struct lv2_instance *in)
     data[F_FREE_PATH] = &in->free_path;
     data[F_URI_MAP] = &in->uri_map;
     data[F_EVENT] = &in->event;
-    lv2_features_fill(in->features, in->feature_ptrs, &in->fopts, lv2_features_configured(), data);
+    {
+        struct omx_lv2_feature_options at = in->fopts;
+
+        at.block.declares = in->block_declares;
+        lv2_features_fill(in->features, in->feature_ptrs, &at, lv2_features_configured(), data);
+    }
     {
         uint32_t i, k = 0;
 
@@ -1797,6 +1830,104 @@ static void instance_drop(struct lv2_instance *in)
     in->worker = NULL;
 }
 
+/* the spare input sets freed, none held */
+static void spares_free(struct lv2_instance *in)
+{
+    uint32_t k;
+
+    for (k = 0; k < INPUT_SPARES; k++)
+    {
+        free(in->spare[k].midi);
+        free(in->spare[k].atom);
+        in->spare[k].midi = in->spare[k].atom = NULL;
+        in->spare[k].held = 0;
+    }
+}
+
+/* [main] the spare input sets, each the size of midi[0] and atom_in, for a plugin with a worker and an input a request
+ * may point into: -1 when one is not allocated. Made after instantiate (the worker is known then) and buffers_make */
+static int spares_make(struct lv2_instance *in)
+{
+    uint32_t k;
+
+    spares_free(in);
+    if (!in->worker || (!in->midi[0] && !in->atom_in))
+        return 0;
+    for (k = 0; k < INPUT_SPARES; k++)
+    {
+        if (in->midi[0] && !(in->spare[k].midi = calloc(1, in->midi_in_alloc)))
+            return -1;
+        if (in->atom_in && !(in->spare[k].atom = calloc(1, in->atom_cap)))
+            return -1;
+    }
+    return 0;
+}
+
+/* the ring was made empty (activate, reset): no request is waiting, so no input set is held */
+static void spares_release(struct lv2_instance *in)
+{
+    uint32_t k;
+
+    for (k = 0; k < INPUT_SPARES; k++)
+        in->spare[k].held = 0;
+}
+
+/* [audio] the input buffers' ports connected to midi[0] and atom_in as they are now */
+static void inputs_connect(struct lv2_instance *in)
+{
+    const struct lv2_plugin *p = in->plugin;
+    uint32_t i;
+
+    for (i = 0; i < p->n_ports; i++)
+    {
+        const uint32_t role = p->roles[i].role;
+        void *at = role == LV2_ROLE_MIDI_IN ? (void *)in->midi[0] : role == LV2_ROLE_PATCH_IN ? (void *)in->atom_in : NULL;
+
+        if (!at || in->bound[i] == at)
+            continue;
+        in->bound[i] = at;
+        omx_abi_g(&in->abi, "connect_port", (const void *)p->desc->connect_port, OMX_ABI_A(in->handle), OMX_ABI_A(i),
+                  OMX_ABI_A(at), 0, 0, 0);
+    }
+}
+
+/* [audio] after a run: when it pushed requests (the ring's head moved from `before`), its input set is held until the
+ * worker passed them, and the next block gets a free spare set; with none free, the oldest held is written over and
+ * counted. Requests are serviced in order, so a set is free once the tail reached its mark */
+static void inputs_hold(struct lv2_instance *in, uint32_t before)
+{
+    const uint32_t head = atomic_load_explicit(&in->requests.head, memory_order_relaxed);
+    const uint32_t tail = atomic_load_explicit(&in->requests.tail, memory_order_acquire);
+    uint32_t k, pick = INPUT_SPARES, oldest = INPUT_SPARES;
+    uint8_t *swap;
+
+    if (head == before || (!in->spare[0].midi && !in->spare[0].atom))
+        return;
+    for (k = 0; k < INPUT_SPARES; k++)
+    {
+        if (in->spare[k].held && (int32_t)(tail - in->spare[k].mark) >= 0)
+            in->spare[k].held = 0;
+        if (!in->spare[k].held && pick == INPUT_SPARES)
+            pick = k;
+        if (in->spare[k].held && (oldest == INPUT_SPARES || (int32_t)(in->spare[k].mark - in->spare[oldest].mark) < 0))
+            oldest = k;
+    }
+    if (pick == INPUT_SPARES)
+    {
+        atomic_fetch_add_explicit(&in->inputs_overwritten, 1u, memory_order_relaxed);
+        pick = oldest;
+    }
+    swap = in->midi[0];
+    in->midi[0] = in->spare[pick].midi;
+    in->spare[pick].midi = swap;
+    swap = in->atom_in;
+    in->atom_in = in->spare[pick].atom;
+    in->spare[pick].atom = swap;
+    in->spare[pick].mark = head;
+    in->spare[pick].held = 1;
+    inputs_connect(in);
+}
+
 /* the MIDI, event, notify and atom buffers, each port's own, at the size its kind takes: -1 when one is not allocated */
 static int buffers_make(struct lv2_instance *in)
 {
@@ -1818,12 +1949,15 @@ static int buffers_make(struct lv2_instance *in)
 
         free(in->midi[k]);
         in->midi[k] = NULL;
-        if (port >= 0 && (k ? p->midi_out_ll : p->midi_in_ll))
-            in->midi[k] = calloc(1, LL_HEADER_BYTES + (size_t)in->midi_bytes + LL_SLACK);
-        else if (port >= 0 && event)
-            in->midi[k] = calloc(1, EVENT_HEADER_BYTES + (size_t)in->midi_bytes);
-        else if (port >= 0)
-            in->midi[k] = calloc(1, in->midi_bytes);
+        const uint32_t bytes = port < 0 ? 0u
+                               : (k ? p->midi_out_ll : p->midi_in_ll) ? LL_HEADER_BYTES + in->midi_bytes + LL_SLACK
+                               : event ? EVENT_HEADER_BYTES + in->midi_bytes
+                               : in->midi_bytes;
+
+        if (bytes)
+            in->midi[k] = calloc(1, bytes);
+        if (k == 0)
+            in->midi_in_alloc = bytes;
         if (port >= 0 && !in->midi[k])
             return -1;
     }
@@ -1928,6 +2062,45 @@ static void ports_home(struct lv2_instance *in)
             lv2_instance_port_bind(in, i, port_home(in, i));
 }
 
+/* control k's range and default at `rate`: the declared ones, an lv2:sampleRate port's times the rate (the bypass is
+ * held at its own value, never scaled) */
+static void control_range_at(const struct lv2_plugin *p, uint32_t k, double rate, float *min, float *max, float *def)
+{
+    const struct lv2_control *c = &p->controls[k];
+    const double f = (c->props & LV2_PROP_SAMPLE_RATE) && c->kind != LV2_CONTROL_BYPASS ? rate : 1.0;
+
+    *min = (float)(c->min * f);
+    *max = (float)(c->max * f);
+    *def = (float)(c->def * f);
+}
+
+/* the lv2:sampleRate controls moved to `rate` before an instantiation at it. Their bounds and default are fractions of
+ * the rate (lv2_instance_control_range), their values are not: a value is a frequency, kept as it is and held inside the
+ * new range, as a state or a preset (port values) carries it. A value still at the old default is no frequency anybody
+ * chose: it takes the new default, the plugin's declared fraction of the rate it now runs at. */
+static void scale_to(struct lv2_instance *in, double rate)
+{
+    const struct lv2_plugin *p = in->plugin;
+    uint32_t k;
+
+    if (rate <= 0.0 || rate == in->scale_rate)
+        return;
+    for (k = 0; k < p->n_controls; k++)
+    {
+        float min, max, def, old_def;
+
+        if (!(p->controls[k].props & LV2_PROP_SAMPLE_RATE) || p->controls[k].kind == LV2_CONTROL_BYPASS)
+            continue;
+        control_range_at(p, k, in->scale_rate, &min, &max, &old_def);
+        control_range_at(p, k, rate, &min, &max, &def);
+        if (in->controls[k] == old_def)
+            in->controls[k] = def;
+        in->controls[k] = in->controls[k] < min ? min : in->controls[k] > max ? max : in->controls[k];
+        atomic_store_explicit(&in->shown[k], float_bits(in->controls[k]), memory_order_relaxed);
+    }
+    in->scale_rate = rate;
+}
+
 /* instantiate, connect every port, restore the default state: -1 with nothing left instantiated */
 static int instance_make(struct lv2_instance *in, double rate, uint32_t min_frames, uint32_t max_frames, char why[LV2_CORE_WHY_MAX])
 {
@@ -1947,6 +2120,7 @@ static int instance_make(struct lv2_instance *in, double rate, uint32_t min_fram
     in->rate = rate;
     if (options_build(in, rate, min_frames, max_frames) != 0)
         goto refuse;
+    in->block_declares = lv2_block_declares_at(&in->fopts, max_frames);
     features_build(in);
     if (time_make(in) != 0)
         goto refuse;
@@ -1974,7 +2148,7 @@ static int instance_make(struct lv2_instance *in, double rate, uint32_t min_fram
     // own bypass held at the value that keeps it processing, the rows at their values, every other output into memory
     // the host reads
     in->latency_port = p->latency_def;
-    if (buffers_make(in) != 0)
+    if (buffers_make(in) != 0 || spares_make(in) != 0)
         goto refuse;
     ports_connect(in);
     if (inst_on(in, F_DEFAULT_STATE) && lv2_plugin_default_state(&in->abi, p, in->handle, in->state_ptrs) != 0)
@@ -2105,11 +2279,15 @@ struct lv2_instance *lv2_instance_new(const struct lv2_plugin *p)
         in->patch_pending[k] = p->patches[k].def;
         atomic_store_explicit(&in->patch_shown[k], float_bits(p->patches[k].def), memory_order_relaxed);
     }
+    in->scale_rate = g_host_rate;
     for (k = 0; k < p->n_controls; k++)
     {
+        float lo, hi;
+
         // an output as well: a plugin may read its own output port before it writes it, and mod-host starts each control
-        // port at lv2:default, else lv2:minimum (calf Equalizer30Band reads its gain10, -1 there, x its 18 dB scale)
-        in->controls[k] = p->controls[k].def;
+        // port at lv2:default, else lv2:minimum (calf Equalizer30Band reads its gain10, -1 there, x its 18 dB scale); an
+        // lv2:sampleRate port at that default times the stated rate
+        lv2_instance_control_range(in, k, &lo, &hi, &in->controls[k]);
         atomic_store_explicit(&in->shown[k], float_bits(in->controls[k]), memory_order_relaxed);
     }
     in->schedule.handle = in;
@@ -2173,9 +2351,14 @@ static int state_apply(struct lv2_instance *in)
     return 0;
 }
 
+/** Activate (lv2_core.h): instantiate when the rate or the longest block changed, LV2 activate, start the worker.
+ * PRE: none (a NULL `in`, a zero `max_frames` or a `min_frames` above it is refused with -1 and `why`).
+ * POST: 0 with the instance LV2-active, its worker running, its rings empty and no input set held (#351); or -1 with
+ * `why`, the instance not active. */
 int lv2_instance_activate(struct lv2_instance *in, double rate, uint32_t min_frames, uint32_t max_frames, char why[LV2_CORE_WHY_MAX])
 {
     const struct lv2_core_config *config = lv2_core_config();
+    uint32_t declares;
     int created, rc = 0;
 
     if (!in || max_frames == 0 || min_frames > max_frames)
@@ -2192,24 +2375,37 @@ int lv2_instance_activate(struct lv2_instance *in, double rate, uint32_t min_fra
         sched_yield();
     if (in->lv2_active)
         lv2_instance_deactivate(in);
+    // what this length guarantees (power of two under a fixed block): a plugin that requires a guarantee it does not
+    // hold is refused, never run at it
+    declares = lv2_block_declares_at(&in->fopts, max_frames);
+    if (!lv2_block_required_held(&in->fopts, declares, in->plugin->required))
+    {
+        lv2_why_set(why, LV2_CODE_FEATURES_MISSING);
+        rc = -1;
+    }
     // a block length that fits the buffers is told through the plugin's options:interface, if it has one, rather than
-    // re-instantiating it; a new rate, a longer block, or a plugin that cannot be told is instantiated again
-    if (in->handle && rate == in->rate && max_frames <= in->max_frames && in->options_iface)
+    // re-instantiating it; a new rate, a longer block, a plugin that cannot be told, or a length whose guarantees are
+    // not the ones it was instantiated with is instantiated again
+    else if (in->handle && rate == in->rate && max_frames <= in->max_frames && in->options_iface
+             && declares == in->block_declares)
     {
         if (options_tell(in, rate, min_frames, max_frames) != 0)
             instance_drop(in);
     }
-    else if (in->handle && (rate != in->rate || max_frames != in->max_frames))
+    else if (in->handle && (rate != in->rate || max_frames != in->max_frames || declares != in->block_declares))
         instance_drop(in);
     // both ends of the rings are stopped: they start empty
-    if (in->ring_mem
+    if (rc == 0 && in->ring_mem
         && (omx_msgring_init(&in->requests, in->ring_mem, config->worker_ring_bytes) != 0
             || omx_msgring_init(&in->responses, in->ring_mem + config->worker_ring_bytes, config->worker_ring_bytes) != 0))
     {
         lv2_why_set(why, LV2_CODE_NO_REALISATION);
         rc = -1;
     }
+    spares_release(in);
     created = rc == 0 && in->handle == NULL;
+    if (rc == 0 && created)
+        scale_to(in, rate);
     if (rc == 0 && created && instance_make(in, rate, min_frames, max_frames, why) != 0)
         rc = -1;
     // the held state after the default state, before LV2 activate: on a new handle, and on one a load has changed since
@@ -2264,6 +2460,10 @@ void lv2_instance_deactivate(struct lv2_instance *in)
     in->lv2_active = 0;
 }
 
+/** The re-engage after a steady bypass (lv2_core.h): worker stopped and drained, LV2 deactivate, rings emptied, activate.
+ * PRE: none (a NULL or inactive instance answers 0, untouched).
+ * POST: 0 with the instance LV2-active again, its worker running, its rings empty and no input set held (#351); or -1,
+ * the worker could not start, and the instance LV2-deactivated. */
 int lv2_instance_reset(struct lv2_instance *in)
 {
     const struct lv2_core_config *config = lv2_core_config();
@@ -2285,6 +2485,7 @@ int lv2_instance_reset(struct lv2_instance *in)
         omx_msgring_init(&in->requests, in->ring_mem, config->worker_ring_bytes);
         omx_msgring_init(&in->responses, in->ring_mem + config->worker_ring_bytes, config->worker_ring_bytes);
     }
+    spares_release(in);
     if (d->activate)
         omx_abi_g(&in->abi, "activate", (const void *)d->activate, OMX_ABI_A(in->handle), 0, 0, 0, 0, 0);
     // as at activate: an instance whose worker cannot start is not left active with nothing to answer its requests
@@ -2328,6 +2529,7 @@ void lv2_instance_free(struct lv2_instance *in)
     free(in->patch_shown);
     free(in->patch_out_flag);
     free(in->patch_out_value);
+    spares_free(in);
     free(in->midi[0]);
     free(in->midi[1]);
     free(in->event_bufs);
@@ -2506,6 +2708,23 @@ void lv2_instance_control_set(struct lv2_instance *in, uint32_t k, float value)
     atomic_store_explicit(&in->shown[k], float_bits(value), memory_order_relaxed);
 }
 
+void lv2_instance_control_range(const struct lv2_instance *in, uint32_t k, float *min, float *max, float *def)
+{
+    assert(in && k < in->plugin->n_controls && min && max && def);
+    control_range_at(in->plugin, k, in->scale_rate, min, max, def);
+}
+
+double lv2_instance_scale_rate(const struct lv2_instance *in)
+{
+    assert(in);
+    return in->scale_rate;
+}
+
+void lv2_core_rate_set(double rate)
+{
+    g_host_rate = rate > 0.0 && isfinite(rate) ? rate : LV2_CORE_STATED_RATE;
+}
+
 float lv2_instance_control_get(const struct lv2_instance *in, uint32_t k)
 {
     if (k >= in->plugin->n_controls)
@@ -2643,13 +2862,18 @@ void lv2_instance_run_begin(struct lv2_instance *in)
         sequence_clear((LV2_Atom_Sequence *)(in->atom_in_seq + k * (size_t)in->atom_in_bytes), in->urid_sequence);
 }
 
+/** [audio] The block's second half (lv2_core.h): patch inputs forged, run, end_run, the outputs read.
+ * PRE: none (a NULL `in`, or a block lv2_instance_run_begin skipped, is a no-op).
+ * POST: the plugin ran `n` frames; when that run pushed worker requests, the inputs it read are held until the worker
+ * has serviced them and the next block's inputs are written elsewhere (#351); in_run is clear. */
 void lv2_instance_run_end(struct lv2_instance *in, uint32_t n)
 {
-    const struct lv2_plugin *p = in->plugin;
-    uint32_t k;
+    const struct lv2_plugin *p;
+    uint32_t k, before;
 
-    if (in->run_skipped)
+    if (!in || in->run_skipped)
         return;
+    p = in->plugin;
     patch_forge_inputs(in);
     if (p->patch_in_shared)
         patch_splice_into_midi(in);
@@ -2660,10 +2884,14 @@ void lv2_instance_run_end(struct lv2_instance *in, uint32_t n)
         put32(in->atom_out + 8, in->urids.time_frame);
         put32(in->atom_out + 12, 0);
     }
+    before = in->ring_mem ? atomic_load_explicit(&in->requests.head, memory_order_relaxed) : 0u;
     omx_abi_g(&in->abi, "run", (const void *)p->desc->run, OMX_ABI_A(in->handle), OMX_ABI_A(n), 0, 0, 0, 0);
     omx_abi_guard_block(&in->abi);
     if (in->worker && in->worker->end_run)
         omx_abi_g(&in->abi, "end_run", (const void *)in->worker->end_run, OMX_ABI_A(in->handle), 0, 0, 0, 0, 0);
+    // the inputs this run read stay as they are while a request it pushed may point into them (the note at the top)
+    if (in->worker)
+        inputs_hold(in, before);
     patch_read_outputs(in);
     omx_denormals_off();
     // the input's messages were this run's: the next block starts empty
@@ -2848,8 +3076,13 @@ uint32_t lv2_instance_latency(const struct lv2_instance *in)
     return atomic_load_explicit(&in->latency_frames, memory_order_relaxed);
 }
 
+/** [thread-safe] The counters (lv2_core.h).
+ * PRE: none (a NULL `in` or `out` is a no-op).
+ * POST: `out` holds each counter as last stored, inputs_overwritten (#351) among them. */
 void lv2_instance_counters(const struct lv2_instance *in, struct lv2_counters *out)
 {
+    if (!in || !out)
+        return;
     out->schedule_refused = atomic_load_explicit(&in->schedule_refused, memory_order_relaxed);
     out->responses_refused = atomic_load_explicit(&in->responses_refused, memory_order_relaxed);
     out->respond_strikes = atomic_load_explicit(&in->respond_strikes, memory_order_relaxed);
@@ -2859,6 +3092,7 @@ void lv2_instance_counters(const struct lv2_instance *in, struct lv2_counters *o
     out->patch_dropped = atomic_load_explicit(&in->patch_dropped, memory_order_relaxed);
     out->midi_in_dropped = atomic_load_explicit(&in->midi_in_dropped, memory_order_relaxed);
     out->make_path_refused = atomic_load_explicit(&in->make_path_refused, memory_order_relaxed);
+    out->inputs_overwritten = atomic_load_explicit(&in->inputs_overwritten, memory_order_relaxed);
 }
 
 void lv2_instance_set_role(struct lv2_instance *in, lv2_audio_role_fn is_audio, void *ctx)

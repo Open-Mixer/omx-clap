@@ -50,6 +50,7 @@ enum fake_kind
 #define FAKE_NAN_ALWAYS     "urn:omx:test:nan-always:mono#6"     // non-finite from its first run: refuses the warm-up
 #define FAKE_HOLD           "urn:omx:test:hold:mono#8"           // a sample-and-hold whose phase runs on across run() calls
 #define FAKE_LONGSYM        "urn:omx:test:longsym:mono#9"        // a pad with a control whose symbol no contract holds
+#define FAKE_SRATE          "urn:omx:test:srate:mono#0"          // a pad with an lv2:sampleRate control (3) and a plain one (4)
 
 #define HOLD_PERIOD         3u          // K_HOLD takes a new input sample every this many frames
 
@@ -77,6 +78,9 @@ struct fake
     float held;                         // K_HOLD: the sample it holds
     const float *readback;              // the props fake's output control 11, which it reads as well
     float saw_readback;                 // what that port held when the last run read it
+    int srate;                          // the sample-rate fake: its controls 3 and 4 are read by every run
+    const float *center, *width;
+    float saw_center, saw_width;        // what they held when the last run read them
 };
 
 /* the instance instantiated last, the trace of the worker fake, and clearing it */

@@ -23,8 +23,8 @@
 *
 * The grammar of the verbs omx-clap-host answers, declared by plugin-hostd-protocol's domain plugin-hostd-protocol (its shared
 * and clap-host verbs), over that package's renders: a verb's word and format are the OMX_VERB_ macros of
-* <plugin-hostd/plugin_hostd_protocol_host_verbs.h>, a strip kind and a feedback event the words of its domain host in
-* <plugin-hostd/plugin_hostd_protocol_vocabulary.h>. What
+* <plugin-hostd-protocol/host_verbs.h>, a strip kind and a feedback event the words of its domain host in
+* <plugin-hostd-protocol/vocabulary.h>. What
 * the declaration states in prose (a string word's bytes, a note's ranges) is checked here, and the refusal numbers the
 * host answers past mod-host's are named here, each the resp of the HOST_REPLY_CODES code its name spells
 * (tests/host-verbs-check.sh holds them to the declaration).
@@ -46,8 +46,8 @@
 #include <clap/string-sizes.h>
 #include <clap/ext/remote-controls.h>
 
-#include <plugin-hostd/plugin_hostd_protocol_host_verbs.h>
-#include <plugin-hostd/plugin_hostd_protocol_vocabulary.h>
+#include <plugin-hostd-protocol/host_verbs.h>
+#include <plugin-hostd-protocol/vocabulary.h>
 
 
 /*
@@ -73,7 +73,7 @@
 /* the feedback line of the worker's xrun count since its start: no instance number, the count is the worker's */
 #define HOST_EVENT_XRUNS_FMT OMX_HOST_EVENTS_XRUNS " %llu"
 /* the feedback line of a plugin that returned with a callee-saved register changed, once per instance: the instance, the
- * mask (OMX_ABI_* bits), the registers' names joined by commas, the plugin function and the block (src/abi_guard.h) */
+ * mask (OMX_ABI_* bits), the registers' names joined by commas, the plugin function and the block (include/omx-clap/abi_guard.h) */
 #define HOST_EVENT_ABI_CLOBBER_FMT OMX_HOST_EVENTS_ABI_CLOBBER " %d %#x %s %s %llu"
 
 /* the fields of a reply as its builder writes them, typed where the reply is: OMX_CLAP_REPLIES of

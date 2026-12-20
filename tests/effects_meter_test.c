@@ -469,6 +469,13 @@ int main(void)
         omx_clap_host_close(g_effects[i].clap);
         free(g_effects[i].outputs);
     }
+    /* this file runs the host's own effects.c: a state_save whose folder cannot be made answers the save's own code,
+     * plugin-hostd-protocol's reply.host.state-save-failed, never the load's -105 */
+    CHECK(effects_state_save("/dev/null/no-folder") == OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP
+          && OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP != ERR_HOST_CANT_LOAD_STATE,
+          "a save into a folder that cannot be made answers reply.host.state-save-failed (%d), not the load's",
+          effects_state_save("/dev/null/no-folder"));
+
     printf("%s\n", g_failures ? "FAILED" : "all ok");
     return g_failures ? 1 : 0;
 }

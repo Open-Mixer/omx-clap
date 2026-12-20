@@ -10,7 +10,7 @@
 ************************************************************************************************************************
 */
 
-// this unit defines omx_clap_stage_process_trapped: clap_stage.h declares it strong here, weak everywhere else
+// this unit defines omx_clap_stage_process_trapped: omx-clap/stage.h declares it strong here, weak everywhere else
 #define OMX_CLAP_STAGE_TRAP_DEFINED 1
 
 #include <fenv.h>
@@ -23,8 +23,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "clap_host.h"
-#include "fault_trap.h"
+#include <omx-clap/host.h>
+#include <omx-clap/fault_trap.h>
 
 
 /*
@@ -241,7 +241,7 @@ uint64_t omx_fault_trap_call(const void *lo, size_t len, struct omx_fault_trap_i
     return v;
 }
 
-/* clap_stage.h: the stage's process call through the trap, its region the instance's own bounce mapping */
+/* omx-clap/stage.h: the stage's process call through the trap, its region the instance's own bounce mapping */
 int omx_clap_stage_process_trapped(struct omx_clap_stage *s, clap_process_status *status)
 {
     struct omx_fault_trap_info info;

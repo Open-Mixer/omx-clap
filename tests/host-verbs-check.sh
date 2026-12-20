@@ -4,15 +4,15 @@
 #
 # host-verbs-check.sh — every verb omx-clap-host answers is written in the C sources by its macro: OMX_VERB_<VERB> for
 # the word and OMX_VERB_<VERB>_FMT for the line protocol_add_command takes, both of plugin-hostd-protocol's
-# <plugin-hostd/plugin_hostd_protocol_host_verbs.h>. Never a literal of their own. The verbs are read from
+# <plugin-hostd-protocol/host_verbs.h>. Never a literal of their own. The verbs are read from
 # plugin-hostd-protocol's domain plugin-hostd-protocol (its items PLUGIN_HOSTD_PROTOCOL_SHARED_VERBS and
 # PLUGIN_HOSTD_PROTOCOL_CLAP_HOST_VERBS, which ruling R5 moved there from this tree's domain omx-clap). And no source
-# defines a reply number: it is OMX_REPLY_HOST_<NAME>_RESP of <plugin-hostd/plugin_hostd_protocol_vocabulary.h>, the resp
+# defines a reply number: it is OMX_REPLY_HOST_<NAME>_RESP of <plugin-hostd-protocol/vocabulary.h>, the resp
 # plugin-hostd-protocol's domain host declares for reply.host.<name>.
 #
 #   host-verbs-check.sh --protocol-domain <plugin-hostd-protocol.json> [--self-test] [--root <dir>]
 #
-# The sources are src/ and lv2/ (their .c and .h, lv2/tests/ left out, and the render src/omx_clap_vocabulary.h).
+# The sources are src/ and lv2/ (their .c and .h, lv2/tests/ left out, and the render include/omx-clap/vocabulary.h).
 # Outside comments, a string literal that starts with a declared verb's word followed by a space or its end, or that
 # holds a declared verb's word followed by a conversion (a format), is a failure; so is a HOST_REPLY_ or
 # OMX_REPLY_*_RESP define outside the renders. --self-test runs the check on a copy of the
@@ -41,7 +41,7 @@ decl=$(cd "$(dirname "$decl")" && pwd)/$(basename "$decl")
 check() {
   local dir=$1
   local files
-  files=$(cd "$dir" && find src lv2 -path lv2/tests -prune -o \( -name '*.c' -o -name '*.h' \) -type f -print | grep -vxE 'src/omx_clap_vocabulary.h' | sort)
+  files=$(cd "$dir" && find src lv2 -path lv2/tests -prune -o \( -name '*.c' -o -name '*.h' \) -type f -print | grep -vxE 'include/omx-clap/vocabulary.h' | sort)
   [ -n "$files" ] || { echo "host-verbs-check: no sources under $dir" >&2; return 2; }
   (cd "$dir" && python3 -I "$here/host_verbs_source.py" "$decl" $files)
 }

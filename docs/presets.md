@@ -62,7 +62,11 @@ The file
 --------
 
 The console's `org.openmixer.preset` format, extended additively. `org.openmixer.preset/1` is params-only and stays
-valid; a file with a state body is `org.openmixer.preset/2`. Any other version is refused, never guessed.
+valid; a file with a state body is `org.openmixer.preset/2`. Any other version is refused, never guessed. Its JSON Schema
+is this tree's domain `omx-clap/preset` (`contract.d/omx-clap/preset/preset.json`, the sheet `OMX_CLAP_PRESET_SCHEMA`
+whose `x-value` is the schema), installed by omx-clap-contract at `<contractdir>/omx-clap/preset/preset.json`; a host and
+a plugin's factory presets are checked against it there (owner ruling 2026-12-18: it was plugin-hostd's
+`/usr/share/plugin-hostd/preset.schema.json`). `make check-preset-schema` holds it to `tests/fixtures/presets`.
 
     {
       "format": "org.openmixer.preset/2",

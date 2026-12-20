@@ -49,9 +49,9 @@
 
 #include <clap/plugin.h>
 #include <clap/string-sizes.h>
-#include "omx_param_scales.h"
-#include "omx_param_units.h"
-#include <omxdomain/panel_codes.h>
+#include <omx-clap/param_scales.h>
+#include <omx-clap/param_units.h>
+#include <omx-panel/codes.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -113,13 +113,13 @@ static const char OMX_CLAP_EXT_PARAM_CONTRACT[] = "org.openmixer.param-contract/
 
 /** The units, X(code, name): 1..24 are LV2's units one to one, named by their local name in units.ttl; 0x100 on is the
  * vendor block, append only. The name is the word the canonical serialisation and plugin-hostd's param_info write. The
- * table is OMX_PARAM_UNITS ("omx_param_units.h", the render of the OMX_PARAM_CONTRACT_UNITS
+ * table is OMX_PARAM_UNITS ("omx-clap/param_units.h", the render of the OMX_PARAM_CONTRACT_UNITS
  * sheet, the codes unsigned); this header names it and spells no row of its own. */
 #define OMX_CLAP_PARAM_UNITS(X) OMX_PARAM_UNITS(X)
 
 /** The scales, X(code, name): linear (the value is linear in position), log (geometric in position, both bounds
  * positive), stepped (the whole numbers from min to max, CLAP_PARAM_IS_STEPPED, step 1). The table is
- * OMX_CLAP_PARAM_SCALES("omx_param_scales.h", the render of the omx-clap-scale domain): the code is this extension's, the
+ * OMX_CLAP_PARAM_SCALES("omx-clap/param_scales.h", the render of the omx-clap-scale domain): the code is this extension's, the
  * name a standard scale id of omx-contract's PARAM_SCALES, and this header spells no row of its own. */
 
 /** One parameter's contract, as the plugin's get fills it. */
@@ -181,7 +181,7 @@ static const char OMX_CLAP_EXT_PANEL_DESCRIPTION[] = "org.openmixer.panel-descri
 
 /*
  * The codes. The tables are this extension's own and declared here, X(code, name, enumerator). The words of the
- * families, widgets, display sources and placements are omx-panel's: its panel domain, rendered as omxdomain/panel_codes.h
+ * families, widgets, display sources and placements are omx-panel's: its panel domain, rendered as omx-panel/codes.h
  * (omx-panel-contract), and the four lists below are its X-macros, X(code, WORD): the code the panel domain gives the
  * word and the word as the header spells it, upper case, which is also the enumerator after the prefixes OMX_CLAP_FAMILY_,
  * OMX_CLAP_WIDGET_, OMX_CLAP_DISPLAY_FROM_ and OMX_CLAP_PLACEMENT_. The word as a plugin and the scan write it is the same

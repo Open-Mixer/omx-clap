@@ -135,6 +135,8 @@ if [ "$plugin" != - ]; then
     expect "param_get 0 2" "resp 0 0.5000"
     expect "state_load $state_dir" "resp 0"
     expect "param_get 0 2" "resp 0 1.0000"
+    # a save that cannot make its folder answers the save's own code, reply.host.state-save-failed, never the load's -105
+    expect "state_save /dev/null/omx-no-folder" "resp -110"
 else
     echo "     the omx-delay arm left out (CLAP_TEST_PLUGIN=-): slot 0 stays empty"
 fi

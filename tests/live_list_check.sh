@@ -12,7 +12,7 @@ src=${1:?usage: live_list_check.sh <src/effects.c>}
 fail=0
 
 hdr=$(dirname "$src")/effects.h; [ -f "$hdr" ] || hdr=src/effects.h
-limits=$(dirname "$hdr")/hosted_stage_limits.h; [ -f "$limits" ] || limits=src/hosted_stage_limits.h
+limits=$(dirname "$hdr")/hosted_stage_limits.h; [ -f "$limits" ] || limits=include/omx-clap/hosted_stage_limits.h
 grep -q '^#define OMX_HOSTED_STAGE_MAX_PLUGIN_INSTANCES *9990u\?\( \|$\)' "$limits" \
     && grep -q '^#define OMX_HOSTED_STAGE_MAX_TOOL_INSTANCES *10u\?\( \|$\)' "$limits" ||
     { echo "FAIL the instance counts of $limits are not those tests/live_list_test.c uses (9990 plugins, 10 tools)"; fail=1; }

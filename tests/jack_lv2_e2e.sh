@@ -408,7 +408,7 @@ step $? "-s under a file says so: $(grep 'state root' "$runtime/host-noroot.log"
 exec 3>&- 4>&-
 exec 3<>"/dev/tcp/127.0.0.1/$port"
 exec 4<>"/dev/tcp/127.0.0.1/$((port + 1))"
-expect "add lv2:$pathfix 0" "resp -102 hosting.features.missing"
+expect "add lv2:$pathfix 0" "resp -102 hosting.features.missing http://lv2plug.in/ns/ext/state#makePath"
 expect "add lv2:$fixture 1" "resp 1"
 expect "quit" "resp 0"
 

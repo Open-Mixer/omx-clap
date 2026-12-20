@@ -46,10 +46,11 @@
 #include <unistd.h>
 
 #include <clap/ext/draft/mini-curve-display.h>
-#include <omxcontract/omx_json_write.h>
-#include <omxcontract/omx_vocabulary.h>
+#include <omx-contract/json_write.h>
+#include <omx-contract/vocabulary.h>
+#include <plugin-hostd-protocol/search_paths.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "layout_pin.h"
 #include "scan_fields.h"
 #include "scan_panel.h"
@@ -1635,14 +1636,22 @@ static void default_paths(list_t *paths)
             list_add(paths, strdup(dir));
         free(copy);
     }
-    if (home && *home)
+    /* then the declared default list (plugin-hostd-protocol's domain search-paths, through search_paths.h): this file
+     * keeps no list of its own (CSD-02); a leading ~ is the home of whoever runs the scan */
+    copy = strdup(PHD_DEFAULT_CLAP_PATH);
+    for (dir = strtok_r(copy, ":", &save); dir; dir = strtok_r(NULL, ":", &save))
     {
-        char *user;
-        if (asprintf(&user, "%s/.clap", home) > 0)
-            list_add(paths, user);
+        if (dir[0] == '~' && (dir[1] == '\0' || dir[1] == '/'))
+        {
+            char *user;
+
+            if (home && *home && asprintf(&user, "%s%s", home, dir + 1) > 0)
+                list_add(paths, user);
+        }
+        else
+            list_add(paths, strdup(dir));
     }
-    list_add(paths, strdup("/usr/lib64/clap"));
-    list_add(paths, strdup("/usr/lib/clap"));
+    free(copy);
 }
 
 static int seen_before(const list_t *seen, const char *path)
@@ -1672,7 +1681,7 @@ static void usage(const char *name)
             "usage: %s [--json] [<path>...]\n"
             "       %s --fields clap:<path>#<id> | lv2:<uri> | --list\n"
             "  <path> is a .clap file or a directory searched for .clap files;\n"
-            "  none given: CLAP_PATH, then ~/.clap, /usr/lib64/clap and /usr/lib/clap\n"
+            "  none given: CLAP_PATH, then the declared default list (plugin-hostd-protocol search-paths: ~/.clap, /usr/lib/clap, ...)\n"
             "  --fields writes one plugin's field dump, a record a line: <scope> TAB <field> TAB <value>\n",
             name, name);
 }

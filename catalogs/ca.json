@@ -4,6 +4,102 @@
   "lang": "ca",
   "owner": "omx-clap",
   "messages": {
+    "hosting.behaviour.content-absolute-path": {
+      "text": "Aquest plugin desa el seu contingut amb un camí absolut, i el perd quan es mou. Manteniu el contingut on es va desar.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "4227c6adf4d353aff7a1405345b38426988c2beb81e941b042d678f729bf582f"
+    },
+    "hosting.behaviour.content-lost": {
+      "text": "Aquest plugin ha perdut el seu contingut quan la carpeta de contingut s’ha mogut. Torneu a carregar el contingut a mà després de qualsevol trasllat.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "73f05ec825068bcdb9223916fc7ec4e82f6705f05151df9ba61f9b2bf496332d"
+    },
+    "hosting.behaviour.content-path-unmapped": {
+      "text": "L’amfitrió ha desat el contingut d’aquest plugin amb un camí absolut. És un defecte de l’amfitrió; el plugin no es jutja per això.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "e183a89d277f6c24a595236f10bf86d06397b123161c6e883231b5334b2792d7"
+    },
+    "hosting.behaviour.crashed-in-step": {
+      "text": "Aquest plugin s’ha estavellat durant la comprovació. No el feu servir fins que s’instal·li una versió que no s’estavelli.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "19d6feda893d3f91acad3c59a954666a626b55e3a5cbb500d4b34ccd7de2271e"
+    },
+    "hosting.behaviour.held": {
+      "text": "Aquest plugin s’ha comportat com cal per al seu tipus, abans i després de desar i carregar el seu estat. No cal fer res.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "4e4f55747a395b042cee4112101bc8183d8fd18ec353730d76726460721c516d"
+    },
+    "hosting.behaviour.load-failed": {
+      "text": "Aquest plugin no s’ha pogut iniciar aquí. Tracteu-lo com a inservible en aquest amfitrió.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "b172d707dbd303e98225082f522ddc89db0f02795f85accded6d5d045af1c42b"
+    },
+    "hosting.behaviour.midi-none": {
+      "text": "Aquesta eina MIDI no ha enviat cap MIDI per a les notes que ha rebut. Tracteu-la com a avariada aquí.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "19e0e6f4f8832605971cf76a3fc189b9bf1999592e01f65477e44a50d315c4ff"
+    },
+    "hosting.behaviour.midi-runaway": {
+      "text": "Aquesta eina MIDI inunda la seva sortida d’esdeveniments. Tracteu-la com a avariada aquí.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "65e082078e34153a3492280c6c616e193a9d941791fd8e65a25b0ea979b40e76"
+    },
+    "hosting.behaviour.midi-timing": {
+      "text": "Aquesta eina MIDI ha respost a una nota massa tard o massa d’hora. No us refieu del seu temps.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "ba78f6f55a61553ec9b6a29c0aa4bb49bd793071d93a90569c22e8a72341902b"
+    },
+    "hosting.behaviour.not-passed-through": {
+      "text": "Aquest analitzador modifica l’àudio que hauria de deixar passar sense canvis. No el poseu en un camí de senyal.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "247e73f788311b536c33e1ff3402eef68aa05d943bd23d8b9a845140f523c7be"
+    },
+    "hosting.behaviour.out-of-bounds": {
+      "text": "La sortida d’aquest plugin ha superat un nivell segur. Manteniu-lo fora d’un camí de senyal fins que s’arregli.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "9d21020c50201c04dee5ee1f6fe44f8c38697d837a113235cd92433822b8be8e"
+    },
+    "hosting.behaviour.refused-by-host": {
+      "text": "L’amfitrió s’ha negat a carregar aquest plugin, així que no s’ha comprovat. Carregueu-lo en un amfitrió que l’accepti per jutjar-lo.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "cd2c64f6bbadbc6459318d0d81a9fdca99ed9b627f9f312a74e11b1063b32015"
+    },
+    "hosting.behaviour.silent": {
+      "text": "Aquest plugin no ha fet cap so on n’hauria d’haver fet, ni amb els valors per defecte ni amb cap ajust provat. Tracteu-lo com a avariat aquí.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "3243f026980cfdc6a4aa02c06d4e5140fa4fd35f77a5fde18218db742e9ff32f"
+    },
+    "hosting.behaviour.silent-in-reference": {
+      "text": "Aquest plugin no sona ni aquí ni en un amfitrió de referència. Doneu-li l’ajust o el contingut que necessita abans de jutjar-lo.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "009aab612ef69496a60a20d3eb2b7dfba337e6f82e4814e969b25f33496bce51"
+    },
+    "hosting.behaviour.state-lost": {
+      "text": "Aquest plugin no ha tornat tal com es va desar. Comproveu-ne els ajustos a mà després de cada càrrega.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "3aa3f11c9118a5f85172beff1de24f7ee5cb1421b456369f5a60119ecebb5802"
+    },
+    "hosting.behaviour.unstable": {
+      "text": "Aquest generador no manté una sortida estable en desar i carregar. No us refieu de la seva sortida.",
+      "by": "machine",
+      "model": "lane-draft",
+      "source": "886a0b9efc7ebb22859fbf71fce49e5dbffc71694ddc885eae5839d7fcd86c0e"
+    },
     "hosting.clap.extensions-not-covered": {
       "text": "No totes les extensions que declara aquest plugin estan cobertes pel que s’ha comprovat. Comproveu el plugin amb les extensions que cobreix aquest amfitrió, o accepteu el buit.",
       "by": "human"

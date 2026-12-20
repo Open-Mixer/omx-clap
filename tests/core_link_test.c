@@ -32,7 +32,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <omx-clap-host/clap_host.h>
+#include <omx-clap/host.h>
 
 #include "test_util.h"
 

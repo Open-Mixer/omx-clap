@@ -258,7 +258,7 @@ static void t_one_bundle(void)
     struct lv2_bundle *f = lv2_bundle_ref(g_fixture, why), *w;
     struct lv2_plugin *p;
 
-    CHECK(f && lv2_bundle_count(f) == 20, "bundle: the fixture bundle lists its 20 plugins (%u)", lv2_bundle_count(f));
+    CHECK(f && lv2_bundle_count(f) == 21, "bundle: the fixture bundle lists its 21 plugins (%u)", lv2_bundle_count(f));
     p = f ? lv2_plugin_open(f, LV2_WORKER_GAIN_URI, why) : NULL;
     CHECK(!p && strcmp(why, "hosting.no-realisation") == 0, "bundle: LV2_PATH holds the worker gain, the fixture bundle does not know it: one bundle, never load_all (%s)", why);
     w = lv2_bundle_ref(g_wg, why);
@@ -269,7 +269,7 @@ static void t_one_bundle(void)
     lv2_plugin_close(p);
     p = f ? lv2_plugin_open(f, LV2_WORKER_GAIN_URI, why) : NULL;
     CHECK(!p, "bundle: with the worker gain's bundle loaded too, the fixture bundle still does not hold it: the plugin must be THAT bundle's (%s)", why);
-    CHECK(lv2_bundle_count(f) == 20, "bundle: and does not list it");
+    CHECK(lv2_bundle_count(f) == 21, "bundle: and does not list it");
     lv2_bundle_unref(w);
     lv2_bundle_unref(f);
 }
@@ -620,7 +620,7 @@ static void t_layouts(void)
     }
 }
 
-/* ---- the port shapes of omx-clap-core#3: mixed, CV, side chain, atom, latency-only, aux-only, each asserting the
+/* ---- the port shapes of omx-clap#3: mixed, CV, side chain, atom, latency-only, aux-only, each asserting the
  * classified port set read_ports and read_roles produce, from the TTL alone except the rsz arm, which needs a run */
 
 /* aux-only: the only output is lv2:isSideChain, so read_side finds no main output; the port must stay auxiliary
@@ -811,11 +811,12 @@ static void t_sidechain_names_oom(void)
 
 static void t_refusals(void)
 {
-    static const struct { const char *uri, *code; } cases[] =
+    static const struct { const char *uri, *code, *missing; } cases[] =
     {
-        { FIXTURE_URI "#atom", "hosting.features.atom-in-unfed" },
-        { FIXTURE_URI "#no-ports", "hosting.topology.no-audio-output" },
-        { FIXTURE_URI "#fixed", "hosting.features.missing" },
+        { FIXTURE_URI "#atom", "hosting.features.atom-in-unfed", "" },
+        { FIXTURE_URI "#no-ports", "hosting.topology.no-audio-output", "" },
+        { FIXTURE_URI "#fixed", "hosting.features.missing", LV2_BUF_SIZE__fixedBlockLength },
+        { FIXTURE_URI "#pow2", "hosting.features.missing", LV2_BUF_SIZE__fixedBlockLength " " LV2_BUF_SIZE__powerOf2BlockLength },
     };
     size_t i;
 
@@ -825,6 +826,18 @@ static void t_refusals(void)
         struct lv2_plugin *p = open_plugin(g_fixture, cases[i].uri, why);
 
         CHECK(!p && strcmp(why, cases[i].code) == 0, "refusal: %s is refused %s from the TTL (got '%s'; the binary has no descriptor for it)", cases[i].uri, cases[i].code, why);
+        CHECK(strcmp(lv2_plugin_missing_features(), cases[i].missing) == 0,
+              "refusal: %s names the features it is missing, in URI order: '%s' (got '%s')", cases[i].uri, cases[i].missing,
+              lv2_plugin_missing_features());
+        lv2_plugin_close(p);
+    }
+    // an open that is not refused for a feature names none
+    {
+        char why[LV2_CORE_WHY_MAX] = "";
+        struct lv2_plugin *p = open_plugin(g_fixture, FIXTURE_URI, why);
+
+        CHECK(p && strcmp(lv2_plugin_missing_features(), "") == 0, "refusal: an open that succeeds names no missing feature (got '%s')",
+              lv2_plugin_missing_features());
         lv2_plugin_close(p);
     }
 }
@@ -2409,6 +2422,88 @@ static void t_options(void)
           "options: NULL restores the defaults");
 }
 
+/* bufsz:powerOf2BlockLength under a fixed block, as omx-clap-host declares it (every block the activation's length, a
+ * change of the length an activation again): the guarantee holds where that length is a power of two, so it is handed
+ * there and nowhere else, and a plugin that requires it (the MOD pitch shifters) is admitted and refused at an activation
+ * of another length. An instance told a new length through options:interface keeps the features it was instantiated
+ * with: one whose guarantee changes is instantiated again, never told */
+#define POW2_FIXED      (LV2_FEATURE_PROBE_FIXED | LV2_FEATURE_PROBE_POW2)
+static void t_pow2_under_fixed(void)
+{
+    struct omx_lv2_feature_options o;
+    const struct lv2_feature_probe *seen;
+    struct lv2_feature_probe *live;
+    struct lv2_plugin *p;
+    struct lv2_instance *in;
+    char why[LV2_CORE_WHY_MAX] = "";
+
+    omx_lv2_feature_options_init(&o);
+    o.block.declares |= OMX_LV2_BLOCK_FIXED;
+    CHECK(lv2_core_feature_options_set(&o, why) == 0, "pow2: the fixed block declared (%s)", why);
+    p = open_plugin(g_fp, LV2_FEATURE_PROBE_POW2_URI, why);
+    CHECK(p != NULL, "pow2: under a fixed block, the twin requiring a fixed power-of-two block is admitted (%s)", why);
+    lv2_plugin_close(p);
+    seen = probe_sees(LV2_FEATURE_PROBE_URI, 256, 256, why);
+    CHECK(seen && (seen->seen & POW2_FIXED) == POW2_FIXED, "pow2: a fixed block of 256 is handed fixed and power of two (0x%x)",
+          seen ? seen->seen : 0u);
+    seen = probe_sees(LV2_FEATURE_PROBE_URI, 192, 192, why);
+    CHECK(seen && (seen->seen & POW2_FIXED) == LV2_FEATURE_PROBE_FIXED, "pow2: a fixed block of 192 is handed fixed alone (0x%x)",
+          seen ? seen->seen : 0u);
+    seen = probe_sees(LV2_FEATURE_PROBE_POW2_URI, 16, 128, why);
+    CHECK(seen && (seen->seen & POW2_FIXED) == POW2_FIXED && seen->max_block == 128,
+          "pow2: the twin runs at a fixed block of 128 (%s)", why);
+    seen = probe_sees(LV2_FEATURE_PROBE_POW2_URI, 192, 192, why);
+    CHECK(!seen && strcmp(why, LV2_CODE_FEATURES_MISSING) == 0, "pow2: the twin is refused at a fixed block of 192 (%s)", why);
+
+    // the length changes under a running instance: a power of two to another is told, to anything else instantiated again
+    p = open_plugin(g_fp, LV2_FEATURE_PROBE_TOLD_URI, why);
+    CHECK(p && lv2_plugin_load(p, why) == 0, "pow2: the told twin loads (%s)", why);
+    live = loaded_symbol(g_fp_so, "lv2_feature_probe");
+    in = p ? lv2_instance_new(p) : NULL;
+    if (live)
+        memset(live, 0, sizeof(*live));
+    CHECK(in && live && lv2_instance_activate(in, 48000.0, 256, 256, why) == 0 && live->instantiate_calls == 1
+              && (live->seen & POW2_FIXED) == POW2_FIXED,
+          "pow2: the told twin at 256 is handed power of two (0x%x)", live ? live->seen : 0u);
+    CHECK(in && live && lv2_instance_activate(in, 48000.0, 128, 128, why) == 0 && live->instantiate_calls == 1
+              && live->options_set_calls == 1 && live->max_block == 128 && (live->seen & POW2_FIXED) == POW2_FIXED,
+          "pow2: 256 to 128 is told, the guarantee still true (instantiated %u, told %u, max %d)", live ? live->instantiate_calls : 0u,
+          live ? live->options_set_calls : 0u, live ? live->max_block : -1);
+    CHECK(in && live && lv2_instance_activate(in, 48000.0, 96, 96, why) == 0 && live->instantiate_calls == 2
+              && (live->seen & POW2_FIXED) == LV2_FEATURE_PROBE_FIXED && live->max_block == 96,
+          "pow2: 128 to 96 instantiates it again without power of two, never tells it (instantiated %u, 0x%x)",
+          live ? live->instantiate_calls : 0u, live ? live->seen : 0u);
+    CHECK(in && live && lv2_instance_activate(in, 48000.0, 64, 64, why) == 0 && live->instantiate_calls == 3
+              && (live->seen & POW2_FIXED) == POW2_FIXED && live->max_block == 64,
+          "pow2: 96 to 64 instantiates it again with power of two (instantiated %u, 0x%x)", live ? live->instantiate_calls : 0u,
+          live ? live->seen : 0u);
+    lv2_instance_free(in);
+    lv2_plugin_close(p);
+
+    // and the twin that requires it, running, asked a length that is no power of two: refused, never run at it
+    p = open_plugin(g_fp, LV2_FEATURE_PROBE_POW2_URI, why);
+    CHECK(p && lv2_plugin_load(p, why) == 0, "pow2: the twin loads (%s)", why);
+    live = loaded_symbol(g_fp_so, "lv2_feature_probe");
+    in = p ? lv2_instance_new(p) : NULL;
+    CHECK(in && lv2_instance_activate(in, 48000.0, 256, 256, why) == 0, "pow2: the twin activates at 256 (%s)", why);
+    CHECK(in && lv2_instance_activate(in, 48000.0, 192, 192, why) == -1 && strcmp(why, LV2_CODE_FEATURES_MISSING) == 0,
+          "pow2: the running twin asked 192 is refused (%s)", why);
+    CHECK(in && live && lv2_instance_activate(in, 48000.0, 128, 128, why) == 0 && (live->seen & POW2_FIXED) == POW2_FIXED,
+          "pow2: and taken again at 128 (%s)", why);
+    lv2_instance_free(in);
+    lv2_plugin_close(p);
+
+    // with no fixed block nothing holds the length: the twin is refused at open and the probe is never handed it
+    omx_lv2_feature_options_init(&o);
+    CHECK(lv2_core_feature_options_set(&o, why) == 0, "pow2: the defaults again (%s)", why);
+    CHECK(!open_plugin(g_fp, LV2_FEATURE_PROBE_POW2_URI, why) && strcmp(why, LV2_CODE_FEATURES_MISSING) == 0,
+          "pow2: with no fixed block the twin is refused at open (%s)", why);
+    seen = probe_sees(LV2_FEATURE_PROBE_URI, 256, 256, why);
+    CHECK(seen && !(seen->seen & LV2_FEATURE_PROBE_POW2), "pow2: and a block of 256 is not handed power of two (0x%x)",
+          seen ? seen->seen : 0u);
+    lv2_core_feature_options_set(NULL, why);
+}
+
 /* the configured list bounds the options: a list without log:log hands no log, whatever the options offer */
 static void options_within_list(void)
 {
@@ -2532,6 +2627,7 @@ int main(int argc, char **argv)
         t_worker_drain(1);
     }
     t_options();
+    t_pow2_under_fixed();
     t_keep();
     printf("%s\n", g_failures == 0 ? "lv2 host test ok" : "lv2 host test FAILED");
     return g_failures == 0 ? 0 : 1;

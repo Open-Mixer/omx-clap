@@ -37,7 +37,7 @@ run_arm() {
     verdict=$dir.verdict
     rm -rf "$dir"
     mkdir -p "$dir/build"
-    cp -a "$root/src" "$root/lv2" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
+    cp -a "$root/src" "$root/lv2" "$root/include" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
     cp -a "$root/build/lv2" "$root/build/lv2-hints" "$dir/build/" 2>/dev/null
     cp -a "$root"/libomx-clap.so* "$root"/libomx-clap-lv2.a "$dir/"
     if [ "$fail" = - ]; then

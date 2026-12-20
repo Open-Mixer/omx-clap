@@ -19,7 +19,8 @@ LV2 adapter, the library `libomx-clap-lv2` linked into omx-clap-host, and it map
 interface only: the plugin's ports and controls are presented as CLAP ports and parameters, so
 one hosting core drives both formats. Any program can link the adapter too, from the package
 `omx-clap-lv2-devel` (`libomx-clap-lv2-dev` on Debian). lilv is loaded on the first LV2 add. A
-plugin the adapter cannot map is refused with its reason: `resp -102 hosting.features.missing`.
+plugin the adapter cannot map is refused with its reason, and what the reason names after it:
+`resp -102 hosting.features.missing http://lv2plug.in/ns/ext/buf-size#fixedBlockLength`.
 What is supported, what is not and the test behind each row is in
 [docs/lv2-compatibility.md](lv2-compatibility.md). plugin-hostd, which runs each plugin in a
 process of its own, hosts CLAP and LV2 with omx-clap-host as the worker of both, and mod-host for

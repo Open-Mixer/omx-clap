@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The sample-rate fake's preset: a pset:value is a port value, so an lv2:sampleRate port's is Hz (1 kHz), never a
+# fraction of the rate.
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:omx:test:srate-preset:1k>
+    a pset:Preset ;
+    lv2:appliesTo <urn:omx:test:srate:mono#0> ;
+    rdfs:label "1 kHz" ;
+    lv2:port [
+        lv2:symbol "center" ;
+        pset:value 1000.0
+    ] .

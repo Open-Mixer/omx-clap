@@ -37,8 +37,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "host-errors.h"
-#include "hosted_stage_limits.h"
+#include <plugin-hostd-protocol/errors.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 
 /*
@@ -83,6 +83,10 @@ int effects_finish(void);
 int effects_add(const char *uri, int instance, const char *client_name);
 /* the hosting.* code of the last effects_add that failed with one, "" when it named none */
 const char *effects_add_reason(void);
+
+/* the bytes effects_add_reason answers at most, its NUL included: a hosting.* code and what it names after it (the
+ * LV2 adapter's refusal detail, omx_clap_lv2_last_refusal_detail: up to 512 bytes of feature URIs) */
+#define EFFECTS_ADD_REASON_MAX 640
 int effects_pin_expect(int instance, const char *layout);
 int effects_chain_expect(int instance, int chain);
 int effects_remove(int effect_id);
@@ -106,7 +110,9 @@ int effects_preset_show(int effect_id, const char *location, char **reply);
  * stored relative to it.
  * PRE: `dir` is not NULL.
  * POST: `dir` exists and each instance that keeps a state has its file there (an instance that keeps none, no file);
- * SUCCESS, the last refusal's code, or ERR_HOST_CANT_LOAD_STATE when `dir` cannot be made; the LV2 state folder is none. */
+ * SUCCESS, the last refusal's code (OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP for a state the plugin would not give or a file
+ * that could not be written), or OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP when `dir` cannot be made, never the load's
+ * ERR_HOST_CANT_LOAD_STATE; the LV2 state folder is none. */
 int effects_state_save(const char *dir);
 /** state_load <dir>: each live plugin instance with a file under `dir` loads it, an LV2 plugin's relative paths resolving
  * against `dir`.

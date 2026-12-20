@@ -11,6 +11,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <clap/clap.h>
@@ -138,7 +139,23 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
     if (getenv("FAKE_STATE_HUGE"))
         return stream->write(stream, &value, sizeof(value)) == (int64_t)sizeof(value)
                && stream->write(stream, &value, UINT64_MAX - 3u) >= 0;
-    return stream->write(stream, &value, sizeof(value)) == (int64_t)sizeof(value);
+    if (stream->write(stream, &value, sizeof(value)) != (int64_t)sizeof(value))
+        return false;
+    // FAKE_STATE_BYTES: the state that long, its value and then a pad of 0xa5 bytes, written in pieces as a plugin with
+    // a large state (OPNplug's bank, 1.2 MB of Turtle) writes it
+    if (getenv("FAKE_STATE_BYTES"))
+    {
+        static const uint8_t pad[4096] = { [0 ... 4095] = 0xa5 };
+        size_t left = strtoul(getenv("FAKE_STATE_BYTES"), NULL, 10), n;
+
+        for (left = left > sizeof(value) ? left - sizeof(value) : 0; left; left -= n)
+        {
+            n = left < sizeof(pad) ? left : sizeof(pad);
+            if (stream->write(stream, pad, n) != (int64_t)n)
+                return false;
+        }
+    }
+    return true;
 }
 
 static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
@@ -150,6 +167,23 @@ static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream
         return false;
     if (stream->read(stream, &value, sizeof(value)) != (int64_t)sizeof(value))
         return false;
+    // FAKE_STATE_BYTES: the pad read whole, every byte of it as it was written
+    if (getenv("FAKE_STATE_BYTES"))
+    {
+        size_t want = strtoul(getenv("FAKE_STATE_BYTES"), NULL, 10), got = sizeof(value);
+        uint8_t buf[4096];
+        int64_t r;
+
+        while ((r = stream->read(stream, buf, sizeof(buf))) > 0)
+        {
+            for (int64_t i = 0; i < r; i++)
+                if (buf[i] != 0xa5)
+                    return false;
+            got += (size_t)r;
+        }
+        if (r < 0 || got != want)
+            return false;
+    }
     atomic_store(&fake->value, value);
     return true;
 }

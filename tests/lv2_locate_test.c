@@ -298,6 +298,13 @@ static void walk(void)
     ret = lv2_locate(NULL, URI, collect, &s);
     CHECK(ret == 0 && strcmp(s.list, "d.lv2 ") == 0, "walk: no path given is LV2_PATH (%s)", s.list);
 
+    /* no path, no LV2_PATH: the declared default list (plugin-hostd-protocol's domain search-paths) starts at ~/.lv2; the
+     * test's HOME holds e.lv2 there and the machine's own system folders hold no such plugin (CSD-02) */
+    memset(&s, 0, sizeof(s));
+    unsetenv("LV2_PATH");
+    ret = lv2_locate(NULL, URI, collect, &s);
+    CHECK(ret == 0 && strstr(s.list, "e.lv2 ") != NULL, "walk: no path, no LV2_PATH is the declared default list, ~/.lv2 in it (%s)", s.list);
+
     memset(&s, 0, sizeof(s));
     ret = lv2_locate(path, "urn:example:plugins#none", collect, &s);
     CHECK(ret == 0 && s.calls == 0, "walk: a URI no manifest names reaches no callback");

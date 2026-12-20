@@ -26,7 +26,7 @@
 * the worker schedule an instance is handed are its own structures over that table (lv2_instance.c), so a call names the
 * instance it came from.
 *
-* The feature options (omx_lv2_features.h) decide, within the configured list, which features an instance is offered,
+* The feature options (omx-clap/lv2_features.h) decide, within the configured list, which features an instance is offered,
 * whether a plugin requiring one that is not offered is refused, the buf-size declarations and block lengths reported,
 * and where log:log lines go. The same array builder serves a host of its own through omx_lv2_features_build.
 *
@@ -40,6 +40,7 @@
 ************************************************************************************************************************
 */
 
+#include <assert.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
@@ -445,9 +446,12 @@ const struct omx_lv2_feature_options *lv2_core_feature_options(void)
 
 int lv2_feature_offered_within(const struct omx_lv2_feature_options *o, uint32_t allowed, const char *uri)
 {
-    const uint32_t on = o->features & allowed;
-    const int k = uri ? provider_of(uri) : -1;
-    uint32_t d;
+    uint32_t on, d;
+    int k;
+
+    assert(o);
+    on = o->features & allowed;
+    k = uri ? provider_of(uri) : -1;
 
     if (instance_kind_of(uri) >= 0)
         return (allowed & (1u << instance_kind_of(uri))) != 0;
@@ -460,10 +464,40 @@ int lv2_feature_offered_within(const struct omx_lv2_feature_options *o, uint32_t
         return (on & OMX_LV2_FEATURE_BIT(F_BOUNDED)) && (o->block.declares & OMX_LV2_BLOCK_BOUNDED);
     if (k >= 0)
         return (on & OMX_LV2_FEATURE_BIT(k)) != 0;
+    // power of two under a fixed block holds at an activation of a power-of-two length: admitted, and refused at an
+    // activation of another (lv2_block_required_held)
     for (d = 0; uri && d < BLOCK_DECLARATIONS; d++)
         if (strcmp(g_declared_uri[d], uri) == 0)
-            return (on & OMX_LV2_FEATURE_BIT(F_BOUNDED)) && (o->block.declares & (1u << d));
+            return (on & OMX_LV2_FEATURE_BIT(F_BOUNDED))
+                   && ((o->block.declares & (1u << d))
+                       || ((1u << d) == OMX_LV2_BLOCK_POW2 && (o->block.declares & OMX_LV2_BLOCK_FIXED)));
     return 0;
+}
+
+uint32_t lv2_block_declares_at(const struct omx_lv2_feature_options *o, uint32_t max_frames)
+{
+    uint32_t length, declares;
+
+    assert(o);
+    length = o->block.max ? o->block.max : max_frames;
+    declares = o->block.declares;
+    if ((declares & OMX_LV2_BLOCK_FIXED) && length && (length & (length - 1u)) == 0)
+        declares |= OMX_LV2_BLOCK_POW2;
+    return declares;
+}
+
+int lv2_block_required_held(const struct omx_lv2_feature_options *o, uint32_t declares, char *const *required)
+{
+    uint32_t d;
+
+    assert(o);
+    if (!o->strict || !(o->features & OMX_LV2_FEATURE_BIT(F_BOUNDED)))
+        return 1;
+    for (; required && *required; required++)
+        for (d = 0; d < BLOCK_DECLARATIONS; d++)
+            if (strcmp(g_declared_uri[d], *required) == 0 && !(declares & (1u << d)))
+                return 0;
+    return 1;
 }
 
 uint32_t lv2_features_fill(LV2_Feature *features, const LV2_Feature **ptrs, const struct omx_lv2_feature_options *o,
@@ -1020,7 +1054,7 @@ int lv2_log_emit(const struct omx_lv2_feature_options *o, LV2_URID type, const c
 
 /*
 ************************************************************************************************************************
-*           GLOBAL FUNCTIONS: THE PROVIDER OF A HOST OF ITS OWN (omx_lv2_features.h)
+*           GLOBAL FUNCTIONS: THE PROVIDER OF A HOST OF ITS OWN (omx-clap/lv2_features.h)
 ************************************************************************************************************************
 */
 
@@ -1167,6 +1201,8 @@ const LV2_Feature *const *omx_lv2_features_build(struct omx_lv2_feature_block *b
         || ((b->options.features & OMX_LV2_FEATURE_BIT(F_WORKER)) && !schedule)
         || lv2_block_lengths(&b->options, min_frames, max_frames, &b->min_block, &b->max_block, &b->nominal_block) != 0)
         return NULL;
+    // what holds at this activation's length: power of two where the fixed length is one
+    b->options.block.declares = lv2_block_declares_at(&b->options, max_frames);
     b->map.handle = NULL;
     b->map.map = block_map;
     b->unmap.handle = NULL;

@@ -23,7 +23,7 @@ export const HOSTED_STAGE_LIMITS = {
   "portChannels": 64,
   "auxOutputs": 64,
   "auxInputs": 64,
-  "stateMaxBytes": 1048576,
+  "stateMaxBytes": 16777216,
   "logBytes": 256,
   "rolePollUs": 1000,
   "roleTimeoutUs": 200000,

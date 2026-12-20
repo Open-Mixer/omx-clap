@@ -36,9 +36,6 @@
 
 #include <stddef.h>
 
-/* the path searched when LV2_PATH is not set, lilv's own default with the 64-bit directories added */
-#define LV2_LOCATE_DEFAULT_PATH "~/.lv2:/usr/local/lib64/lv2:/usr/local/lib/lv2:/usr/lib64/lv2:/usr/lib/lv2"
-
 /* the declarations of a namespace the URI starts with a manifest is read for, at most; one more makes it a candidate */
 #define LV2_LOCATE_PREFIXES_MAX 16
 
@@ -53,7 +50,7 @@
  * so that it is never read as LV2_LOCATE_READ_FAILED. */
 typedef int (*lv2_locate_fn)(const char *bundle, void *ctx);
 
-/* Walk `path` (':'-separated, a leading "~/" the home directory; NULL: LV2_PATH, else LV2_LOCATE_DEFAULT_PATH) for the
+/* Walk `path` (':'-separated, a leading "~/" the home directory; NULL: LV2_PATH, else the declared default list: plugin-hostd-protocol's domain search-paths, search_paths.h) for the
  * bundles whose manifest may hold `uri`: 0 when the walk ended with no callback taking a bundle, the callback's
  * nonzero return, or LV2_LOCATE_READ_FAILED when a manifest's own allocation failed before every bundle was looked at. */
 int lv2_locate(const char *path, const char *uri, lv2_locate_fn fn, void *ctx);

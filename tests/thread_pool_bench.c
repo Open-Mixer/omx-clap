@@ -38,7 +38,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "../src/clap_host.h"
+#include <omx-clap/host.h>
 
 #define POOL_ID "org.omx-clap-host.test.pool"
 

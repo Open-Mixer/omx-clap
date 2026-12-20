@@ -26,7 +26,7 @@
 *
 * The format-free RT stage of a hosted plugin, part of libomx-clap: the private bounce, the commanded bypass, the
 * one-block constant-gain crossfade and the deliver, the clamp, the non-finite strike, the finite scan, the preamble
-* and the tail of a run, the warm-up drive and the parameter queue. clap_stage.h is the CLAP body over it.
+* and the tail of a run, the warm-up drive and the parameter queue. omx-clap/stage.h is the CLAP body over it.
 *
 * Every function here is called from the RT body of a stage and from nowhere else: no allocation, no lock, no system
 * call, pure arithmetic over the caller's buffers. The functions are inline so the consumer's own RT thread runs them
@@ -35,8 +35,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef HOSTED_STAGE_H
-#define HOSTED_STAGE_H
+#ifndef OMX_CLAP_HOSTED_STAGE_H
+#define OMX_CLAP_HOSTED_STAGE_H
 
 
 /*
@@ -51,13 +51,13 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <omxdsp/omx_contract.h>
-#include <omxdsp/omx_denormal.h>
-#include <omxdsp/omx_units.h>
-#include <omxdsp/omx_wetdry.h>
+#include <omx-dsp/laws.h>
+#include <omx-dsp/denormal.h>
+#include <omx-dsp/units.h>
+#include <omx-dsp/wetdry.h>
 
-#include "clap_host_limits.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/host_limits.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 
 /*

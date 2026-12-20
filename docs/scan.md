@@ -8,8 +8,8 @@ id, its parameters, its ports or its presets reads this document and does not lo
 crashes takes down the scanner's child process for that one file and nothing else. The text listing (no `--json`) is the
 same data for a person; this page is about the JSON.
 
-- Run it as `omx-clap-scan --json file.clap` or `omx-clap-scan --json /usr/lib64/clap`; with no path it reads
-  `CLAP_PATH`, then `~/.clap`, `/usr/lib64/clap` and `/usr/lib/clap`.
+- Run it as `omx-clap-scan --json file.clap` or `omx-clap-scan --json /usr/lib/clap`; with no path it reads
+  `CLAP_PATH`, then the default list plugin-hostd-protocol declares (its domain `search-paths`: `~/.clap`, `/usr/lib/clap`, and the folders distributions install CLAP plugins in).
 - Stdout is one JSON document. A diagnostic goes to stderr, never into the document.
 - The exit status is 0 when at least one path could be read, 1 when none could, 2 for a bad command line. A file that
   gave no listing is not an exit status: it is an entry in the document with a `code` (below).
@@ -55,7 +55,7 @@ A `plugin` is its descriptor, `id`, `name`, `vendor`, `version`, `description`, 
 | `resource_hints` | what the plugin declares (`org.openmixer.resource-hints.draft/0`): `declared` and one `{unit, figure}` for each hint by omx-contract's word, `figure` `null` when unknown and never 0, or `refused` and the reason; absent when the plugin states none |
 | `panel` | `null` for a plugin that serves no panel description, else `{family, fingerprint, sections, controls, roles, displays, placementDefaults}`, each table its entries or `{refused:"too-many", count, max}`; a display of source `curve` carries `curve`, `{index}` when the plugin draws that curve or `{refused:"no-such-curve", count}` when it does not |
 | `curves` | the curves the plugin draws through `clap.mini-curve-display/3`, each `{index, xName, yName}`, a name `null` when the plugin gives none, or `{refused:"too-many", count, max}`; absent when the plugin serves the extension not at all |
-| `controlLayout` | `null` for a plugin that serves no `org.openmixer.control-layout.draft/1`, else `{sections, controls, displays, leftOut}` as a host may draw it: each table its kept entries in the plugin's order or `{refused:"too-many", count, max}`, and `leftOut` every entry the scan left out as `{table, index, reason}`, the reason one of `get`, `duplicate-id`, `param`, `section`, `visibility`, `source`, `meter`, `curve`, `gain-adjustment` (the rules of `src/omx_clap_ext.h`) |
+| `controlLayout` | `null` for a plugin that serves no `org.openmixer.control-layout.draft/1`, else `{sections, controls, displays, leftOut}` as a host may draw it: each table its kept entries in the plugin's order or `{refused:"too-many", count, max}`, and `leftOut` every entry the scan left out as `{table, index, reason}`, the reason one of `get`, `duplicate-id`, `param`, `section`, `visibility`, `source`, `meter`, `curve`, `gain-adjustment` (the rules of `include/omx-clap/ext.h`) |
 
 A `preset` is `{name, location_kind: plugin or file, location, load_key, provider, plugins, flags}`.
 

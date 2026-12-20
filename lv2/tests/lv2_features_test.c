@@ -19,7 +19,7 @@
  */
 
 /*
- * lv2_features_test.c — the feature provider of a host of its own (omx_lv2_features.h), and each of its options as a
+ * lv2_features_test.c — the feature provider of a host of its own (omx-clap/lv2_features.h), and each of its options as a
  * plugin observes it: the feature-probe fixture is opened through omx_lv2_open, instantiated with the array
  * omx_lv2_features_build makes, and read back through dlsym. No lilv: this is the path a host that reads the TTL itself
  * takes.
@@ -45,7 +45,7 @@
 #include <lv2/urid/urid.h>
 #include <lv2/worker/worker.h>
 
-#include "omx_lv2_features.h"
+#include <omx-clap/lv2_features.h>
 #include <pthread.h>
 #include <stdint.h>
 #include "lv2_rtmempool.h"
@@ -223,9 +223,16 @@ static void t_block(void)
           && omx_lv2_feature_offered(&o, LV2_BUF_SIZE__powerOf2BlockLength), "block: and are offered");
     CHECK(!omx_lv2_feature_offered(NULL, LV2_BUF_SIZE__fixedBlockLength), "block: fixed is not offered by default");
     o.block.declares = OMX_LV2_BLOCK_FIXED;
+    // a fixed block of a power-of-two length is a power-of-two block: power of two is handed with it there, and only there
     CHECK(observe(&o, 256, 256) == 0
+          && (g_probe->seen & (LV2_FEATURE_PROBE_BOUNDED | LV2_FEATURE_PROBE_FIXED | LV2_FEATURE_PROBE_POW2))
+             == (LV2_FEATURE_PROBE_FIXED | LV2_FEATURE_PROBE_POW2),
+          "block: fixed alone at 256, the probe sees fixed and power of two and not bounded (0x%x)", g_probe->seen);
+    CHECK(observe(&o, 192, 192) == 0
           && (g_probe->seen & (LV2_FEATURE_PROBE_BOUNDED | LV2_FEATURE_PROBE_FIXED | LV2_FEATURE_PROBE_POW2)) == LV2_FEATURE_PROBE_FIXED,
-          "block: fixed alone, the probe sees fixed and not bounded (0x%x)", g_probe->seen);
+          "block: fixed alone at 192, the probe sees fixed alone (0x%x)", g_probe->seen);
+    CHECK(omx_lv2_feature_offered(&o, LV2_BUF_SIZE__powerOf2BlockLength),
+          "block: fixed alone, power of two is offered: a plugin requiring it is admitted, and refused at another length");
     o.features &= ~OMX_LV2_FEATURE_BIT(OMX_LV2_F_BOUNDED);
     o.block.declares = OMX_LV2_BLOCK_ALL;
     CHECK(observe(&o, 256, 256) == 0

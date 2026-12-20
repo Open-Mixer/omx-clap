@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 /*
  * clap_properties_test.c: org.openmixer.properties/1 end to end through this host and the LV2 adapter (lv2-as-clap-adapter
- * spec §10.3, omx-clap-core#15), on omx-property-fixture.lv2: its atom:Path `gainfile` names a file holding a gain in dB,
+ * spec §10.3, omx-clap#15), on omx-property-fixture.lv2: its atom:Path `gainfile` names a file holding a gain in dB,
  * its atom:String `label` is free text.
  *
  *   count    the host answers the properties' event space, so the plugin presents both, with their kinds and flags
@@ -22,6 +22,11 @@
  *            and answers a patch:Get with an object of its own type on an output that lists more than patch:Message.
  *            Its value is what the plugin answers: "" right after the set while the file is unread (never the host's
  *            write), the path once the level moved, and the path a restored state holds in a fresh instance
+ *   byref    the #byref twin, drumkv1's way (omx-clap#351): its worker request points into the patch input the run
+ *            read, and work() reads through it two blocks later, while the host writes a label into every block's
+ *            input. BYREF_ROUNDS loads on one instance, a -12 dB and a -6 dB file in turn: every one plays at its
+ *            level. A host that writes a later block's input over the bytes a run scheduled work from loads a
+ *            clobbered path, and the level stays where it was or falls to 0 dB
  *
  * Usage: clap_properties_test <build/lv2 directory>     (PROPERTIES_TEST_DATA=<bundle>: a data bundle loaded first)
  */
@@ -33,14 +38,18 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-#include "clap_host.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/host.h>
+#include <omx-clap/lv2.h>
 
 #define BLOCK 64u
 #define RATE 48000.0
 #define FIXTURE_URI "urn:openmixer:test:property-fixture"
 #define ASKED_URI FIXTURE_URI "#asked"
 #define GAINFILE_URI FIXTURE_URI "#gainfile"
+#define LABEL_URI FIXTURE_URI "#label"
+#define BYREF_URI FIXTURE_URI "#byref"
+#define BYREF_ROUNDS 50u
+#define BYREF_BUSY_BLOCKS 8u    // the blocks after the set that each carry a label write
 #define WAIT_BLOCKS 4000u
 
 static int g_failures;
@@ -438,6 +447,52 @@ int main(int argc, char **argv)
         CHECK(asked_reads(b, file, got, sizeof(got)), "asked: and answers the path its restored state holds (\"%s\")", got);
         omx_clap_host_unpublish(b, 10, 1000000);
         omx_clap_host_close(b);
+    }
+    /* byref: a request that points into the input keeps its bytes until work() has read them, every time */
+    {
+        static char busy[600];
+        char other[PATH_MAX];
+        uint32_t round, loaded = 0, clobbered = 0;
+
+        snprintf(other, sizeof(other), "%s/gain-6.txt", dir);
+        f = fopen(other, "w");
+        if (!f)
+            return 2;
+        fprintf(f, "-6\n");
+        fclose(f);
+        memset(busy, 'X', sizeof(busy) - 1u);
+        if (!(a = open_uri(entry, BYREF_URI, NULL, 0)))
+            return 1;
+        unset = level_steady(a);
+        // one instance, the two files in turn: each set is one load the worker reads through a pointer into the input
+        for (round = 0; round < BYREF_ROUNDS; round++)
+        {
+            const double want = round & 1u ? -6.0 : -12.0;
+            uint32_t k;
+            float now;
+
+            if (omx_clap_lv2_patch_text_set(a->plugin, GAINFILE_URI, round & 1u ? other : file, lv2_why) != 0)
+            {
+                CHECK(0, "byref %u: the path is set (%s)", round, lv2_why);
+                break;
+            }
+            // the set's block, then blocks whose inputs each carry a label, as notes follow a sample load on drumkv1
+            for (k = 0; k < BYREF_BUSY_BLOCKS; k++)
+            {
+                (void)block(a);
+                busy[k % (sizeof(busy) - 1u)] = (char)('A' + (char)(round % 26u));
+                (void)omx_clap_lv2_patch_text_set(a->plugin, LABEL_URI, busy, lv2_why);
+            }
+            now = level_steady(a);
+            if (fabs(20.0 * log10((double)now / (double)unset) - want) < 0.01)
+                loaded++;
+            else
+                clobbered++;
+        }
+        omx_clap_host_unpublish(a, 10, 1000000);
+        omx_clap_host_close(a);
+        CHECK(loaded == BYREF_ROUNDS, "byref: %u of %u loads, -12 and -6 dB files in turn, play at their level (%u read a clobbered path)",
+              loaded, BYREF_ROUNDS, clobbered);
     }
     omx_clap_lv2_entry_release(entry);
     printf("clap properties test: %s\n", g_failures ? "FAILED" : "ok");

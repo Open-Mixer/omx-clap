@@ -4,7 +4,7 @@
   "x-omx-contract": "0.23",
   "info": {
     "title": "The hosting codes of omx-clap",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "x-owner": "omx-clap",
     "x-stability": "experimental"
   },
@@ -67,6 +67,142 @@
           ]
         },
         "x-file": "hosting-codes.json",
+        "x-kind": "codes"
+      },
+      "HOSTING_BEHAVIOUR_CODES": {
+        "description": "The hosting codes of the behaviour dimension: hosting.behaviour.*, the verdict a qualification group's rule (analyser, MIDI tool, content, modular, generator, instrument, effect) gives a plugin run through load, sound, state save and state load, written and read by code, never by prose (docs/data-layout.md).",
+        "x-since": "0.2.0",
+        "oneOf": [
+          {
+            "const": "hosting.behaviour.held",
+            "title": "behaviourHeld",
+            "description": "suitable: the plugin held its qualification group's rule through load, sound, state save and state load",
+            "x-code": 0,
+            "x-text": "This plugin behaved as its kind of plugin must, before and after its state was saved and loaded. Nothing to do.",
+            "x-name": "behaviourHeld"
+          },
+          {
+            "const": "hosting.behaviour.silent",
+            "title": "behaviourSilent",
+            "description": "unsuitable: no sound came out where the group's rule needs it (out at or under the silence line), at its defaults and with every setting tried",
+            "x-code": 1,
+            "x-text": "This plugin made no sound where it should have, with its defaults and every setting tried. Treat it as broken here.",
+            "x-name": "behaviourSilent"
+          },
+          {
+            "const": "hosting.behaviour.silent-in-reference",
+            "title": "behaviourSilentInReference",
+            "description": "conditional: silent in this host and silent in a reference host too, at its defaults: it needs a setting or content the run did not give",
+            "x-code": 2,
+            "x-text": "This plugin is silent here and in a reference host too. Give it the setting or content it needs before you judge it.",
+            "x-name": "behaviourSilentInReference"
+          },
+          {
+            "const": "hosting.behaviour.not-passed-through",
+            "title": "behaviourNotPassedThrough",
+            "description": "unsuitable: an analyser's audio out is not its audio in (further apart than the pass line)",
+            "x-code": 3,
+            "x-text": "This analyser changes the audio it should pass through unchanged. Do not put it in a signal path.",
+            "x-name": "behaviourNotPassedThrough"
+          },
+          {
+            "const": "hosting.behaviour.midi-none",
+            "title": "behaviourMidiNone",
+            "description": "unsuitable: a MIDI tool sent no MIDI for the notes it was given, with the transport rolling",
+            "x-code": 4,
+            "x-text": "This MIDI tool sent no MIDI for the notes it was given. Treat it as broken here.",
+            "x-name": "behaviourMidiNone"
+          },
+          {
+            "const": "hosting.behaviour.midi-timing",
+            "title": "behaviourMidiTiming",
+            "description": "unsuitable: a MIDI tool's first event came outside the timing line after the note that went in",
+            "x-code": 5,
+            "x-text": "This MIDI tool answered a note too late or too early. Do not rely on its timing.",
+            "x-name": "behaviourMidiTiming"
+          },
+          {
+            "const": "hosting.behaviour.midi-runaway",
+            "title": "behaviourMidiRunaway",
+            "description": "unsuitable: a MIDI tool sent more events in one render than the runaway line",
+            "x-code": 6,
+            "x-text": "This MIDI tool floods its output with events. Treat it as broken here.",
+            "x-name": "behaviourMidiRunaway"
+          },
+          {
+            "const": "hosting.behaviour.unstable",
+            "title": "behaviourUnstable",
+            "description": "unsuitable: a generator's renders are silent, or further apart than the stability line, on one side of the state save",
+            "x-code": 7,
+            "x-text": "This generator does not hold a steady output across a save and a load. Do not rely on its output.",
+            "x-name": "behaviourUnstable"
+          },
+          {
+            "const": "hosting.behaviour.out-of-bounds",
+            "title": "behaviourOutOfBounds",
+            "description": "unsuitable: the output went over the runaway level, before the state save or after the state load",
+            "x-code": 8,
+            "x-text": "This plugin’s output ran over a safe level. Keep it out of a signal path until it is fixed.",
+            "x-name": "behaviourOutOfBounds"
+          },
+          {
+            "const": "hosting.behaviour.content-lost",
+            "title": "behaviourContentLost",
+            "description": "unsuitable: the reference content did not come back at its moved root after the state load",
+            "x-code": 9,
+            "x-text": "This plugin lost its content when the content folder moved. Reload the content by hand after any move.",
+            "x-name": "behaviourContentLost"
+          },
+          {
+            "const": "hosting.behaviour.content-absolute-path",
+            "title": "behaviourContentAbsolutePath",
+            "description": "unsuitable: the plugin's own saved state names its content by an absolute path (a plain string, not a declared file parameter)",
+            "x-code": 10,
+            "x-text": "This plugin saves its content by an absolute path, so the content is lost when it moves. Keep the content where it was saved.",
+            "x-name": "behaviourContentAbsolutePath"
+          },
+          {
+            "const": "hosting.behaviour.content-path-unmapped",
+            "title": "behaviourContentPathUnmapped",
+            "description": "unknown: the host saved a declared file parameter (atom:Path) by its absolute path: the host's defect, not the plugin's",
+            "x-code": 11,
+            "x-text": "The host saved this plugin’s content by an absolute path. This is a host defect; the plugin is not judged by it.",
+            "x-name": "behaviourContentPathUnmapped"
+          },
+          {
+            "const": "hosting.behaviour.state-lost",
+            "title": "behaviourStateLost",
+            "description": "unsuitable: a control, a switch or the sound did not come back after the state save and load",
+            "x-code": 12,
+            "x-text": "This plugin did not come back as it was saved. Check its settings by hand after every load.",
+            "x-name": "behaviourStateLost"
+          },
+          {
+            "const": "hosting.behaviour.crashed-in-step",
+            "title": "behaviourCrashedInStep",
+            "description": "unsuitable: the plugin's process died in a step of the run (the reason's step parameter names it, its signal parameter the signal when known)",
+            "x-code": 13,
+            "x-text": "This plugin crashed during the check. Do not use it until a version that does not crash is installed.",
+            "x-name": "behaviourCrashedInStep"
+          },
+          {
+            "const": "hosting.behaviour.load-failed",
+            "title": "behaviourLoadFailed",
+            "description": "unsuitable: the host made no working instance (the add never answered, or the instance showed no ports) and the process did not die",
+            "x-code": 14,
+            "x-text": "This plugin could not be started here. Treat it as unusable on this host.",
+            "x-name": "behaviourLoadFailed"
+          },
+          {
+            "const": "hosting.behaviour.refused-by-host",
+            "title": "behaviourRefusedByHost",
+            "description": "unknown: the host refused to load the plugin, so its behaviour was not judged",
+            "x-code": 15,
+            "x-text": "The host refused to load this plugin, so it was not checked. Load it in a host that accepts it to judge it.",
+            "x-name": "behaviourRefusedByHost"
+          }
+        ],
+        "x-file": "hosting/behaviour.json",
         "x-kind": "codes"
       },
       "HOSTING_CLAP_CODES": {
@@ -228,7 +364,7 @@
           {
             "const": "hosting.features.ports-unreadable",
             "title": "featuresPortsUnreadable",
-            "description": "the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap-core#255)",
+            "description": "the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap#255)",
             "x-code": 4,
             "x-text": "This plugin declares ports its reader cannot read, so none of them reach the host. The fault is in the plugin’s own bundle, not in this host.",
             "x-name": "featuresPortsUnreadable"
@@ -864,8 +1000,7 @@
   "x-render": {
     "c": [
       {
-        "header": "clap_host_limits.h",
-        "guard": "CLAP_HOST_LIMITS_H",
+        "header": "omx-clap/host_limits.h",
         "project": "omx-clap-host",
         "banner": [
           "Rendered from HOSTING_IDLE_CODES and HOSTING_WINDOW_CODES of contract.d/hosting/hosting.json, the hosting domain, where",

@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 
 /* The control loop's wake, the library's and internal (docs/control-loop.md): the part the core's own units call. The
- * exported part (omx_clap_host_wake_fd, omx_clap_host_wake, omx_clap_host_wake_take) is in clap_host.h. */
+ * exported part (omx_clap_host_wake_fd, omx_clap_host_wake, omx_clap_host_wake_take) is in omx-clap/host.h. */
 
 #ifndef CONTROL_WAKE_H
 #define CONTROL_WAKE_H

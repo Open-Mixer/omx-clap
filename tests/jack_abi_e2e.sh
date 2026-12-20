@@ -4,7 +4,7 @@
 #
 # The abi_clobber line over jack, end to end, in a PipeWire of its own: the script re-runs itself in a private user,
 # net, pid and mount namespace, starts pipewire on a private runtime dir and runs the host with a feedback port. It adds
-# fake.clap's abi-breaker, whose third process returns with callee-saved registers changed (src/abi_guard.h), beside a
+# fake.clap's abi-breaker, whose third process returns with callee-saved registers changed (include/omx-clap/abi_guard.h), beside a
 # passthrough that keeps the convention, and holds: the host lives on and answers; exactly one line
 # `abi_clobber <instance> <mask> <names> process 2` for the breaker, its mask and names this machine's; none for the
 # passthrough; and nothing more however long it runs. Nothing here touches the PipeWire of the session that runs it.

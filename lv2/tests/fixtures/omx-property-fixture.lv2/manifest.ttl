@@ -13,3 +13,8 @@
     a lv2:Plugin ;
     lv2:binary <omx-property-fixture.so> ;
     rdfs:seeAlso <omx-property-fixture.ttl> .
+
+<urn:openmixer:test:property-fixture#byref>
+    a lv2:Plugin ;
+    lv2:binary <omx-property-fixture.so> ;
+    rdfs:seeAlso <omx-property-fixture.ttl> .

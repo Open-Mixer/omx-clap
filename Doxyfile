@@ -5,15 +5,15 @@
 PROJECT_NAME           = libomx-clap
 PROJECT_BRIEF          = "Hosts CLAP plugins in-process: the C API"
 OUTPUT_DIRECTORY       = build/docs
-INPUT                  = src/clap_host.h \
-                         src/clap_host_extensions.h \
-                         src/omx_msgring.h \
-                         src/clap_stage.h \
-                         src/hosted_stage.h \
-                         src/clap_host_limits.h src/hosted_stage_limits.h \
-                         src/omx_clap_ext.h \
-                         src/omx_clap_raw.h \
-                         src/clap_chain.h
+INPUT                  = include/omx-clap/host.h \
+                         include/omx-clap/host_extensions.h \
+                         include/omx-clap/msgring.h \
+                         include/omx-clap/stage.h \
+                         include/omx-clap/hosted_stage.h \
+                         include/omx-clap/host_limits.h include/omx-clap/hosted_stage_limits.h \
+                         include/omx-clap/ext.h \
+                         include/omx-clap/raw.h \
+                         include/omx-clap/chain.h
 # a code's sentences (<CODE>_TEXT_EN, _TEXT_CA until 3.12.0) are rendered by omx-contract beside the code's define without a
 # docstring of their own; the code's define above them carries the doc. Until omx-contract's owner-header render writes
 # one, they are left out of the reference rather than read as an undocumented public symbol

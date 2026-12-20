@@ -14,7 +14,7 @@
 # FIXTURES:        the directory of fake_synth.clap (default tests/)
 # LV2_BUNDLES:     the directory holding omx-host-fixture.lv2, built (default build/lv2)
 # OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP: the resp of reply.host.no-param-contract, plugin-hostd-protocol's domain host,
-#                  read from its <plugin-hostd/plugin_hostd_protocol_vocabulary.h> by make test-jack-presets
+#                  read from its <plugin-hostd-protocol/vocabulary.h> by make test-jack-presets
 
 set -u
 : "${OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP:?}"
@@ -361,7 +361,7 @@ PY
 [ $? -eq 0 ] || status=1
 kill -0 "$rpid" 2>/dev/null || { echo "FAIL the renaming omx-clap-host is gone:"; tail -5 "$runtime/host-rename.log"; status=1; }
 
-# a preset a plugin applies on its audio thread is applied when preset_load answers (omx-clap-core#24): a host of its
+# a preset a plugin applies on its audio thread is applied when preset_load answers (omx-clap#24): a host of its
 # own, whose fake_mover offers preset-load (FAKE_MOVER_PRESET=1), says loaded() at once and takes the key's trim only in
 # its next process(), as Surge XT does; the reply comes after that process(), so trim read at once is the preset's
 FAKE_MOVER_PRESET=1 FAKE_MOVER_AT=1000000000 LV2_PATH=$runtime/world "$host" -n -p $((port + 2)) >"$runtime/host-applied.log" 2>&1 &

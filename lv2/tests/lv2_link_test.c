@@ -18,7 +18,7 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-/* The adapter as a program outside this tree sees it: compiled against the installed omx_clap_lv2.h, linked by
+/* The adapter as a program outside this tree sees it: compiled against the installed omx-clap/lv2.h, linked by
  * `pkg-config --libs omx-clap-lv2` alone. It configures with the adapter's own list, takes the entry of the fixture
  * bundle (argument 1), creates the fixture and runs one block of it at -26 dB. It also takes the feature provider's
  * installed header: the defaults set as the adapter's options, an array built from them, and the fixture's binary opened
@@ -30,9 +30,9 @@
 
 #include <clap/clap.h>
 #include <dlfcn.h>
-#include <omx-clap-host/omx_clap_raw.h>
-#include <omx_clap_lv2.h>
-#include <omx_lv2_features.h>
+#include <omx-clap/raw.h>
+#include <omx-clap/lv2.h>
+#include <omx-clap/lv2_features.h>
 
 static uint32_t in_size(const clap_input_events_t *l)
 {

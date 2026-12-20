@@ -145,7 +145,7 @@ OMX_CLAP_CORE_0.14
 OMX_CLAP_CORE_0.16
 {
   global:
-    /* the chain (clap_chain.h, #311) */
+    /* the chain (omx-clap/chain.h, #311) */
     omx_clap_chain_add;
     omx_clap_chain_bypass;
     omx_clap_chain_create;
@@ -207,7 +207,7 @@ OMX_CLAP_CORE_0.26
     omx_clap_host_abi_clobber;
 } OMX_CLAP_CORE_0.24;
 
-/* added in 0.32.5: org.openmixer.properties/1, a plugin's file and text properties (omx-clap-core#15) */
+/* added in 0.32.5: org.openmixer.properties/1, a plugin's file and text properties (omx-clap#15) */
 OMX_CLAP_CORE_0.33
 {
   global:

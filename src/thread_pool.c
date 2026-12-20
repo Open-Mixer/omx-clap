@@ -49,7 +49,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 #include "thread_pool.h"
 
 
@@ -158,7 +158,7 @@ static void futex_wake(_Atomic uint32_t *word, int count)
 }
 
 /* one task: on a helper, timed and counted as the helper's, with the helper on the instance's audio role for it.
-   omx-rt-gate's view (make test-rt-gate defines OMX_RT_GATE_VIEW; never a build): the plugin's exec called through its
+   omx-dsp-rt-gate's view (make test-rt-gate defines OMX_RT_GATE_VIEW; never a build): the plugin's exec called through its
    field, so the gate judges it by the role clap.abi declares for clap_plugin_thread_pool.exec (audio, the plugin's own
    boundary). The build calls it through OMX_ABI_VCALL, whose trampoline omx_abi_call6 (src/abi_guard.S) the gate
    cannot read: it saves the callee-saved registers, makes the one call, compares and restores them and counts, with
@@ -437,6 +437,8 @@ int thread_pool_run(struct omx_clap_instance *in, uint32_t num, uint64_t budget_
     uint32_t idle = 0, spins = 0;
     uint64_t start;
 
+    if (!in || !late)
+        return -1;      // nothing to run or nowhere to say late: the caller runs them serial
     *late = 0;
     if (num < 2u || num > POOL_TASKS_MAX || !atomic_load_explicit(&g_helpers, memory_order_acquire))
         return -1;
@@ -451,6 +453,7 @@ int thread_pool_run(struct omx_clap_instance *in, uint32_t num, uint64_t budget_
     {
         atomic_store_explicit(&g_audio_tid, (int)pool_own_tid(), memory_order_relaxed);
         atomic_store_explicit(&g_audio_self, pthread_self(), memory_order_relaxed);
+        omx_clap_host_wake();   // the tick follows this thread's scheduling (thread_pool_follow); nothing else wakes it
     }
     atomic_store_explicit(&g_job, in, memory_order_relaxed);
     atomic_store_explicit(&g_done, 0u, memory_order_relaxed);

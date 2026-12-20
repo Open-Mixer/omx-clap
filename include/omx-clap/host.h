@@ -25,12 +25,12 @@
 ************************************************************************************************************************
 *
 * The control-thread host of libomx-clap: the only unit that loads a CLAP file and the CLAP main thread of every
-* instance it hosts. It owns everything clap_stage.h (the RT body) does not: load, judge the ports, activate, warm up,
+* instance it hosts. It owns everything omx-clap/stage.h (the RT body) does not: load, judge the ports, activate, warm up,
 * publish, unpublish, rate change, restart, parameters as rows, the read-back shadow, state, latency, the host object.
 *
 * Every function here runs on the control thread unless its comment says otherwise. The RT calls none of the exported
 * ones: it sees the stage, through omx_clap_run, or the instance through the inline omx_clap_host_run, the header's only
-* RT code. Functions return 0 or -1, and name a refusal by the hosting code of clap_host_limits.h in `why`.
+* RT code. Functions return 0 or -1, and name a refusal by the hosting code of omx-clap/host_limits.h in `why`.
 *
 * The library is configured once per process (omx_clap_host_configure) and otherwise runs the defaults. A
 * consumer is compiled against the headers of the library it runs with: OMX_CLAP_CORE_ABI is checked at configure.
@@ -38,8 +38,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef CLAP_HOST_H
-#define CLAP_HOST_H
+#ifndef OMX_CLAP_HOST_H
+#define OMX_CLAP_HOST_H
 
 
 /*
@@ -50,18 +50,18 @@
 
 #include <clap/clap.h>
 #include <math.h>
-#include <omxcontract/omx_resource_hints.h>
+#include <omx-contract/resource_hints.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#include "clap_host_extensions.h"
-#include "clap_stage.h"
-#include "omx_clap_ext.h"
-#include "omx_clap_vocabulary.h"
-#include "omx_msgring.h"
+#include <omx-clap/host_extensions.h>
+#include <omx-clap/stage.h>
+#include <omx-clap/ext.h>
+#include <omx-clap/vocabulary.h>
+#include <omx-clap/msgring.h>
 
 
 /*
@@ -96,7 +96,7 @@
 #define OMX_CLAP_LAYOUT_DECLARED        1   ///< request_layout: the plugin cannot offer it; its declared layout stands
 
 /** The refusals the core returns, by the hosting code a verdict names them by: each the code data/hosting/ declares, from
- * omx_clap_vocabulary.h, its render. A code is never reworded. */
+ * omx-clap/vocabulary.h, its render. A code is never reworded. */
 #define CLAP_HOST_CODE_HEADLESS_FAILED      OMX_HOSTING_CLAP_HEADLESS_FAILED
 #define CLAP_HOST_CODE_NOTE_INPUT           OMX_HOSTING_CLAP_NOTE_INPUT  ///< the plugin declares a note input the configuration refuses
 #define CLAP_HOST_CODE_NO_AUDIO_OUTPUT      OMX_HOSTING_TOPOLOGY_NO_AUDIO_OUTPUT  ///< an audio input or an auxiliary port but no main output: nothing to carry (a plugin with no audio port at all passes the strip through instead, #270)
@@ -609,7 +609,7 @@ struct omx_clap_instance
     int keeps_on;               ///< 1 while the plugin's last process() said CLAP_PROCESS_CONTINUE (omx_clap_sleep_reads)
 
     // ABI 21: the bypass dry-path delay (#1), after keeps_on so no field moves; the stage reaches it through guard_off,
-    // as struct omx_clap_guard_tail (clap_stage.h) lays out this tail from the guard on
+    // as struct omx_clap_guard_tail (omx-clap/stage.h) lays out this tail from the guard on
     struct omx_clap_bypass_delay bypass_delay;  ///< armed for the published latency by the control thread
 
     // ABI 22: org.openmixer.properties/1 (#15), after bypass_delay so no field moves. extra_in is the stage's too, reached
@@ -625,7 +625,7 @@ struct omx_clap_instance
     uint32_t prop_n;  ///< 0 or 1: the block's property event, at index 0 and time 0
     omx_clap_event_property_t prop_ev;  ///< that event; its value points into the ring until the next block
 
-    // ABI 23: what the instance holds is what its plugin declares (omx-clap-core#277). Each side's auxiliary ports are
+    // ABI 23: what the instance holds is what its plugin declares (omx-clap#277). Each side's auxiliary ports are
     // one block, sized at describe from the ports and channels the plugin declares: their description (aux_in,
     // aux_in_base), the caller's bindings (aux_in_bound, aux_in_frames) and the process list's storage; kept, bindings
     // and all, across a rescan that keeps its size. The note input's storage (the block's notes, sysex and ids) is held
@@ -856,7 +856,7 @@ OMX_CLAP_EXPORT void omx_clap_host_bypass(struct omx_clap_instance *in, int on);
 OMX_CLAP_EXPORT int omx_clap_host_bypassed(const struct omx_clap_instance *in);
 
 /** Parameter rows: how many, and the `index`-th, in get_info order with the non-rows skipped. Every read of the plugin's
- * count() is capped at OMX_HOSTED_STAGE_PARAM_COUNT_MAX (clap_host_limits.h): the rows past it are not served and their ids are
+ * count() is capped at OMX_HOSTED_STAGE_PARAM_COUNT_MAX (omx-clap/host_limits.h): the rows past it are not served and their ids are
  * not looked up, and the open leaves one log message saying so (omx_clap_host_log_take). The roster is whole or refused: when an index below count() does not answer get_info, the count is 0 and every row is refused. Each call
  * walks the plugin's whole list once (O(n)), so reading every row by index is O(n^2): param_roster reads them in one. */
 OMX_CLAP_EXPORT uint32_t omx_clap_host_param_count(struct omx_clap_instance *in);
@@ -907,7 +907,7 @@ OMX_CLAP_EXPORT int omx_clap_host_param_value(struct omx_clap_instance *in, clap
  * (refused, never truncated) or refused. state.load from `buf`, before activate or after. */
 OMX_CLAP_EXPORT int omx_clap_host_state_save(struct omx_clap_instance *in, void *buf, size_t cap, size_t *len);
 
-/* ---- org.openmixer.properties/1: a plugin's file and text properties (lv2-as-clap-adapter spec §9, omx-clap-core#15) ----
+/* ---- org.openmixer.properties/1: a plugin's file and text properties (lv2-as-clap-adapter spec §9, omx-clap#15) ----
  * The host answers OMX_CLAP_EVENT_SPACE_PROPERTIES in clap.event-registry, so a plugin presents its properties; a table
  * that breaks the rules a host checks at load (P1-P4) is read as none, the reason kept. */
 
@@ -924,7 +924,7 @@ OMX_CLAP_EXPORT int32_t omx_clap_host_property_get(struct omx_clap_instance *in,
 OMX_CLAP_EXPORT int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const char *value, char why[OMX_CLAP_WHY_MAX]);
 /** What a load answers when the plugin took the preset or the state and had not run once since, so had not applied it,
  * when OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US ran out: an instance that was processing is answered only once its
- * plugin ran again (omx-clap-core#24). */
+ * plugin ran again (omx-clap#24). */
 #define OMX_CLAP_HOST_NOT_APPLIED (-3)
 
 /** Load the plugin state from `buf`, `len` bytes: 0 once applied, -1 when the plugin has no state extension or refuses
@@ -1063,7 +1063,7 @@ OMX_CLAP_EXPORT int omx_clap_host_state_save_context(struct omx_clap_instance *i
 /** state-context's load, the same way (OMX_CLAP_HOST_NOT_APPLIED included): the plain state load for a plugin without
  * the extension. For CLAP_STATE_CONTEXT_FOR_PRESET the plugin's own bypass (each parameter flagged
  * CLAP_PARAM_IS_BYPASS) is set back to off after the load, before the plugin runs again: a preset never carries bypass,
- * so a preset saved bypassed elsewhere does not silence the plugin it is recalled on (omx-clap-core#20). A load for a
+ * so a preset saved bypassed elsewhere does not silence the plugin it is recalled on (omx-clap#20). A load for a
  * project or a duplicate, like omx_clap_host_state_load, keeps the plugin's own last state, bypassed included. Control
  * thread. */
 OMX_CLAP_EXPORT int omx_clap_host_state_load_context(struct omx_clap_instance *in, uint32_t context, const void *buf, size_t len);
@@ -1168,7 +1168,7 @@ OMX_CLAP_EXPORT int omx_clap_host_param_text(struct omx_clap_instance *in, clap_
 OMX_CLAP_EXPORT int omx_clap_host_param_parse(struct omx_clap_instance *in, clap_id id, const char *text, double *value);
 
 /** Whether the plugin's org.openmixer.param-contract/1 holds, as checked at open (rules R1, R2, R4 and R5 of openmixer's
- * contract's rules, see omx_clap_ext.h) and again by the tick after each params.rescan (R3: the contract read again is
+ * contract's rules, see omx-clap/ext.h) and again by the tick after each params.rescan (R3: the contract read again is
  * the same one): 1 with `*version`; 0 for an uncontracted plugin, `*why` "absent" when it offers no contract, else the
  * rule it broke and how (a contract that breaks one rule is not trusted at all, and one a rescan changed is not trusted
  * again for the instance's life). Either pointer may be NULL. Control thread. */
@@ -1236,7 +1236,7 @@ OMX_CLAP_EXPORT int omx_clap_host_tick(struct omx_clap_instance *in);
  * Control thread. */
 OMX_CLAP_EXPORT int omx_clap_host_wake_fd(void);
 
-/** Wake the control loop (0.40): any thread, the audio thread included, real-time safe (omx-rt-gate class `wake`). A
+/** Wake the control loop (0.40): any thread, the audio thread included, real-time safe (omx-dsp-rt-gate class `wake`). A
  * flag exchanged from 0 to 1, and on that step alone one sem_post; a wake while one waits costs one load. Nothing
  * before omx_clap_host_wake_fd armed it. A host calls it for work of its own (a JACK callback, an xrun). */
 OMX_CLAP_EXPORT void omx_clap_host_wake(void);

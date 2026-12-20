@@ -71,3 +71,26 @@ fx:label
         a atom:AtomPort , lv2:InputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
         rsz:minimumSize 8192 ; lv2:designation lv2:control ; lv2:index 2 ; lv2:symbol "patch_in" ; lv2:name "Patch in"
     ] .
+
+# the #byref twin: drumkv1's and samplv1's way (omx-clap#351): the worker request points INTO the patch input's
+# patch:Set for the path, and work() reads through it two blocks later
+<urn:openmixer:test:property-fixture#byref>
+    a lv2:Plugin , lv2:AmplifierPlugin ;
+    doap:name "openmixer property fixture, by reference" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature urid:map , work:schedule ;
+    lv2:optionalFeature state:mapPath ;
+    lv2:extensionData work:interface , state:interface ;
+    patch:writable fx:gainfile , fx:label ;
+    patch:readable fx:gainfile , fx:label ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a atom:AtomPort , lv2:InputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
+        rsz:minimumSize 8192 ; lv2:designation lv2:control ; lv2:index 2 ; lv2:symbol "patch_in" ; lv2:name "Patch in"
+    ] , [
+        a atom:AtomPort , lv2:OutputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
+        rsz:minimumSize 8192 ; lv2:designation lv2:control ; lv2:index 3 ; lv2:symbol "patch_out" ; lv2:name "Patch out"
+    ] .

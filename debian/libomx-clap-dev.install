@@ -1,6 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-usr/include/omx-clap-host
+usr/include/omx-clap/host.h
+usr/include/omx-clap/host_extensions.h
+usr/include/omx-clap/msgring.h
+usr/include/omx-clap/stage.h
+usr/include/omx-clap/hosted_stage.h
+usr/include/omx-clap/host_limits.h
+usr/include/omx-clap/vocabulary.h
+usr/include/omx-clap/hosted_stage_limits.h
+usr/include/omx-clap/ext.h
+usr/include/omx-clap/param_units.h
+usr/include/omx-clap/param_unit_ids.h
+usr/include/omx-clap/param_scales.h
+usr/include/omx-clap/meters.h
+usr/include/omx-clap/raw.h
+usr/include/omx-clap/midi.h
+usr/include/omx-clap/chain.h
+usr/include/omx-clap/abi_guard.h
+usr/include/omx-clap/fault_trap.h
 usr/lib/*/libomx-clap.so
 usr/lib/*/pkgconfig/omx-clap.pc
 usr/share/omx-clap/omx-clap.map

@@ -11,6 +11,13 @@ on:
   push:
     branches: [main, dedupe/all]
   workflow_dispatch:
+    inputs:
+      # CI protocol rule 2: the suites the change reaches, as the preflight's fast tier chooses them from .omx/test-select
+      # (the ops checkout's test-select.py); `all`, the default, runs every suite. A suite is a guarded step below.
+      tests:
+        description: "the suites to run: all, none, or the names of guarded steps"
+        required: false
+        default: all
 
 permissions:
   contents: read
@@ -78,9 +85,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # the file VERSION is the one version the Makefile, the library and the programs carry
+      # the file VERSION is the one version the Makefile, the library and the programs carry; every site is listed in
+      # version-sites.txt, the list ops devel-bump.py raises
       - name: VERSION is the spec's Version and the newest debian/changelog entry
-        run: make version-check
+        uses: Open-Mixer/.github/.github/actions/version-sites@openmixer-v1
 
   # the checks every OpenMixer repository runs on what it publishes: commit messages, private references, no local copy
   # of either (the commit-msg hook the shared stub byte for byte), from Open-Mixer/.github and nowhere else
@@ -148,7 +156,7 @@ jobs:
       image: ${{ matrix.cell.image }}
     steps:
       - name: The tools
-        run: dnf install -y --setopt=install_weak_deps=False git make nodejs python3 pkgconf-pkg-config diffutils gcc
+        run: dnf install -y --setopt=install_weak_deps=False git make nodejs python3 pkgconf-pkg-config diffutils gcc python3-jsonschema
 
       # the whole history: the contract ratchet below judges this change against its merge base with devel
       - uses: actions/checkout@v4
@@ -165,7 +173,7 @@ jobs:
           devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
           devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
       - name: omx-contract
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec && dnf install -y --setopt=install_weak_deps=False omx-contract
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec && dnf install -y --setopt=install_weak_deps=False omx-contract
       # an ordinary run builds against the channel: name where each omx package came from, refuse one from staging
       # (plugin-hostd-protocol#27: a stale staged contract package outranked the channel)
       # a pull request into devel, or a dispatch off main, builds against the staging channel (devel -> staging -> prod,
@@ -184,19 +192,26 @@ jobs:
       - name: make test-contract
         run: make test-contract OMX_CONTRACT_DIR=/usr/lib/omx-contract
 
+      # the org.openmixer.preset file's schema, the domain omx-clap/preset, held to the fixtures with its sabotage arms
+      - name: make check-preset-schema
+        run: make check-preset-schema
+
       # the installed omx-contract-ratchet: every touched exported C function and public Python function carries its
-      # doc comment with PRE and POST, its PRE checked; red when one does not (docs in omx-contract)
+      # doc comment with PRE and POST, its PRE checked; red when one does not (docs in omx-contract). origin/devel is
+      # fetched only where the checkout has none: a preflight's checkout already holds the base it runs against (the
+      # forge's devel), and fetching another remote's older devel over it was refused as non-fast-forward
       - name: make contract-ratchet
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git fetch --no-tags origin devel:refs/remotes/origin/devel
+          git rev-parse -q --verify refs/remotes/origin/devel >/dev/null \
+            || git fetch --no-tags origin devel:refs/remotes/origin/devel
           make contract-ratchet
 
-      # libomx-domain ships omx-domain, the loader's command: make test-domain opens the installed hosting domain with it;
+      # libomx-contract-domain ships omx-domain, the loader's command: make test-domain opens the installed hosting domain with it;
       # check-domain holds contract.d/hosting/hosting.json, the one home of the hosting codes: domain check, fmt, validate, every code documented
-      - name: libomx-domain
-        run: dnf install -y --setopt=install_weak_deps=False libomx-domain
+      - name: libomx-contract-domain
+        run: dnf install -y --setopt=install_weak_deps=False libomx-contract-domain
       - name: make check-domain
         run: make check-domain OMX_CONTRACT_DIR=/usr/lib/omx-contract
       - name: make test-domain
@@ -210,7 +225,7 @@ jobs:
           name: omx-clap-host
           base: omx-clap-contract
           owner: omx-clap
-          spec: packaging/omx-clap-host.spec
+          spec: packaging/omx-clap.spec
           # data/ and the codes whose translations catalogs/ holds (reply.host.* are plugin-hostd-protocol's since ruling R5)
           gate: make --no-print-directory catalog-gate
 
@@ -270,6 +285,9 @@ jobs:
     if: needs.checks.outputs.rpm-count != '0'
     name: build and test (${{ matrix.cell.image }})
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
+    # the suites the change reaches (CI protocol rule 2): `all` unless a pull request's fast tier passes fewer
+    env:
+      OMX_TESTS: ${{ inputs.tests || 'all' }}
     timeout-minutes: 70
     strategy:
       fail-fast: false
@@ -304,23 +322,25 @@ jobs:
       - name: Install omx-dsp-devel, omx-contract-devel, plugin-hostd-protocol-devel, and mod-host from the OpenMixer channel
         run: |
           set -euo pipefail
-          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
           # omx-contract, the command: its reader rebuilds a domain's items for tests/host_verbs_check.py (node)
           # python3-plugin-hostd-client: the protocol's Python client, which tests/host_verbs_check.py and the parity
           # harness import
           dnf install -y --setopt=install_weak_deps=False cjson-devel mod-host omx-contract python3-plugin-hostd-client
           pkg-config --exists plugin-hostd-protocol
-          pkg-config --exists omxdsp
+          pkg-config --exists omx-dsp
           pkg-config --exists omx-contract
           command -v mod-host
 
       # the fuzz workflow runs on a tag only, so a fixture changed in a pull request reaches the committed seed corpus
       # here; the generator is plain C and gcc writes the bytes clang does
       - name: The seed corpus is what the fixtures give
-        run: make fuzz-corpus-check FUZZ_CC=gcc
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" fuzz-corpus-check "*) ;; *) echo "NOT SELECTED: fuzz-corpus-check"; exit 0 ;; esac
+          make fuzz-corpus-check FUZZ_CC=gcc
 
       - name: Install plugin-db's header, which the build reads
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
 
       - name: Build
         run: make
@@ -330,6 +350,7 @@ jobs:
       # plugins build with)
       - name: omx-clap-scan --fields reads what the format tables declare, --json the resource hints RESOURCE_HINTS declares
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-fields "*) ;; *) echo "NOT SELECTED: test-fields"; exit 0 ;; esac
           set -eu
           git init -q /tmp/omx-contract
           git -C /tmp/omx-contract fetch -q --depth 1 https://github.com/Open-Mixer/omx-contract "refs/tags/$OMX_CONTRACT_REF"
@@ -337,11 +358,15 @@ jobs:
           make test-fields OMX_CONTRACT_DIR=/tmp/omx-contract
 
       - name: The devel package's fixtures build out of tree
-        run: make test-fixtures-install
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-fixtures-install "*) ;; *) echo "NOT SELECTED: test-fixtures-install"; exit 0 ;; esac
+          make test-fixtures-install
 
-      # the relaxed-ordering copy of clap_stage.h compiles beside the headers it includes (#165)
+      # the relaxed-ordering copy of omx-clap/stage.h compiles beside the headers it includes (#165)
       - name: The stage bench builds and runs
-        run: make bench-stage
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" bench-stage "*) ;; *) echo "NOT SELECTED: bench-stage"; exit 0 ;; esac
+          make bench-stage
 
       # a package build's tests (the spec's %check, debian/rules' dh_auto_test) are the plain tier: the sanitizer tiers
       # run in this workflow's jobs, which have their environment, never in a package build (#32)
@@ -351,75 +376,85 @@ jobs:
           tests/package-check-plain.sh
 
       - name: Test the plugin lifecycle and the scanner against the fake plugins
-        run: make test-fake
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-fake "*) ;; *) echo "NOT SELECTED: test-fake"; exit 0 ;; esac
+          make test-fake
 
       # make test's prerequisites, asked of the Makefile by group (TEST_PLAIN, TEST_MAIN_ONLY, TEST_NS): a target added
       # to `test:` runs here with no workflow edit, and tests/ci_runs_test_list.py fails if one runs in no step
       - name: The checks and sabotage arms make test lists
-        run: make $(make -s print-test-plain)
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-plain "*) ;; *) echo "NOT SELECTED: test-plain"; exit 0 ;; esac
+          make $(make -s print-test-plain)
 
-      - name: The sabotage arms that rebuild copies of the sources
-        if: github.event_name != 'pull_request'
-        run: make $(make -s print-test-main-only)
 
       # the command socket's framing against tests/socket_conformance.py: the target makes a namespace of its own
       - name: Test the command socket's framing
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-ns "*) ;; *) echo "NOT SELECTED: test-ns"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make $(make -s print-test-ns)
           else
             echo "::warning::the namespace tests SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
           fi
 
-      # org.openmixer.panel-description/1 as omx_clap_ext.h declares it: sizes and offsets pinned here (#337, #117)
-      - name: The panel description's structures are the layout omx_clap_ext.h declares
-        run: make test-panel-abi
+      # org.openmixer.panel-description/1 as omx-clap/ext.h declares it: sizes and offsets pinned here (#337, #117)
+      - name: The panel description's structures are the layout omx-clap/ext.h declares
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-panel-abi "*) ;; *) echo "NOT SELECTED: test-panel-abi"; exit 0 ;; esac
+          make test-panel-abi
 
       # the chain's cycles on a thread of their own while the control thread changes it, under ThreadSanitizer (#311)
       - name: Test the chain under ThreadSanitizer
         if: github.event_name != 'pull_request'
-        run: make test-chain-tsan
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-chain-tsan "*) ;; *) echo "NOT SELECTED: test-chain-tsan"; exit 0 ;; esac
+          make test-chain-tsan
 
       # an abandoned omx_clap_host_open_timed under ThreadSanitizer: the caller's strings freed, the list of binaries
       # changed on its thread meanwhile, the instance the late open makes closed
       - name: Test an abandoned timed open under ThreadSanitizer
         if: github.event_name != 'pull_request'
-        run: make test-open-timed
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-open-timed "*) ;; *) echo "NOT SELECTED: test-open-timed"; exit 0 ;; esac
+          make test-open-timed
 
-      # each guard of the chain broken in a copy of the sources, tests/clap_chain_test red on it (#311)
-      - name: The sabotage of the chain's guards
-        if: github.event_name != 'pull_request'
-        run: make test-chain-sabotage
 
       # the sabotage of the no-copy LV2 adapter runs in a job of its own beside this one: lv2-direct-sabotage below
 
-      # each guard of the resource hints broken in a copy of the sources, the test that holds it red (#323)
-      - name: The sabotage of the resource hints' guards
-        if: github.event_name != 'pull_request'
-        run: make test-resource-hints-sabotage
 
       - name: Test what a plugin reports about its parameters under AddressSanitizer
         if: github.event_name != 'pull_request'
-        run: make test-untrusted-asan
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-untrusted-asan "*) ;; *) echo "NOT SELECTED: test-untrusted-asan"; exit 0 ;; esac
+          make test-untrusted-asan
 
       - name: Test omx-clap-scan's directory walk and dump under AddressSanitizer, leaks included
         if: github.event_name != 'pull_request'
-        run: make test-scan-asan
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-scan-asan "*) ;; *) echo "NOT SELECTED: test-scan-asan"; exit 0 ;; esac
+          make test-scan-asan
 
       # the published transport with an audio thread as its one writer and three readers, under ThreadSanitizer (#121)
       - name: Test the published transport under ThreadSanitizer
         if: github.event_name != 'pull_request'
-        run: make test-transport-tsan
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-transport-tsan "*) ;; *) echo "NOT SELECTED: test-transport-tsan"; exit 0 ;; esac
+          make test-transport-tsan
 
       # the thread pool's helpers, hand-out word and completion count against the audio and control threads (#395)
       - name: Test the thread pool under ThreadSanitizer
         if: github.event_name != 'pull_request'
-        run: make test-thread-pool-tsan
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-thread-pool-tsan "*) ;; *) echo "NOT SELECTED: test-thread-pool-tsan"; exit 0 ;; esac
+          make test-thread-pool-tsan
 
       # a chain costs no more on silence than on the tone: the host reads a block for silence only for a plugin that can
       # sleep on it
       - name: A chain on silence costs no more than on the tone
-        run: make test-silence-cost
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-silence-cost "*) ;; *) echo "NOT SELECTED: test-silence-cost"; exit 0 ;; esac
+          make test-silence-cost
 
       # The LV2 adapter: lv2/core against the fixture bundles through lilv, the CLAP face and libomx-clap's body
       # around it, and a program linked through the installed pkg-config file alone
@@ -428,19 +463,26 @@ jobs:
       - name: Test the LV2 adapter
         env:
           LV2_CLAP_RATES: ${{ github.event_name == 'pull_request' && '48000' || '' }}
-        run: make ${{ github.event_name == 'pull_request' && 'test-lv2-plain' || 'test-lv2' }}
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-lv2 "*) ;; *) echo "NOT SELECTED: test-lv2"; exit 0 ;; esac
+          make ${{ github.event_name == 'pull_request' && 'test-lv2-plain' || 'test-lv2' }}
 
       - name: What the LV2 adapter costs per process() call
-        run: make lv2-cost
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" lv2-cost "*) ;; *) echo "NOT SELECTED: lv2-cost"; exit 0 ;; esac
+          make lv2-cost
 
       # the stage-2 oracle's kinds each need a fixture: a kind with none fails the job
       - name: Every stage-2 kind has a fixture
-        run: make lv2-stage2-kinds
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" lv2-stage2-kinds "*) ;; *) echo "NOT SELECTED: lv2-stage2-kinds"; exit 0 ;; esac
+          make lv2-stage2-kinds
 
       # The host over jack with an instrument, in a PipeWire of its own. It needs a private user
       # namespace with its own /proc; a runner that refuses one cannot run it, and the step says so.
       - name: Test an instrument over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-synth "*) ;; *) echo "NOT SELECTED: test-jack-synth"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-synth
           else
@@ -450,6 +492,7 @@ jobs:
       # A plugin's own window over clap.gui and X11, in a PipeWire and an Xvfb of their own, the same way (#180).
       - name: Test a plugin's own window over X11
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-window "*) ;; *) echo "NOT SELECTED: test-jack-window"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-window
           else
@@ -461,6 +504,7 @@ jobs:
       # still showing the Wayland window (#329).
       - name: Test a plugin's own window over Wayland first
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-window-wl "*) ;; *) echo "NOT SELECTED: test-jack-window-wl"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-window-wl
           else
@@ -470,6 +514,7 @@ jobs:
       # The transport over jack the same way: the host's own and, with -t, the JACK transport followed.
       - name: Test the transport over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-transport "*) ;; *) echo "NOT SELECTED: test-jack-transport"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-transport
           else
@@ -479,6 +524,7 @@ jobs:
       # A plugin's note output over jack the same way: the arpeggiator's notes and the LV2 echo on midi_out at their frames.
       - name: Test the note output over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-notes-out "*) ;; *) echo "NOT SELECTED: test-jack-notes-out"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-notes-out
           else
@@ -489,6 +535,7 @@ jobs:
       # CLAP, MIDI and MIDI 2.0 dialects, read back value for value and frame for frame.
       - name: Test the MIDI 2.0 input over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-ump-pw "*) ;; *) echo "NOT SELECTED: test-jack-ump-pw"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-ump-pw
           else
@@ -498,16 +545,29 @@ jobs:
       # The meters over jack the same way: monitor_output on each derived symbol and the output_set lines of the feedback socket.
       - name: Test the meters over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-meters "*) ;; *) echo "NOT SELECTED: test-jack-meters"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-meters
           else
             echo "::warning::test-jack-meters SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
           fi
 
+      # A plugin state past 1 MiB (OPNplug's LV2 state is 1.2 MB of Turtle) saved and loaded again, up to the declared largest.
+      - name: Test a large plugin state saved and loaded over jack
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-state-size "*) ;; *) echo "NOT SELECTED: test-jack-state-size"; exit 0 ;; esac
+          if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
+            make test-jack-state-size
+          else
+            echo "::error::test-jack-state-size cannot run: this runner refuses a private user and pid namespace with its own /proc"
+            exit 1
+          fi
+
       # The host told to end (SIGTERM, SIGINT, SIGHUP) closes every JACK client it activated: one that dies without
       # jack_client_close strands the mutexes of jackd's metadata environment for good.
       - name: Test that the host closes its JACK clients when told to end
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-close "*) ;; *) echo "NOT SELECTED: test-jack-close"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-close
           else
@@ -515,9 +575,22 @@ jobs:
             exit 1
           fi
 
+      # jack2 calls a client's thread-init callback on its notification thread too: the audio role stays the thread that
+      # runs the cycle, or a plugin that checks it (Odin2) ends the host.
+      - name: Test that the audio role is the thread that runs the cycle
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-thread-role "*) ;; *) echo "NOT SELECTED: test-jack-thread-role"; exit 0 ;; esac
+          if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
+            make test-jack-thread-role
+          else
+            echo "::error::test-jack-thread-role cannot run: this runner refuses a private user and pid namespace with its own /proc"
+            exit 1
+          fi
+
       # The auxiliary ports over jack with the fake plugins: a side chain heard, an auxiliary output read, a bypassed one silent.
       - name: Test the auxiliary ports over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-fake "*) ;; *) echo "NOT SELECTED: test-jack-fake"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-fake
           else
@@ -528,6 +601,7 @@ jobs:
       # the lane's width and relayouts, idle hold (tests/desk_only.tsv: test-jack's piece CI runs)
       - name: Test the host over jack on the fake plugins
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-fake-arms "*) ;; *) echo "NOT SELECTED: test-jack-fake-arms"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-fake-arms
           else
@@ -537,6 +611,7 @@ jobs:
       # Layout pinning over jack: pin_expect before add, a layout that differs destroyed before activate.
       - name: Test layout pinning over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-pin "*) ;; *) echo "NOT SELECTED: test-jack-pin"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-pin
           else
@@ -546,6 +621,7 @@ jobs:
       # track_info, remote pages and param_info over jack: the fake plugin reads what the host passes it
       - name: Test the strip and the remote pages over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-info "*) ;; *) echo "NOT SELECTED: test-jack-info"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-info
           else
@@ -555,6 +631,7 @@ jobs:
       # --thread-pool over jack (#395): on makes the helpers and they run the plugin's tasks, qualified and off make none
       - name: Test the thread pool over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-pool "*) ;; *) echo "NOT SELECTED: test-jack-pool"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-pool
           else
@@ -564,25 +641,18 @@ jobs:
       # the xruns line: the callback the host registered with libjack, the line on the feedback socket
       - name: Test the xruns line over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-xruns "*) ;; *) echo "NOT SELECTED: test-jack-xruns"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-xruns
           else
             echo "::warning::test-jack-xruns SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
           fi
 
-      # and its sabotage: each guard of the xruns line broken in a copy of the tree, the test red on the check that names it
-      - name: The sabotage of the xruns line's guards
-        if: github.event_name != 'pull_request'
-        run: |
-          if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
-            make test-jack-xruns-sabotage
-          else
-            echo "::warning::test-jack-xruns-sabotage SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
-          fi
 
       # the abi_clobber line: a plugin that returns with a callee-saved register changed, said once, the host alive
       - name: Test the abi_clobber line over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-abi "*) ;; *) echo "NOT SELECTED: test-jack-abi"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-abi
           else
@@ -594,39 +664,19 @@ jobs:
       # declaration, a handler deleted and a verb with no declaration registered in the host, each red
       - name: Test the verbs the declarations name for this host
         env:
-          GH_TOKEN: ${{ github.token }}
           DEVEL_PR: ${{ (startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-protocol-declarations "*) ;; *) echo "NOT SELECTED: test-protocol-declarations"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
-            # the domain plugin-hostd-protocol (chain of omx-clap-host), from the build the headers come from: a staged
-            # build names its commit in its release (.git[<time>.]<sha>), which may be a pull request's head and on no
-            # branch: its full sha, from the API (a fetch takes no short one), fetched alone; a release is its tag
-            version=$(rpm -q --qf '%{VERSION}' plugin-hostd-protocol-devel)
-            commit=$(rpm -q --qf '%{RELEASE}' plugin-hostd-protocol-devel | sed -n 's/.*\.git\([0-9]*\.\)\{0,1\}\([0-9a-f]\{7,40\}\)\..*/\2/p')
-            git init -q /tmp/plugin-hostd-protocol
-            declarations=/tmp/plugin-hostd-protocol
-            if [ -n "$commit" ]; then
-              full=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
-                "https://api.github.com/repos/Open-Mixer/plugin-hostd-protocol/commits/$commit" |
-                sed -n 's/^  "sha": "\([0-9a-f]\{40\}\)",$/\1/p')
-              [ -n "$full" ] || { echo "::error::plugin-hostd-protocol has no commit $commit"; exit 1; }
-              git -C /tmp/plugin-hostd-protocol fetch -q --depth 1 https://github.com/Open-Mixer/plugin-hostd-protocol "$full"
-              git -C /tmp/plugin-hostd-protocol checkout -q FETCH_HEAD
-            elif git -C /tmp/plugin-hostd-protocol fetch -q --depth 1 https://github.com/Open-Mixer/plugin-hostd-protocol "refs/tags/v$version"; then
-              git -C /tmp/plugin-hostd-protocol checkout -q FETCH_HEAD
-            elif [ "$DEVEL_PR" = true ]; then
-              # a pull request into devel, or a dispatch off main, builds on staging, where a devel merge publishes a
-              # release with no tag and no commit in its name (#234): the declarations are that build's own, installed
-              # beside its headers by plugin-hostd-protocol-contract
-              declarations=
-            else
-              echo "::error::plugin-hostd-protocol $version has no tag v$version and names no commit"; exit 1
-            fi
-            if [ -n "$declarations" ]; then
-              echo "plugin-hostd-protocol's declarations: $version at $(git -C /tmp/plugin-hostd-protocol rev-parse --short HEAD)"
-            else
+            # the domain plugin-hostd-protocol (chain of omx-clap-host), from the build the headers come from, fetched from
+            # the forge tests/protocol_declarations.sh names (its PROTOCOL_GIT, the one place): a staged build's commit,
+            # a release's tag, or on a devel build with neither the installed plugin-hostd-protocol-contract's (#234);
+            # its arm first: a version with no tag is red, never an empty pass
+            make test-protocol-declarations
+            declarations=$(tests/protocol_declarations.sh /tmp/plugin-hostd-protocol)
+            if [ -z "$declarations" ]; then
               rpm -q plugin-hostd-protocol-contract
-              echo "plugin-hostd-protocol's declarations: $version, installed by $(rpm -q plugin-hostd-protocol-contract)"
+              echo "plugin-hostd-protocol's declarations: installed by $(rpm -q plugin-hostd-protocol-contract)"
             fi
             make test-host-verbs-domains PROTOCOL_CONTRACT_DIR=$declarations
             make test-host-verbs PROTOCOL_CONTRACT_DIR=$declarations
@@ -638,6 +688,7 @@ jobs:
       # a plugin that moves its own parameter: param_gesture and param_set on the feedback port, in order
       - name: Test the values and gestures a plugin makes itself over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-params "*) ;; *) echo "NOT SELECTED: test-jack-params"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-params
           else
@@ -648,27 +699,19 @@ jobs:
       # codes in the reply, the control ports by symbol, lv2:enabled as the bypass, state, presets by URI and remove.
       - name: Test an LV2 plugin through the host over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-lv2 "*) ;; *) echo "NOT SELECTED: test-jack-lv2"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-jack-lv2
           else
             echo "::warning::test-jack-lv2 SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
           fi
 
-      # patch_set and patch_get, sabotaged: the verbs unregistered and the numeric property's parameter path dropped, each
-      # arm red on the check that names it
-      - name: Test the patch verbs, sabotaged
-        if: github.event_name != 'pull_request'
-        run: |
-          if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
-            make test-jack-lv2-patch-sabotage
-          else
-            echo "::warning::test-jack-lv2-patch-sabotage SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
-          fi
 
       # preset_list, preset_get and preset_load over the socket: fake_synth's preset-discovery factory and the LV2 fixture
       # bundle through the adapter. The verbs' declarations are plugin-hostd-protocol's (ruling R5).
       - name: Test presets through the host over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-presets "*) ;; *) echo "NOT SELECTED: test-jack-presets"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             touch src/main.c
             make test-jack-presets
@@ -679,6 +722,7 @@ jobs:
       # The fixture bundle through mod-host, through this host's adapter and through the adapter in process, bit for bit.
       - name: Test the LV2 path bit for bit against mod-host and the adapter in process
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-identity-lv2 "*) ;; *) echo "NOT SELECTED: test-identity-lv2"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-identity-lv2
           else
@@ -688,20 +732,27 @@ jobs:
       # no test or bench writes its own send: they source tests/lib/protocol_client.sh or import the protocol's
       # python3-plugin-hostd-client, never a file of plugin-hostd's (tests/protocol_client_check.sh)
       - name: Test that no script carries its own protocol client
-        run: make test-protocol-client
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-protocol-client "*) ;; *) echo "NOT SELECTED: test-protocol-client"; exit 0 ;; esac
+          make test-protocol-client
 
       # the two clean-root consumer steps below build core_link_test by hand: they must build and run what test-core does
       - name: Test the consumer steps against test-core
-        run: make test-ci-consumer-args
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-ci-consumer-args "*) ;; *) echo "NOT SELECTED: test-ci-consumer-args"; exit 0 ;; esac
+          make test-ci-consumer-args
 
       # The parity runner end to end on the fixture bundles, mod-host against the adapter, in a PipeWire of its own
       - name: Test LV2 parity on the fixtures
-        run: make test-parity-lv2
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-parity-lv2 "*) ;; *) echo "NOT SELECTED: test-parity-lv2"; exit 0 ;; esac
+          make test-parity-lv2
 
       # The chain line in one JACK client over jack: three instances one node (pw-dump), the output bit for bit the same
       # instances one client each in eight configurations, every refusal changing nothing (#104)
       - name: Test the chain line over jack
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-chain-host "*) ;; *) echo "NOT SELECTED: test-chain-host"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-chain-host
             make test-chain-identity
@@ -716,6 +767,7 @@ jobs:
       - name: Test the host's chain under ThreadSanitizer
         if: github.event_name != 'pull_request'
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-chain-host-tsan "*) ;; *) echo "NOT SELECTED: test-chain-host-tsan"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             make test-chain-host-tsan
           else
@@ -729,13 +781,103 @@ jobs:
           echo "The desk-only targets are NOT run here, each for the reason tests/desk_only.tsv gives; the piece of each a CI container can run is a step of this job:"
           awk -F'\t' '$1 ~ /^(test|check)-/ { print "  " $1 ": its CI piece, " $2 ", is a step of this job" }' tests/desk_only.tsv
 
+  # the sabotage arms that rebuild copies of the sources and the jack ones, on a pull request as on a push (owner ruling
+  # 2026-12-09: a sabotage a pull request does not run is found one train later: the xruns line's global-at-start arm,
+  # #306). A job of its own beside build and test, on the same container and setup, so it adds cost and no wall time.
+  # Open-Mixer/.github's sabotage-on-pr-check (public-sources) refuses a condition that skips it.
+  sabotage-arms:
+    needs: checks
+    if: needs.checks.outputs.rpm-count != '0'
+    name: the sabotage arms (${{ matrix.cell.image }})
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
+    # the suites the change reaches (CI protocol rule 2): `all` unless a pull request's fast tier passes fewer
+    env:
+      OMX_TESTS: ${{ inputs.tests || 'all' }}
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.checks.outputs.rpm) }}
+    container:
+      image: ${{ matrix.cell.image }}
+      # the jack sabotage arms run the host in a user, net, pid and mount namespace of its own
+      options: --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    steps:
+      - name: Install the build tools
+        run: |
+          dnf install -y --setopt=install_weak_deps=False git gcc make python3 perl-interpreter diffutils pkgconf-pkg-config clap-devel openssl-devel \
+            lv2-devel lilv-devel sord binutils pipewire-jack-audio-connection-kit-devel pipewire pipewire-devel pipewire-utils jack-tools jq iproute util-linux procps-ng libasan libubsan libtsan \
+            python3-numpy python3-lilv \
+            libxcb-devel xorg-x11-server-Xvfb xdotool xprop wayland-devel wayland-protocols-devel weston \
+            dnf5-plugins
+
+      - name: Add the OpenMixer repository
+        uses: Open-Mixer/.github/.github/actions/add-openmixer@openmixer-v1
+        with:
+          # a pull request into devel, or a dispatch off main (devel, a devel-wave head), builds against the staging channel
+          staging: ${{ (startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
+          devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
+          devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
+
+      - uses: actions/checkout@v4
+
+      - name: Install omx-dsp-devel, omx-contract-devel, plugin-hostd-protocol-devel, and mod-host from the OpenMixer channel
+        run: |
+          set -euo pipefail
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
+          dnf install -y --setopt=install_weak_deps=False cjson-devel mod-host omx-contract python3-plugin-hostd-client
+          pkg-config --exists plugin-hostd-protocol
+          pkg-config --exists omx-dsp
+          pkg-config --exists omx-contract
+          command -v mod-host
+
+      - name: Build
+        run: make
+
+      - name: The sabotage arms that rebuild copies of the sources
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-main-only "*) ;; *) echo "NOT SELECTED: test-main-only"; exit 0 ;; esac
+          make $(make -s print-test-main-only)
+      # each guard of the chain broken in a copy of the sources, tests/clap_chain_test red on it (#311)
+      - name: The sabotage of the chain's guards
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-chain-sabotage "*) ;; *) echo "NOT SELECTED: test-chain-sabotage"; exit 0 ;; esac
+          make test-chain-sabotage
+      # each guard of the resource hints broken in a copy of the sources, the test that holds it red (#323)
+      - name: The sabotage of the resource hints' guards
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-resource-hints-sabotage "*) ;; *) echo "NOT SELECTED: test-resource-hints-sabotage"; exit 0 ;; esac
+          make test-resource-hints-sabotage
+      # and its sabotage: each guard of the xruns line broken in a copy of the tree, the test red on the check that names it
+      - name: The sabotage of the xruns line's guards
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-xruns-sabotage "*) ;; *) echo "NOT SELECTED: test-jack-xruns-sabotage"; exit 0 ;; esac
+          if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
+            make test-jack-xruns-sabotage
+          else
+            echo "::warning::test-jack-xruns-sabotage SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
+          fi
+      # patch_set and patch_get, sabotaged: the verbs unregistered and the numeric property's parameter path dropped, each
+      # arm red on the check that names it
+      - name: Test the patch verbs, sabotaged
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-lv2-patch-sabotage "*) ;; *) echo "NOT SELECTED: test-jack-lv2-patch-sabotage"; exit 0 ;; esac
+          if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
+            make test-jack-lv2-patch-sabotage
+          else
+            echo "::warning::test-jack-lv2-patch-sabotage SKIPPED: this runner refuses a private user and pid namespace with its own /proc"
+          fi
+
   # each guard of the host's chain broken in a copy of the sources, the chain tests red on it (#104). About a quarter of an
   # hour of host runs, in a job of its own beside build and test, on the same container and the same setup.
   chain-host-sabotage:
     needs: checks
     name: the sabotage of the host's chain guards (${{ matrix.cell.image }})
-    if: (github.event_name != 'pull_request') && needs.checks.outputs.rpm-count != '0'
+    if: needs.checks.outputs.rpm-count != '0'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
+    # the suites the change reaches (CI protocol rule 2): `all` unless a pull request's fast tier passes fewer
+    env:
+      OMX_TESTS: ${{ inputs.tests || 'all' }}
     # the arms run side by side, as many as the runner has processors (CHAIN_SABOTAGE_PARALLEL), each in copies of
     # one build: a few minutes, with room for an arm stopped once at CHAIN_SABOTAGE_ARM_SECONDS and tried again
     timeout-minutes: 20
@@ -772,18 +914,18 @@ jobs:
       - name: Install omx-dsp-devel, omx-contract-devel, plugin-hostd-protocol-devel, and mod-host from the OpenMixer channel
         run: |
           set -euo pipefail
-          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
           # python3-plugin-hostd-client: the protocol's Python client, which the parity harness imports
           dnf install -y --setopt=install_weak_deps=False cjson-devel mod-host python3-plugin-hostd-client
           pkg-config --exists plugin-hostd-protocol
-          pkg-config --exists omxdsp
+          pkg-config --exists omx-dsp
           pkg-config --exists omx-contract
           command -v mod-host
 
       - uses: actions/checkout@v4
 
       - name: Install plugin-db's header, which the build reads
-        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
 
       - name: Build
         run: make
@@ -795,6 +937,7 @@ jobs:
           max: ${{ vars.OMX_RUNNER_CPUS || '3' }}
       - name: The sabotage of the host's chain guards
         run: |
+          case " $OMX_TESTS " in *" all "*|*" test-chain-host-sabotage "*) ;; *) echo "NOT SELECTED: test-chain-host-sabotage"; exit 0 ;; esac
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             CHAIN_SABOTAGE_PARALLEL="$OMX_JOBS" CHAIN_SABOTAGE_ARM_SECONDS=180 make test-chain-host-sabotage
           else
@@ -807,7 +950,7 @@ jobs:
   lv2-direct-sabotage:
     needs: checks
     name: the sabotage of the no-copy LV2 adapter (${{ matrix.cell.image }})
-    if: (github.event_name != 'pull_request') && needs.checks.outputs.rpm-count != '0'
+    if: needs.checks.outputs.rpm-count != '0'
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     strategy:
@@ -836,8 +979,8 @@ jobs:
       - name: Install omx-dsp-devel and omx-contract-devel from the OpenMixer channel
         run: |
           set -euo pipefail
-          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap-host.spec
-          pkg-config --exists omxdsp
+          dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec
+          pkg-config --exists omx-dsp
 
       # the parallel jobs from the job's CPU quota and the runner's declared CPUs, never the host's nproc
       - name: The parallel jobs this runner may run
@@ -902,14 +1045,14 @@ jobs:
             grep -qx "plugin-hostd-protocol$(rpm --eval '%{_isa}')" requires.txt || grep -qx 'plugin-hostd-protocol' requires.txt
             ! grep -qE '^plugin-hostd-protocol[^ ]* [<>]' requires.txt
             grep -q 'libomx-clap.so.1' requires.txt
-            grep -q 'omx-clap-libs.* = ' requires.txt
+            grep -qE '^omx-clap(\([^)]*\))? = ' requires.txt
             # the window links libxcb, so the package requires it (#180)
             grep -q 'libxcb.so.1' requires.txt
           done
-          for rpm in rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm; do
+          for rpm in rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap.so.1' "/usr/lib*/libomx-clap.so.$(cat VERSION)" /usr/share/licenses/omx-clap-libs/COPYING /usr/share/doc/omx-clap-libs/README.md \
+            printf '%s\n' '/usr/lib*/libomx-clap.so.1' "/usr/lib*/libomx-clap.so.$(cat VERSION)" /usr/share/licenses/omx-clap/COPYING /usr/share/doc/omx-clap/README.md \
               /usr/share/omx-clap/ts/omx-clap-hosting.js /usr/share/omx-clap/ts/omx-clap-hosting.d.ts \
               /usr/share/omx-clap/ts/omx-clap-hosting-codes.js /usr/share/omx-clap/ts/omx-clap-hosting-codes.d.ts \
               /usr/share/omx-clap/ts/omx-clap-vocabulary.js /usr/share/omx-clap/ts/omx-clap-vocabulary.d.ts | sort > expected.txt
@@ -921,9 +1064,9 @@ jobs:
           for rpm in rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap.so' '/usr/lib*/pkgconfig/omx-clap.pc' /usr/include/omx-clap-host/clap_host.h \
-              /usr/include/omx-clap-host/clap_host_limits.h /usr/include/omx-clap-host/omx_clap_vocabulary.h /usr/include/omx-clap-host/omx_param_units.h /usr/include/omx-clap-host/omx_param_unit_ids.h /usr/include/omx-clap-host/omx_param_scales.h /usr/include/omx-clap-host/hosted_stage_limits.h /usr/include/omx-clap-host/clap_stage.h /usr/include/omx-clap-host/hosted_stage.h \
-              /usr/include/omx-clap-host/clap_host_extensions.h /usr/include/omx-clap-host/omx_clap_ext.h /usr/include/omx-clap-host/omx_msgring.h /usr/include/omx-clap-host/clap_meters.h /usr/include/omx-clap-host/omx_clap_raw.h /usr/include/omx-clap-host/omx_clap_midi.h /usr/include/omx-clap-host/clap_chain.h /usr/include/omx-clap-host/abi_guard.h /usr/include/omx-clap-host/fault_trap.h \
+            printf '%s\n' '/usr/lib*/libomx-clap.so' '/usr/lib*/pkgconfig/omx-clap.pc' /usr/include/omx-clap/host.h \
+              /usr/include/omx-clap/host_limits.h /usr/include/omx-clap/vocabulary.h /usr/include/omx-clap/param_units.h /usr/include/omx-clap/param_unit_ids.h /usr/include/omx-clap/param_scales.h /usr/include/omx-clap/hosted_stage_limits.h /usr/include/omx-clap/stage.h /usr/include/omx-clap/hosted_stage.h \
+              /usr/include/omx-clap/host_extensions.h /usr/include/omx-clap/ext.h /usr/include/omx-clap/msgring.h /usr/include/omx-clap/meters.h /usr/include/omx-clap/raw.h /usr/include/omx-clap/midi.h /usr/include/omx-clap/chain.h /usr/include/omx-clap/abi_guard.h /usr/include/omx-clap/fault_trap.h \
               /usr/share/omx-clap/omx-clap.map \
               /usr/share/omx-clap/fixtures/fault_clap.c /usr/share/omx-clap/fixtures/fixtures.mk /usr/share/omx-clap/fixtures/lv2_worker_gain.c \
               /usr/share/omx-clap/fixtures/lv2_worker_gain.h /usr/share/omx-clap/fixtures/omx-worker-gain.lv2/manifest.ttl \
@@ -942,14 +1085,15 @@ jobs:
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
             printf '%s\n' /usr/share/omx-contract/contract.d/omx-clap/MANIFEST.json /usr/share/omx-contract/contract.d/omx-clap/hosting.json /usr/share/omx-contract/contract.d/omx-clap/omx-clap.json \
+              /usr/share/omx-contract/contract.d/omx-clap/clap/clap.json /usr/share/omx-contract/contract.d/omx-clap/lv2/lv2.json /usr/share/omx-contract/contract.d/omx-clap/preset/preset.json \
               /usr/share/omx-contract/contract.d/omx-param-contract/omx-param-contract.json /usr/share/omx-contract/contract.d/omx-clap-scale/omx-clap-scale.json /usr/share/omx-contract/contract.d/clap/clap.json /usr/share/omx-contract/contract.d/hosting/hosting.json /usr/share/omx-contract/contract.d/scan/scan.json /usr/share/omx-contract/contract.d/scan/catalogs/ca.json /usr/share/omx-contract/contract.d/scan/catalogs/de.json /usr/share/omx-contract/contract.d/scan/catalogs/es.json /usr/share/omx-contract/contract.d/scan/catalogs/fr.json /usr/share/omx-contract/contract.d/scan/catalogs/it.json /usr/share/omx-contract/contract.d/scan/catalogs/pt.json \
               /usr/share/licenses/omx-clap-contract/COPYING /usr/share/doc/omx-clap-contract/README.md | sort > expected.txt
             diff -u expected.txt files.txt
           done
           # every language the spec packs has its own RPM holding its catalog and nothing else: the Catalan catalog left
           # the contract package for omx-clap-host-langpack-ca with the language packs (#30)
-          langs=$(sed -n 's/^%package langpack-//p' packaging/omx-clap-host.spec)
-          test -n "$langs" || { echo "::error::packaging/omx-clap-host.spec packs no language"; exit 1; }
+          langs=$(sed -n 's/^%package -n omx-clap-host-langpack-//p' packaging/omx-clap.spec)
+          test -n "$langs" || { echo "::error::packaging/omx-clap.spec packs no language"; exit 1; }
           for lang in $langs; do
             set -- rpms/omx-clap-host-langpack-$lang-[0-9]*.noarch.rpm
             test -f "$1" || { echo "::error::no omx-clap-host-langpack-$lang RPM"; exit 1; }
@@ -957,15 +1101,15 @@ jobs:
             echo /usr/share/omx-clap/catalogs/$lang.json > expected.txt
             diff -u expected.txt files.txt
           done
-          for pkg in omx-clap-libs omx-clap-devel; do
+          for pkg in omx-clap omx-clap-devel; do
             rpm -qp --requires rpms/$pkg-[0-9]*.${{ matrix.cell.arch }}.rpm | tee requires.txt
             grep -qx "omx-clap-contract = $(cat VERSION)-.*" requires.txt
           done
           for rpm in rpms/omx-clap-lv2-devel-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
-            printf '%s\n' '/usr/lib*/libomx-clap-lv2.a' '/usr/lib*/pkgconfig/omx-clap-lv2.pc' /usr/include/omx-clap-lv2/omx_clap_lv2.h \
-              /usr/include/omx-clap-lv2/omx_lv2_features.h /usr/include/omx-clap-lv2/abi_guard.h \
+            printf '%s\n' '/usr/lib*/libomx-clap-lv2.a' '/usr/lib*/pkgconfig/omx-clap-lv2.pc' /usr/include/omx-clap/lv2.h \
+              /usr/include/omx-clap/lv2_features.h \
               /usr/share/licenses/omx-clap-lv2-devel/COPYING /usr/share/doc/omx-clap-lv2-devel/README.md | sort > expected.txt
             diff -u <(sed 's,/usr/lib64/,/usr/lib*/,' files.txt) expected.txt
             rpm -qp --provides "$rpm" | tee provides.txt
@@ -976,6 +1120,7 @@ jobs:
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
             printf '%s\n' /usr/libexec/omx-clap-host/tests/fake.clap /usr/libexec/omx-clap-host/tests/fake_compressor.clap \
+              /usr/libexec/omx-clap-host/tests/fake_curve.clap \
               /usr/libexec/omx-clap-host/tests/fault-14.clap /usr/libexec/omx-clap-host/tests/jack_identity \
               /usr/libexec/omx-clap-host/tests/jack_meter_source /usr/libexec/omx-clap-host/tests/socket_conformance.py \
               /usr/libexec/omx-clap-host/tests/fake_state.clap /usr/libexec/omx-clap-host/tests/fault-0.clap \
@@ -988,7 +1133,7 @@ jobs:
             grep -q '^omx-clap-host' requires.txt
           done
           ls rpms/omx-clap-lv2-devel-[0-9]*.${{ matrix.cell.arch }}.rpm
-          ls rpms/omx-clap-host-*.src.rpm
+          ls rpms/omx-clap-[0-9]*.src.rpm
 
       # a program outside this tree, built against the installed development package and run on the installed library
       - name: A consumer builds against omx-clap-devel and runs on omx-clap
@@ -1004,7 +1149,7 @@ jobs:
             done
             return 1
           }
-          dnf_retry --setopt=install_weak_deps=False rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm \
+          dnf_retry --setopt=install_weak_deps=False rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm rpms/omx-clap-devel-[0-9]*.${{ matrix.cell.arch }}.rpm \
             rpms/omx-clap-contract-[0-9]*.noarch.rpm
           make tests/fake.clap tests/fake_synth.clap tests/fault-1.clap
           pkg-config --modversion omx-clap | tee v.txt
@@ -1041,7 +1186,7 @@ jobs:
           # python3-plugin-hostd-client: the protocol's Python client, which tests/host_verbs_check.py imports
           dnf install -y --setopt=install_weak_deps=False plugin-db-devel plugin-hostd-protocol-devel python3-plugin-hostd-client
           scheme=$(printf '#include <plugin-db/pin.h>\nPHD_PIN_LAYOUT_SCHEME\n' | gcc $(pkg-config --cflags plugin-db) -E -P - | tail -n 1 | tr -d '"')
-          header=$(pkg-config --variable=includedir plugin-hostd-protocol)/plugin-hostd-protocol/plugin-hostd/plugin_hostd_protocol_host_verbs.h
+          header=$(pkg-config --variable=includedir plugin-hostd-protocol)/plugin-hostd-protocol/host_verbs.h
           test -f "$header"
           if unshare --user --map-root-user --net --pid --fork --mount-proc true; then
             OMX_CONTRACT_PATH=/usr/share/omx-contract/contract.d OMX_CLAP_HOST=/usr/bin/omx-clap-host PHD_PIN_LAYOUT_SCHEME=$scheme HOST_VERBS_HEADER=$header \
@@ -1079,7 +1224,7 @@ jobs:
       - uses: Open-Mixer/.github/.github/actions/install-clean@openmixer-v1
         with:
           rpms: |
-            rpms/omx-clap-libs-[0-9]*.${{ matrix.cell.arch }}.rpm
+            rpms/omx-clap-[0-9]*.${{ matrix.cell.arch }}.rpm
             rpms/omx-clap-contract-[0-9]*.noarch.rpm
             rpms/omx-clap-host-[0-9]*.${{ matrix.cell.arch }}.rpm
 
@@ -1122,7 +1267,7 @@ jobs:
           name: omx-clap-host-ci-rpms-fc${{ matrix.cell.fedora }}-${{ matrix.cell.arch }}
           path: |
             rpms/omx-clap-host-[0-9]*.rpm
-            rpms/omx-clap-libs-[0-9]*.rpm
+            rpms/omx-clap-[0-9]*.rpm
             rpms/omx-clap-devel-[0-9]*.rpm
             rpms/omx-clap-contract-[0-9]*.rpm
             rpms/omx-clap-lv2-devel-[0-9]*.rpm
@@ -1170,12 +1315,12 @@ jobs:
       - uses: Open-Mixer/.github/.github/actions/build-deb@openmixer-v1
 
       # the protocol library, omx-contract's data, the protocol's contract (plugin-hostd-protocol-contract, which
-      # omx-clap-contract depends on since ruling R5, with the omx-contract it depends on) and its domain loader (libomx-domain0, which the host links) the
+      # omx-clap-contract depends on since ruling R5, with the omx-contract it depends on) and its domain loader (libomx-contract-domain0, which the host links) the
       # package depends on, from the channel, for the smoke test's container, which has only the distribution
       - name: Fetch libplugin-hostd-protocol0 for the smoke test
         run: |
           set -euo pipefail
-          mkdir -p proto-debs && cd proto-debs && apt-get download libplugin-hostd-protocol0 omx-contract-data omx-contract plugin-hostd-protocol-contract libomx-domain0
+          mkdir -p proto-debs && cd proto-debs && apt-get download libplugin-hostd-protocol0 omx-contract-data omx-contract plugin-hostd-protocol-contract libomx-contract-domain0
 
       # what the smoke test runs the installed package against, built here for the architecture
       - name: Build the smoke test fixtures
@@ -1217,11 +1362,11 @@ jobs:
           for deb in debs/libomx-clap1_*.deb debs/libomx-clap-dev_*.deb; do
             dpkg -I "$deb" | grep -E '^ Depends:.*omx-clap-contract \(= '
           done
-          grep -qx /usr/include/omx-clap-host/omx_clap_vocabulary.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/omx_param_units.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/omx_param_unit_ids.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/omx_param_scales.h dev-files.txt
-          grep -qx /usr/include/omx-clap-host/hosted_stage_limits.h dev-files.txt
+          grep -qx /usr/include/omx-clap/vocabulary.h dev-files.txt
+          grep -qx /usr/include/omx-clap/param_units.h dev-files.txt
+          grep -qx /usr/include/omx-clap/param_unit_ids.h dev-files.txt
+          grep -qx /usr/include/omx-clap/param_scales.h dev-files.txt
+          grep -qx /usr/include/omx-clap/hosted_stage_limits.h dev-files.txt
           # the hosting codes' TypeScript modules ship in the runtime package: a plugin-qualify-like consumer
           # reads them with no -dev installed, and the Debian file lists never name a path in both packages
           tsdir=$(pkg-config --variable=tsdir omx-clap)
@@ -1244,7 +1389,7 @@ jobs:
           dpkg -L libomx-clap-lv2-dev | tee lv2-files.txt
           grep -q '/libomx-clap-lv2\.a$' lv2-files.txt
           grep -q '/pkgconfig/omx-clap-lv2\.pc$' lv2-files.txt
-          grep -q '/usr/include/omx-clap-lv2/omx_clap_lv2\.h$' lv2-files.txt
+          grep -q '/usr/include/omx-clap/lv2\.h$' lv2-files.txt
           pkg-config --modversion omx-clap-lv2 | tee v.txt
           grep -qx "$(cat VERSION)" v.txt
           make build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
@@ -1258,6 +1403,7 @@ jobs:
           set -euo pipefail
           dpkg -c debs/omx-clap-host-tests_*.deb | awk '$1 !~ /^d/ && $NF ~ /libexec/ {print $NF}' | sort | tee tests-files.txt
           printf '%s\n' ./usr/libexec/omx-clap-host/tests/fake.clap ./usr/libexec/omx-clap-host/tests/fake_compressor.clap \
+            ./usr/libexec/omx-clap-host/tests/fake_curve.clap \
             ./usr/libexec/omx-clap-host/tests/fault-14.clap ./usr/libexec/omx-clap-host/tests/jack_identity \
             ./usr/libexec/omx-clap-host/tests/jack_meter_source ./usr/libexec/omx-clap-host/tests/socket_conformance.py \
             ./usr/libexec/omx-clap-host/tests/fake_state.clap ./usr/libexec/omx-clap-host/tests/fault-0.clap \
@@ -1277,7 +1423,7 @@ jobs:
             proto-debs/omx-contract-data_*.deb
             proto-debs/omx-contract_*.deb
             proto-debs/plugin-hostd-protocol-contract_*.deb
-            proto-debs/libomx-domain0_*.deb
+            proto-debs/libomx-contract-domain0_*.deb
             smoke
           if-no-files-found: error
           retention-days: 1
@@ -1306,15 +1452,15 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update -qq
-          apt-get install -y --no-install-recommends ./debs/omx-clap-host_*.deb ./debs/libomx-clap1_*.deb ./debs/omx-clap-contract_*_all.deb \
+          apt-get install -y --no-install-recommends ./debs/omx-clap-host_*.deb ./debs/omx-clap_*.deb ./debs/libomx-clap1_*.deb ./debs/omx-clap-contract_*_all.deb \
             ./proto-debs/libplugin-hostd-protocol0_*.deb ./proto-debs/omx-contract-data_*.deb \
-            ./proto-debs/omx-contract_*.deb ./proto-debs/plugin-hostd-protocol-contract_*.deb ./proto-debs/libomx-domain0_*.deb
+            ./proto-debs/omx-contract_*.deb ./proto-debs/plugin-hostd-protocol-contract_*.deb ./proto-debs/libomx-contract-domain0_*.deb
           dpkg -s libplugin-hostd-protocol0 | grep '^Status: install ok installed'
           # the protocol's version relation is the one ${shlibs:Depends} generates from its library, none typed (owner ruling 2026-11-24)
           dpkg-deb -f debs/omx-clap-host_*.deb Depends | grep -qE 'libplugin-hostd-protocol0( \(>= [0-9.]+~?\))?(,|$)'
           ! dpkg-deb -f debs/omx-clap-host_*.deb Depends | grep -qF 'libplugin-hostd-protocol0 (<<'
           dpkg -s libomx-clap1 | grep '^Status: install ok installed'
-          dpkg -s libomx-domain0 | grep '^Status: install ok installed'
+          dpkg -s libomx-contract-domain0 | grep '^Status: install ok installed'
           # the contract directory's files come with the runtime library, no -dev installed
           dpkg -s omx-clap-contract | grep '^Status: install ok installed'
           test -s /usr/share/omx-contract/contract.d/omx-clap/omx-clap.json

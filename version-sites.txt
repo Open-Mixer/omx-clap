@@ -1,0 +1,6 @@
+# Every site that writes this repository's version, one per line (the format is in Open-Mixer/.github's
+# actions/version-sites/check.sh). ONE list, two readers: the CI job "the version agrees everywhere it is written" and
+# ops devel-bump.py, which moves every site of a raise in the same edit and refuses one that does not name the old version.
+packaging/omx-clap.spec	^Version:[ \t]*([0-9]+\.[0-9]+\.[0-9]+)[ \t]*$
+debian/changelog	^omx-clap \(([0-9]+\.[0-9]+\.[0-9]+)([~+]git[^)]*)?\) .*$
+VERSION	^([0-9]+\.[0-9]+\.[0-9]+)$

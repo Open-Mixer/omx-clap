@@ -48,7 +48,7 @@
 
 #include <clap/clap.h>
 
-#include "clap_host.h"
+#include <omx-clap/host.h>
 
 #define CENSUS_IDS        256u
 #define CENSUS_LOCATIONS  64u

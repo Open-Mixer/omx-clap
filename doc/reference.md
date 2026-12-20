@@ -53,7 +53,9 @@ Commands
 `<param_id>` is the plugin's CLAP parameter id in decimal, or for an LV2
 plugin the LV2 symbol of a control port ([LV2 plugins](#lv2-plugins));
 `:bypass` reads and writes the bypass like mod-host's pseudo port. `state_save` writes one
-`<dir>/effect_<N>.clapstate` per instance. Every other mod-host command
+`<dir>/effect_<N>.clapstate` per instance; a save it cannot make (the folder or a file not
+written, a state the plugin would not give) answers `resp -110`, plugin-hostd-protocol's
+`reply.host.state-save-failed`, never the load's `-105`. Every other mod-host command
 answers `resp -902`.
 
 A parameter write is an event on the plugin's next process cycle. When no
@@ -351,7 +353,7 @@ arrived on, in the dialect the note port prefers:
   MIDI 2.0 rather than counted (`t_midi2` in `tests/clap_stage_test.c`;
   `synth-midi2` in `tests/fake_synth.c` plays from them).
 
-The message types each dialect passes, as `src/clap_stage.h` documents them
+The message types each dialect passes, as `include/omx-clap/stage.h` documents them
 (`tests/dialect_doc_check.sh` fails when the two lists differ):
 
 Passes, CLAP only: note on, note off, all sound off, all notes off, pitch bend, channel pressure, poly pressure.
@@ -649,7 +651,7 @@ A program that hosts plugins through the library reads the same events with
 `omx_clap_host_run` in the same cycle, or on one other thread that is the
 ring's only reader: each event carries its frame in the block, the frame
 since activate and its MIDI bytes. `omx_clap_note_midi` and
-`omx_clap_midi_size` (`omx_clap_midi.h`) are the conversion above, the LV2
+`omx_clap_midi_size` (`omx-clap/midi.h`) are the conversion above, the LV2
 adapter's too.
 
 LV2 plugins
@@ -660,8 +662,8 @@ LV2 plugins
 
 An LV2 plugin is added by its URI, after `lv2:` or alone as mod-host takes it
 (anything that is not `clap:` and reads as an absolute URI). The host finds its
-bundle on `LV2_PATH` (unset: `~/.lv2`, `/usr/local/lib64/lv2`,
-`/usr/local/lib/lv2`, `/usr/lib64/lv2`, `/usr/lib/lv2`), each directory in
+bundle on `LV2_PATH` (unset: the default list plugin-hostd-protocol
+declares, its domain `search-paths`, `~/.lv2` first), each directory in
 order and the bundles in each in name order: the first bundle whose
 `manifest.ttl` names the URI, whole (`<uri>`) or as a prefixed name of a prefix
 it declares, and whose plugin list holds it. A manifest that spells the URI
@@ -686,7 +688,8 @@ copies the files the plugin's state names to `lv2-<pid>-<n>.saved/`, and the
 saved state names those copies by their absolute path, so they stay. A root
 that is not a directory the host can write, or that cannot be made, is said
 on stderr and `state:makePath` is not offered: a plugin that requires it
-answers `resp -102 hosting.features.missing`, and every other LV2 plugin
+answers `resp -102 hosting.features.missing
+http://lv2plug.in/ns/ext/state#makePath`, and every other LV2 plugin
 still adds. plugin-hostd's workers inherit its environment, so the default
 root is the daemon's user's.
 
@@ -769,7 +772,7 @@ Resource hints
 --------------
 
 A plugin may state its own footprint, omx-contract's `RESOURCE_HINTS`
-(3.1.0, `omxcontract/omx_resource_hints.h`): footprint-at-rest,
+(3.1.0, `omx-contract/resource_hints.h`): footprint-at-rest,
 footprint-per-voice and shared-load in bytes, threads-spawned a count,
 streams-from-disk and opens-sockets flags, activate-time in ms. Its entry
 states them by plugin id through the factory
@@ -819,7 +822,7 @@ The host object offers a plugin `clap.note-ports`, `clap.note-name` and
 `clap.event-registry` (below), the four of a full host (A full host,
 below), `clap.surround`, `clap.ambisonic` and the host half of
 `clap.audio-ports-config`, seventeen in all
-(`src/clap_host_extensions.h`); the two layout extensions answer their
+(`include/omx-clap/host_extensions.h`); the two layout extensions answer their
 draft ids too.
 
 - `note-ports.supported_dialects` answers what a note input can be fed in:
@@ -896,7 +899,7 @@ What a plugin may ask of any host besides its audio and its parameters:
   `CLAP_PARAM_IS_BYPASS`) is set back to off before the plugin runs again, so
   a preset saved bypassed elsewhere does not silence the plugin it is recalled
   on. Bypass is the host's, per stage; a project or session reload keeps the
-  plugin's own last state, bypassed included (omx-clap-core#20).
+  plugin's own last state, bypassed included (omx-clap#20).
 - `org.openmixer.properties/1`, a plugin's file and text properties: the host
   answers `org.openmixer.properties` in `clap.event-registry`, reads the
   plugin's table once at load (P1 to P3: unique ids, no symbol a parameter's,
@@ -979,7 +982,7 @@ failure with the code `bundle`. `omx_clap_host_bundle_object` is the reader,
 and `omx_clap_host_open` given a directory opens through the same function:
 its one `.clap` file, else its one `.so`, and refuses a directory holding
 several of either. With no path given the search path is `CLAP_PATH`, then
-`~/.clap`, `/usr/lib64/clap` and `/usr/lib/clap`. For each plugin of each factory it prints the descriptor
+the default list plugin-hostd-protocol declares (its domain `search-paths`). For each plugin of each factory it prints the descriptor
 (id, name, vendor, version, description, url, features) and, from an
 instance that is initialised, read and destroyed without being activated:
 
@@ -1022,7 +1025,7 @@ instance that is initialised, read and destroyed without being activated:
   the declaration is refused, every figure then `null`. The text form is
   one line of the declared hints. Absent when the plugin states none;
 - the panel the plugin publishes (`org.openmixer.panel-description/1`, as
-  `src/omx_clap_ext.h` declares it), in the extension's own
+  `include/omx-clap/ext.h` declares it), in the extension's own
   shape: `family`, `fingerprint`, then its five tables in their published
   order, `sections` (`key`, `labelKey`, `label`), `controls` (`paramId`,
   `section`, `widget`, `labelKey`, `label`, `visibleParamId`, `visibleMask`),
@@ -1037,7 +1040,7 @@ instance that is initialised, read and destroyed without being activated:
   plugin leaves empty or cannot count is `[]`, an entry its `get` refuses is
   left out, a family or fingerprint it has no function for is `null`. A
   table the plugin counts past `OMX_CLAP_PANEL_DESCRIPTION_MAX_ENTRIES`
-  (4096, `src/omx_clap_ext.h`) is refused before anything is reserved for
+  (4096, `include/omx-clap/ext.h`) is refused before anything is reserved for
   it and none of its entries is read: in place of its array it is
   `{"refused":"too-many","count":<the plugin's count>,"max":4096}`, and the
   other tables print as they are.
@@ -1166,7 +1169,7 @@ omx-clap-host shares with plugin-hostd, declared by plugin-hostd-protocol's doma
 - `param_info <N> <param_id>` answers what a parameter's value means:
   `resp 0 <unit> <scale> <min> <max> <default> <step> <stable_symbol>`. The
   unit, the scale, the step and the symbol come from the plugin's
-  `org.openmixer.param-contract/1` (`omx_clap_ext.h`); the range and the
+  `org.openmixer.param-contract/1` (`omx-clap/ext.h`); the range and the
   default from `clap.params` when asked. A plugin that offers no contract at
   all is answered from `clap.params` alone, never a mixture of the two: unit
   `none`, scale `stepped` and step 1 for `CLAP_PARAM_IS_STEPPED` or
@@ -1264,6 +1267,6 @@ this table does not; a row for a header an older CLAP lacks is kept.
 | `ext/draft/webview.h` | not planned in the console | a plugin's own UI, as `gui` (the GUI decision) |
 
 Besides the headers: `clap.meters/1`, the console's own meters extension
-(`src/clap_meters.h`, docs/meters.md), is supported, and so is the
+(`include/omx-clap/meters.h`, docs/meters.md), is supported, and so is the
 preset-discovery factory (Presets above).
 

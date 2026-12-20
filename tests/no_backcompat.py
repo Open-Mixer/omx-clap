@@ -6,7 +6,8 @@
 # recorded-baseline ABI gate, no package Breaks/Replaces/Conflicts lists, no ignored release input, and the meters
 # declaration is ours alone. Each check below fails while the old mechanism is in the tree. The one package relation
 # allowed is a rename's, exactly as packaging/renamed.txt declares it: the new RPM package obsoletes the old name and
-# the new DEB package Breaks and Replaces it, below the release that renamed it, and nothing provides an old name.
+# the new DEB package Breaks and Replaces it, below the release that renamed it; only a renamed library package
+# (its row ends in provides) provides its old name, for that one release.
 #
 #   no_backcompat.py <tree>       0 when none of it is left
 #   no_backcompat.py --self-test  each old thing planted in a scratch copy of the tree: every one is found
@@ -16,7 +17,7 @@ import shutil
 import sys
 import tempfile
 
-SCAN_DIRS = ["src", "tools", "tests", "docs", "doc", "lv2", "bench"]
+SCAN_DIRS = ["include", "src", "tools", "tests", "docs", "doc", "lv2", "bench"]
 SCAN_FILES = ["README.md", "BUILDING.md", "Makefile"]
 SELF = "tests/no_backcompat.py"
 ROOT = ""
@@ -83,40 +84,52 @@ def relations(root):
     """row 8: the spec and debian/control carry a rename's relations exactly as packaging/renamed.txt states them"""
     bad = []
     rows = renamed(root)
-    spec = text(root, "packaging/omx-clap-host.spec")
+    spec = text(root, "packaging/omx-clap.spec")
     control = text(root, "debian/control")
     want_rpm, want_deb = set(), set()
     for f in rows:
-        if len(f) != 5:
-            bad.append("row 8 packaging/renamed.txt: %s is not <old rpm> <new rpm> <old deb> <new deb> <since>" % " ".join(f))
+        if len(f) not in (5, 6) or (len(f) == 6 and f[5] != "provides"):
+            bad.append("row 8 packaging/renamed.txt: %s is not <old rpm> <new rpm> <old deb> <new deb> <since> [provides]" % " ".join(f))
             continue
-        old_rpm, new_rpm, old_deb, new_deb, since = f
-        want_rpm.add((new_rpm, "Obsoletes: %s < %s" % (old_rpm, since)))
-        want_deb.add((new_deb, "Breaks: %s (<< %s~)" % (old_deb, since)))
-        want_deb.add((new_deb, "Replaces: %s (<< %s~)" % (old_deb, since)))
-        if re.search(r"^(%%package -n|Name:)\s*%s\s*$" % re.escape(old_rpm), spec, re.M):
-            bad.append("row 8 spec: %s is renamed and still built" % old_rpm)
-        if re.search(r"^Package:\s*%s\s*$" % re.escape(old_deb), control, re.M):
-            bad.append("row 8 debian/control: %s is renamed and still built" % old_deb)
-        if re.search(r"^Provides:.*\b%s\b" % re.escape(old_rpm), spec, re.M):
-            bad.append("row 8 spec: Provides %s, an old name" % old_rpm)
-        if re.search(r"^Provides:.*\b%s\b" % re.escape(old_deb), control, re.M):
-            bad.append("row 8 debian/control: Provides %s, an old name" % old_deb)
+        old_rpm, new_rpm, old_deb, new_deb, since = f[:5]
+        provides = len(f) == 6
+        # a rename one format does not make is - in its two columns
+        if old_rpm != "-":
+            want_rpm.add((new_rpm, "Obsoletes: %s < %s" % (old_rpm, since)))
+            if re.search(r"^(%%package -n|Name:)\s*%s\s*$" % re.escape(old_rpm), spec, re.M):
+                bad.append("row 8 spec: %s is renamed and still built" % old_rpm)
+            # a renamed library package provides its old name for the one release, exactly so, in its new package
+            want_provides = "Provides: %s = %%{version}-%%{release}" % old_rpm
+            for line in re.findall(r"^Provides:.*\b%s\b.*$" % re.escape(old_rpm), spec, re.M):
+                if not provides or " ".join(line.split()) != want_provides:
+                    bad.append("row 8 spec: %s, an old name" % line.strip())
+            if provides:
+                want_rpm.add((new_rpm, want_provides))
+        if old_deb != "-":
+            want_deb.add((new_deb, "Breaks: %s (<< %s~)" % (old_deb, since)))
+            want_deb.add((new_deb, "Replaces: %s (<< %s~)" % (old_deb, since)))
+            if re.search(r"^Package:\s*%s\s*$" % re.escape(old_deb), control, re.M):
+                bad.append("row 8 debian/control: %s is renamed and still built" % old_deb)
+            if re.search(r"^Provides:.*\b%s\b" % re.escape(old_deb), control, re.M):
+                bad.append("row 8 debian/control: Provides %s, an old name" % old_deb)
     have_rpm = set()
+    olds = {f[0] for f in rows if len(f) >= 5 and f[0] != "-"}
+    rel_rx = lambda line: re.match(r"^(Obsoletes|Conflicts):", line) or (re.match(r"^Provides:", line) and len(line.split()) > 1 and line.split()[1] in olds)
+    # the lines before the first %package are the main package's, named by the spec's Name
+    name = re.search(r"^Name:\s*(\S+)", spec, re.M)
+    head = spec.split("%package", 1)[0]
+    for line in head.splitlines():
+        if name and rel_rx(line):
+            have_rpm.add((name.group(1), " ".join(line.split())))
     for pkg, lines in stanzas(spec, r"^%package\s+(?:-n\s+)?(\S+)").items():
         for line in lines:
-            if re.match(r"^(Obsoletes|Conflicts):", line):
+            if rel_rx(line):
                 have_rpm.add((pkg, " ".join(line.split())))
     have_deb = set()
     for pkg, lines in stanzas(control, r"^Package:\s*(\S+)").items():
         for line in lines:
             if re.match(r"^(Breaks|Replaces|Conflicts):", line):
                 have_deb.add((pkg, " ".join(line.split())))
-    # a relation before the first %package is the main package's: none is declared for it
-    head = spec.split("%package", 1)[0]
-    for n, line in enumerate(head.splitlines(), 1):
-        if re.match(r"^(Obsoletes|Conflicts):", line):
-            bad.append("row 8 spec: packaging/omx-clap-host.spec:%d: %s is no rename of packaging/renamed.txt" % (n, line.strip()))
     for pkg, rel in sorted(have_rpm - want_rpm):
         bad.append("row 8 spec: %s carries %s, no rename of packaging/renamed.txt" % (pkg, rel))
     for pkg, rel in sorted(want_rpm - have_rpm):
@@ -144,9 +157,9 @@ def check(root):
         bad.append("row 2: .github/workflows/abi.yml is still there")
     bad += grep(root, ["Makefile"], r"abi-(stage|baseline|check|sabotage|format|layout)|^ABI_|abi/", "row 2 Makefile ABI gate")
     bad += grep(root, wf, r"abi\.yml|abi-check|test-abi-|\.so\.1\.abi|^  abi:|needs:.*\babi\b", "row 2 workflow ABI gate")
-    bad += grep(root, ["packaging/omx-clap-host.spec", "debian/libomx-clap-dev.install"], r"\.abi\b", "row 2 installed baseline")
+    bad += grep(root, ["packaging/omx-clap.spec", "debian/libomx-clap-dev.install"], r"\.abi\b", "row 2 installed baseline")
     # 7: the meters declaration is ours alone
-    bad += grep(root, ["src/clap_meters.h"], r"__has_include|OMX_CLAP_METERS_FROM_SDK", "row 7 either/or SDK branch")
+    bad += grep(root, ["include/omx-clap/meters.h"], r"__has_include|OMX_CLAP_METERS_FROM_SDK", "row 7 either/or SDK branch")
     # 8: no Breaks/Replaces/Conflicts/Obsoletes but a rename's, as packaging/renamed.txt declares it
     bad += relations(root)
     bad += grep(root, wf, r"\^ (Breaks|Replaces):|^\s*moved:", "row 8 CI grep or langpacks moved")
@@ -159,19 +172,20 @@ def check(root):
 
 def self_test():
     cases = [
-        ("src/clap_host.h", "#define OMX_CLAP_CORE_ABI_OLDEST 18u\n"),
+        ("include/omx-clap/host.h", "#define OMX_CLAP_CORE_ABI_OLDEST 18u\n"),
         ("src/clap_host.c", "void omx_clap_host_config_default_sized(void);\n"),
         ("abi/libomx-clap.so.1.abi", "x\n"),
         ("tests/abi-check.sh", "x\n"),
         (".github/workflows/abi.yml", "x\n"),
         ("Makefile", "abi-check: abi-stage\n"),
         (".github/workflows/ci.yml", "    needs: [abi]\n"),
-        ("packaging/omx-clap-host.spec", "%{_datadir}/omx-clap/libomx-clap.so.*.abi\n"),
-        ("src/clap_meters.h", "#if __has_include(<clap/ext/draft/meters.h>)\n"),
+        ("packaging/omx-clap.spec", "%{_datadir}/omx-clap/libomx-clap.so.*.abi\n"),
+        ("include/omx-clap/meters.h", "#if __has_include(<clap/ext/draft/meters.h>)\n"),
         ("debian/control", "Breaks: foo (<< 1~)\n"),
-        ("packaging/omx-clap-host.spec", "Conflicts: foo < 1\n"),
-        ("packaging/omx-clap-host.spec", "Obsoletes: foo < 1\n"),
-        ("packaging/omx-clap-host.spec", "Provides: omx-clap-core-contract = 0.34.1\n"),
+        ("packaging/omx-clap.spec", "Conflicts: foo < 1\n"),
+        ("packaging/omx-clap.spec", "Obsoletes: foo < 1\n"),
+        ("packaging/omx-clap.spec", "Provides: omx-clap-core-contract = 0.34.1\n"),
+        ("packaging/omx-clap.spec", "Provides: omx-clap-libs = 0.39.1\n"),
         ("debian/control", "Provides: libomx-clap-core1\n"),
         ("packaging/renamed.txt", "omx-clap-x omx-clap-y libomx-clap-x libomx-clap-y 0.34.0\n"),
         (".github/workflows/ci.yml", "          moved: ca:0.32.1\n"),
@@ -185,7 +199,9 @@ def self_test():
         return 1
     failed = 0
     # a rename's relation taken away is found: each line naming an old name dropped from a scratch copy
-    for rel, line in (("packaging/omx-clap-host.spec", "Obsoletes: omx-clap-core-contract < 0.34.0\n"),
+    for rel, line in (("packaging/omx-clap.spec", "Obsoletes: omx-clap-core-contract < 0.34.0\n"),
+                      ("packaging/omx-clap.spec", "Obsoletes: omx-clap-libs < %{version}-%{release}\n"),
+                      ("packaging/omx-clap.spec", "Provides: omx-clap-libs = %{version}-%{release}\n"),
                       ("debian/control", "Breaks: libomx-clap-core-dev (<< 0.34.0~)\n"),
                       ("debian/control", "Replaces: libomx-clap-core1 (<< 0.34.0~)\n")):
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,7 +231,7 @@ def self_test():
                 failed += 1
     if failed:
         return 1
-    print("ok   no_backcompat self-test: each of %d old things planted is found, and each of 3 rename relations taken away" % len(cases))
+    print("ok   no_backcompat self-test: each of %d old things planted is found, and each of 5 rename relations taken away" % len(cases))
     return 0
 
 

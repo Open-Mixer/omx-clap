@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The ONE Forgejo workflow of every Open-Mixer-dev repository, byte for byte (the operations repository's ops/forgejo/ci.yml
+# is the source; its forgejo-ci.sh holds every command). It runs the repository's own GitHub CI, read from its workflows at
+# the pushed commit, so there is no second list of checks to keep. A green run is what the forge hook turns into the
+# `forgejo-ci` status; a red one stays on Forgejo. It names no private repository, since public repositories carry it:
+# the operations repository and its ref come from the organisation variables OMX_OPS_REPO and OMX_OPS_REF, and the
+# repositories' visibility facts from OMX_REPO_META.
+name: forgejo-ci
+on:
+  push:
+    branches-ignore: [main, devel, testing, bus]  # bus: the inter-session log, never CI
+jobs:
+  # THE FAST REQUIRED CHECK (a PR waits on one quick check, never on the whole suite): the one job is `fast`, so a
+  # push posts `forgejo-ci / fast (push)` and the protection waits on it alone. forgejo-ci.sh picks the tier from the ref
+  # (ops/lib/ci-tier.sh): the derived fast tier on a PR or lane branch, the full tier on train/* and nightly/*; a tree's GREEN of
+  # the same tier is reused
+  fast:
+    runs-on: omx-host
+    timeout-minutes: 180
+    steps:
+      - name: preflight of this commit
+        env:
+          OPS_REPO: ${{ vars.OMX_OPS_REPO }}
+          OPS_REF: ${{ vars.OMX_OPS_REF || 'main' }}
+          OMX_REPO_META: ${{ vars.OMX_REPO_META }}
+          OPS_READ: ${{ secrets.OMX_OPS_READ }}  # a READ token of the private operations repository: another repository's job token cannot read it
+        run: |
+          # no checkout action (the runner's action host is not reachable): the job's own token reads every git.0cs.lan repository
+          git config --global url."https://x:${{ github.token }}@git.0cs.lan/".insteadOf "https://git.0cs.lan/"
+          # the pushed branch's own name at the commit, never a detached HEAD: the CI reads the head ref from the checkout, and
+          # "detached" made the public repositories' commit-identity check find the head under another ref (2026-12-10)
+          git clone -q "https://git.0cs.lan/${{ github.repository }}.git" "$GITHUB_WORKSPACE" && git -C "$GITHUB_WORKSPACE" checkout -q -B "${{ github.ref_name }}" "${{ github.sha }}" || exit 2
+          [ -n "$OPS_REPO" ] || { echo "forgejo-ci: the organisation variable OMX_OPS_REPO is not set" >&2; exit 2; }
+          git clone -q --depth 1 -b "$OPS_REF" "https://x:${OPS_READ:-${{ github.token }}}@git.0cs.lan/$OPS_REPO.git" "$RUNNER_TEMP/ops"
+          bash "$RUNNER_TEMP/ops/ops/tools/forgejo-ci.sh" "${{ github.repository }}"

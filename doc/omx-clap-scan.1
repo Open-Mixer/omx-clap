@@ -50,10 +50,11 @@ With no
 the search path is
 .BR CLAP_PATH ,
 then
+the default list plugin-hostd-protocol declares (its domain
+.IR search-paths :
 .IR ~/.clap ,
-.I /usr/lib64/clap
-and
-.IR /usr/lib/clap .
+.I /usr/lib/clap
+and the folders distributions install CLAP plugins in).
 .PP
 Each file is scanned in a child process. A file that can't be loaded, a
 plugin that fails to initialise, a crash or a scan longer than 30 seconds is

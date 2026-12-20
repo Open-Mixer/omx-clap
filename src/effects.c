@@ -60,30 +60,30 @@
 
 #include "effects.h"
 #include "live_list.h"
-#include "clap_host.h"
-#include "clap_chain.h"
-#include "clap_meters.h"
+#include <omx-clap/host.h>
+#include <omx-clap/chain.h>
+#include <omx-clap/meters.h>
 #include "meter_reader.h"
 #include "cycle_gate.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/hosted_stage_limits.h>
 #include "state_root.h"
 #include "host_transport.h"
 #include "host_verbs.h"
 #include "layout_pin.h"
-#include "omx_clap_vocabulary.h"
-#include <plugin-hostd/plugin_hostd_protocol_vocabulary.h>
+#include <omx-clap/vocabulary.h>
+#include <plugin-hostd-protocol/vocabulary.h>
 #include "lv2_locate.h"
 #include "ump_input.h"
 #include "window.h"
 #include "xrun_report.h"
-#include "omx_msgring.h"
+#include <omx-clap/msgring.h>
 #include "preset_file.h"
-#include "omx_clap_lv2.h"
-#include "host-dispatch.h"
+#include <omx-clap/lv2.h>
+#include <plugin-hostd-protocol/dispatch.h>
 /* a remote page on the wire has the protocol's slots, and a CLAP page has as many */
 _Static_assert(HOST_REMOTE_PAGE_SLOTS == CLAP_REMOTE_CONTROLS_COUNT, "a remote page has CLAP's slots");
-#include "socket.h"
-#include <plugin-hostd/protocol.h>
+#include <plugin-hostd-protocol/socket.h>
+#include <plugin-hostd-protocol/surface.h>
 
 
 /*
@@ -206,7 +206,7 @@ typedef struct EFFECT_T {
     uint32_t relayout_tick;                 // the idle tick of the last relayout
     uint32_t relayouts_unchanged;           // relayouts on consecutive ticks that found the main layout unchanged
     struct omx_cycle_gate gate;             // the cycles shut out of the instance while a restart or relayout deactivates it
-    /* the audio thread its client's thread-init callback named: the slot the core reads the audio role from
+    /* the audio thread its client's cycle named (cycle_thread_name): the slot the core reads the audio role from
      * (omx_clap_host_name_slot), its own instance's and, as a head, its members', stored with no lock, so every cycle
      * from the first runs the plugin on the audio role */
     _Atomic(pthread_t) thread_named;
@@ -317,7 +317,9 @@ static FILE *g_note_trace;               // OMX_CLAP_NOTE_TRACE's file, NULL wit
 // the xruns JACK reported to this worker, and what of them the feedback port has been told (#371)
 static xrun_report_t g_xruns;
 // the hosting.* code of the last add that failed with one, "" otherwise: the add reply carries it
-static char g_add_reason[OMX_CLAP_LV2_WHY_MAX > OMX_CLAP_WHY_MAX ? OMX_CLAP_LV2_WHY_MAX : OMX_CLAP_WHY_MAX];
+static char g_add_reason[EFFECTS_ADD_REASON_MAX];
+_Static_assert(EFFECTS_ADD_REASON_MAX >= OMX_CLAP_LV2_WHY_MAX + OMX_CLAP_LV2_DETAIL_MAX && EFFECTS_ADD_REASON_MAX >= OMX_CLAP_WHY_MAX,
+               "an add's reason holds the adapter's code and its detail");
 // the LV2 adapter took its configuration: an LV2 add can be tried
 static int g_lv2_ready;
 /* the state root the LV2 adapter makes each instance's state:makePath directory in: -s, else the XDG default */
@@ -512,8 +514,8 @@ static void client_name_node(jack_client_t *client, const effect_t *effect)
  * frees a member's instance, holding this; the callback is not the process callback, which never takes it. A member
  * that has just left has a client of its own, whose callback does the same for it. JACK's thread never waits on it: the
  * callback tries it, and a block size it records while the control thread holds it (resize_named) the control thread
- * applies once it has let it go (chain_members_reconcile). No JACK thread writes an audio role: the thread-init
- * callback names its thread in its instance's slot (thread_named), which the core reads with no lock. */
+ * applies once it has let it go (chain_members_reconcile). No JACK thread writes an audio role: each cycle names the
+ * thread that runs it in its instance's slot (thread_named, process), which the core reads with no lock. */
 static pthread_mutex_t g_chain_members = PTHREAD_MUTEX_INITIALIZER;
 // an instance's resize_named waits for chain_members_reconcile
 static _Atomic uint32_t g_named_pending;
@@ -584,18 +586,26 @@ static void chain_followers_each(effect_t *effect, jack_nframes_t nframes)
     }
 }
 
-/* JACK's thread, before its first cycle (PipeWire's JACK calls it inside that cycle): its own instance's audio thread,
- * and its chain's members' when it heads one, named in one atomic store, the slot their roles read (callbacks_set,
- * chain_insert). No lock and no wait, so the first cycle runs the plugin on the audio role, whatever the control thread
- * holds meanwhile, and no role the control thread saves is written behind it. */
+/* a thread of the client's, before it runs a callback: denormals off. It names no audio thread: jack2's libjack calls it
+ * on every thread of the client, its notification thread too and in no fixed order, so the last thread it ran on need
+ * not be the one that runs the cycles (Odin2's CLAP build, which asks its host whether start_processing runs on the
+ * audio thread, ended the host on jackd); the cycle names its own (cycle_thread_name) */
 static void jack_thread_init(void *arg)
 {
-    effect_t *effect = arg;
-
+    (void)arg;
     omx_denormals_off();
-    if (!effect)
-        return;
-    atomic_store_explicit(&effect->thread_named, pthread_self(), memory_order_release);
+}
+
+/* the client's cycle, first of all: the thread that runs it named in its instance's slot, the one its role and its
+ * chain's members' roles read (callbacks_set, chain_insert), with one atomic store when it changed. No lock and no wait,
+ * so every cycle runs the plugin on the audio role from the first, whatever the control thread holds meanwhile, and on
+ * whichever thread JACK runs it */
+static inline void cycle_thread_name(effect_t *effect)
+{
+    const pthread_t self = pthread_self();
+
+    if (!pthread_equal(atomic_load_explicit(&effect->thread_named, memory_order_relaxed), self))
+        atomic_store_explicit(&effect->thread_named, self, memory_order_release);
 }
 
 /* audio thread, right after the cycle: get() is [audio-thread] and reads the block process() just ran. A cycle that did
@@ -976,6 +986,7 @@ static int process(jack_nframes_t nframes, void *arg)
 
     if (!effect || !effect->clap)
         return 0;
+    cycle_thread_name(effect);
     // the ports registered at add, never the description: a relayout reads that again while this cycle runs, and the
     // instance is active only while its main ports are these
     for (c = 0; c < effect->in_ports; c++)
@@ -1521,13 +1532,19 @@ static int lv2_candidate(const char *bundle, void *ctx)
     return 0;
 }
 
-/* the reason a refusal of the core names, or the adapter's own when the core saw only the plugin fail */
+/* the reason a refusal of the core names, or the adapter's own when the core saw only the plugin fail, with what the
+ * adapter's names beyond its code after it ("hosting.features.missing <uri> ...": which features) */
 static void lv2_reason(char why[OMX_CLAP_WHY_MAX])
 {
-    const char *adapter = omx_clap_lv2_last_refusal();
+    const char *adapter = omx_clap_lv2_last_refusal(), *detail = omx_clap_lv2_last_refusal_detail();
 
     if (strcmp(why, CLAP_HOST_CODE_HEADLESS_FAILED) == 0 && adapter[0])
+    {
         snprintf(why, OMX_CLAP_WHY_MAX, "%s", adapter);
+        snprintf(g_add_reason, sizeof(g_add_reason), "%s%s%s", adapter, detail[0] ? " " : "", detail);
+    }
+    else
+        snprintf(g_add_reason, sizeof(g_add_reason), "%s", why);
 }
 
 /* a data bundle of the plugin's (lv2_locate_data): into the adapter's world; one that cannot be loaded is said and
@@ -1580,11 +1597,20 @@ static int open_lv2(const char *uri, effect_t *effect)
     // the plugin's presets in bundles of their own (the user's, a distribution's) join the world before any is listed
     if (lv2_locate_data(NULL, uri, lv2_data_bundle, NULL) == LV2_LOCATE_READ_FAILED)
         fprintf(stderr, "%s: a manifest on the LV2 path could not be read: some of its presets may not list\n", uri);
+    // the rate the graph runs at, when a client of this host already knows it: an lv2:sampleRate parameter is then
+    // presented at the rate the plugin is activated at, with no rescan after the activate
+    {
+        jack_client_t *c = atomic_load_explicit(&g_carrier, memory_order_acquire);
+
+        if (!c)
+            c = g_jack_global_client;
+        if (c)
+            omx_clap_lv2_rate_set((double)jack_get_sample_rate(c));
+    }
     if (omx_clap_host_open_entry(search.entry, uri, &effect->clap, why) != 0)
     {
         lv2_reason(why);
-        fprintf(stderr, "%s: %s\n", uri, why);
-        snprintf(g_add_reason, sizeof(g_add_reason), "%s", why);
+        fprintf(stderr, "%s: %s\n", uri, g_add_reason);
         return ERR_HOST_INSTANTIATION;
     }
     return SUCCESS;
@@ -1679,6 +1705,7 @@ static int clap_param_get(struct omx_clap_instance *clap, clap_id id, double *va
     return SUCCESS;
 }
 
+/* a state the plugin would not give, or a file that could not be written: the save's own code, never the load's */
 static int clap_state_save(struct omx_clap_instance *clap, const char *filename)
 {
     size_t length = 0;
@@ -1694,19 +1721,19 @@ static int clap_state_save(struct omx_clap_instance *clap, const char *filename)
     if (!buffer || omx_clap_host_state_save(clap, buffer, OMX_HOSTED_STAGE_STATE_MAX_BYTES, &length) != 0)
     {
         free(buffer);
-        return ERR_HOST_CANT_LOAD_STATE;
+        return OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
     }
 
     file = fopen(filename, "wb");
     if (!file)
     {
         free(buffer);
-        return ERR_HOST_CANT_LOAD_STATE;
+        return OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
     }
     ok = fwrite(buffer, 1, length, file) == length;
     ok = fclose(file) == 0 && ok;
     free(buffer);
-    return ok ? SUCCESS : ERR_HOST_CANT_LOAD_STATE;
+    return ok ? SUCCESS : OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
 }
 
 static int clap_state_load(struct omx_clap_instance *clap, const char *filename)
@@ -1723,14 +1750,16 @@ static int clap_state_load(struct omx_clap_instance *clap, const char *filename)
     if (!file)
         return ERR_HOST_CANT_LOAD_STATE;
 
-    buffer = malloc(OMX_HOSTED_STAGE_STATE_MAX_BYTES);
+    // one byte past the largest state: a file of exactly that many loads, as clap_state_save writes it, and a longer one
+    // is refused rather than loaded cut
+    buffer = malloc(OMX_HOSTED_STAGE_STATE_MAX_BYTES + 1u);
     if (!buffer)
     {
         fclose(file);
         return ERR_HOST_CANT_LOAD_STATE;
     }
-    length = fread(buffer, 1, OMX_HOSTED_STAGE_STATE_MAX_BYTES, file);
-    ok = !ferror(file) && length < OMX_HOSTED_STAGE_STATE_MAX_BYTES;
+    length = fread(buffer, 1, OMX_HOSTED_STAGE_STATE_MAX_BYTES + 1u, file);
+    ok = !ferror(file) && length <= OMX_HOSTED_STAGE_STATE_MAX_BYTES;
     fclose(file);
 
     if (ok)
@@ -2363,7 +2392,7 @@ static int main_ports_register(effect_t *effect)
 }
 
 /* the callbacks of the instance's own client, before it is activated: its role reads its own slot, which names no
- * thread until the client's thread-init callback stores its own (jack_thread_init) */
+ * thread until the client's first cycle stores its own (cycle_thread_name) */
 static void callbacks_set(effect_t *effect)
 {
     atomic_store_explicit(&effect->thread_named, (pthread_t)0, memory_order_relaxed);
@@ -2588,10 +2617,9 @@ static void chain_latency_changed(void *ctx, uint32_t frames)
 }
 
 /* `effect` into the chain's members at `position` and on the head's thread, then into the walk there, a stage of the
- * host's own (chain_stage): when this returns the head's next cycle runs it. The head's thread is read and the member's
- * set under g_chain_members, where the head's thread-init callback sets the head's and walks the members
- * (jack_thread_init), so a thread the head gets meanwhile reaches this member too. 0, or the library's refusal, the
- * members as they were. */
+ * host's own (chain_stage): when this returns the head's next cycle runs it. The member's role reads the head's slot,
+ * which each of the head's cycles names (cycle_thread_name), so a thread the head gets meanwhile is this member's too.
+ * 0, or the library's refusal, the members as they were. */
 static int chain_insert(chain_t *chain, effect_t *effect, uint32_t position)
 {
     struct omx_clap_chain_member member;
@@ -4625,7 +4653,7 @@ int effects_preset_get(int effect_id, int index, char *reply, size_t size)
 }
 
 /* what a preset load of the host library answers, as the backend's preset_load does: applied, taken and not applied
- * yet when the wait ran out (plugin-hostd-protocol's PRESET_NOT_APPLIED, never 0: omx-clap-core#24), or refused */
+ * yet when the wait ran out (plugin-hostd-protocol's PRESET_NOT_APPLIED, never 0: omx-clap#24), or refused */
 static int preset_loaded(int r)
 {
     if (r == 0)
@@ -5142,7 +5170,7 @@ int effects_state_save(const char *dir)
 
     assert(dir != NULL);
     if (access(dir, F_OK) != 0 && mkdir(dir, 0755) != 0)
-        return ERR_HOST_CANT_LOAD_STATE;
+        return OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
 
     // an LV2 plugin's file under the folder is stored relative to it: the folder moved whole keeps its files
     omx_clap_lv2_state_folder_set(dir);
@@ -5458,7 +5486,7 @@ int effects_note_out_drops(int effect_id, char *reply, size_t size)
     return SUCCESS;
 }
 
-// a plugin that returned with a callee-saved register changed (src/abi_guard.h), said once on the feedback port and on
+// a plugin that returned with a callee-saved register changed (include/omx-clap/abi_guard.h), said once on the feedback port and on
 // stderr from this thread: the audio thread only recorded it. An LV2 plugin's record is the adapter's, whose guard put
 // the registers back inside the shim before the core's guard could see them
 static void abi_clobber_notify(effect_t *effect)

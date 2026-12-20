@@ -1,4 +1,55 @@
-omx-clap-host (0.39.1) unstable; urgency=medium
+omx-clap (0.42.1) unstable; urgency=medium
+
+  * The tree's own checks agree with what it builds and ships: the host
+    verbs test reads plugin-hostd-protocol/host_verbs.h, the sabotage copies
+    carry include/, the seed corpus and the file lists are current. No
+    change to the libraries, the host or the contract.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Sat, 19 Dec 2026 22:30:16 +0100
+
+omx-clap (0.42.0) unstable; urgency=medium
+
+  * The CLAP and LV2 format tables move here from plugin-hostd-contract
+    (owner ruling 2026-12-17): omx-clap-contract installs the nested domains
+    omx-clap/clap and omx-clap/lv2 (items OMX_CLAP_CLAP_MAP,
+    OMX_CLAP_LV2_MAP), rows unchanged; plugin-hostd's describe and omx-
+    plugins' generators read them here.
+  * make test-fields holds every field a scan dump writes to a row of these
+    tables on every run, with a sabotage arm.
+  * The schema of the org.openmixer.preset file moves here from plugin-
+    hostd-contract too (owner ruling 2026-12-18): the nested domain
+    omx-clap/preset, its sheet OMX_CLAP_PRESET_SCHEMA, held to
+    tests/fixtures/presets by make check-preset-schema;
+    /usr/share/plugin-hostd/preset.schema.json is gone.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Thu, 17 Dec 2026 23:07:24 +0100
+
+omx-clap (0.41.0) unstable; urgency=medium
+
+  * The naming standard (omx-contract docs/naming.md), an incompatible
+    change: the source package is omx-clap, and the new binary package
+    omx-clap brings the library (libomx-clap1) and its definitions
+    (omx-clap-contract); omx-clap-host stays the tool's package and depends
+    on it. The core's and the LV2 adapter's headers install into one
+    directory, include/omx-clap/, named without the words omx-clap says and
+    guarded by their paths (<omx-clap/host.h>, <omx-clap/lv2.h>, ...); the
+    fault trap's header installs beside them. The protocol's headers are
+    included by their standard paths and the loader is
+    libomx-contract-domain; omx-contract's headers are read under
+    <omx-contract/> (omx-contract 0.29.0).
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Mon, 14 Dec 2026 09:30:00 +0100
+
+omx-clap (0.40.0) unstable; urgency=medium
+
+  * omx-clap-scan and the LV2 locate keep no default search list: both read
+    plugin-hostd-protocol's declared one (domain search-paths), so a plugin in a
+    multiarch LV2 folder or /usr/local/lib/clap is found by the default search
+    (CSD-02).
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Thu, 10 Dec 2026 23:00:00 +0100
+
+omx-clap (0.39.1) unstable; urgency=medium
 
   * libomx-clap-dev depends on libssl-dev and omx-clap-devel requires
     pkgconfig(libcrypto): omx-clap.pc lists libcrypto in Requires.private, so a
@@ -8,14 +59,14 @@ omx-clap-host (0.39.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 10 Dec 2026 01:30:00 +0100
 
-omx-clap-host (0.39.0) unstable; urgency=medium
+omx-clap (0.39.0) unstable; urgency=medium
 
   * Wave devel-wave-2026-12-07-n36, one train: Open-Mixer/omx-clap-core #262
     #325
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 09 Dec 2026 22:26:42 +0100
 
-omx-clap-host (0.38.2) unstable; urgency=medium
+omx-clap (0.38.2) unstable; urgency=medium
 
   * The LV2 worker thread sleeps until a request is scheduled, no 1 ms poll
     (plugin-hostd#377).
@@ -25,7 +76,7 @@ omx-clap-host (0.38.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 03 Dec 2026 12:04:28 +0100
 
-omx-clap-host (0.38.1) unstable; urgency=medium
+omx-clap (0.38.1) unstable; urgency=medium
 
   * ci: the field-dump checks read omx-contract at its v0.25.0 tag; the
     pre-rename v3.20.0 tag they named is gone from omx-contract, so the
@@ -33,7 +84,7 @@ omx-clap-host (0.38.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 02 Dec 2026 19:51:35 +0100
 
-omx-clap-host (0.38.0) unstable; urgency=medium
+omx-clap (0.38.0) unstable; urgency=medium
 
   * An instance keeps its parameter contract at the symbols' own length
     (#285): 64 B of symbol per parameter becomes rows and packed symbols;
@@ -49,7 +100,7 @@ omx-clap-host (0.38.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 01 Dec 2026 09:01:29 +0100
 
-omx-clap-host (0.37.0) unstable; urgency=medium
+omx-clap (0.37.0) unstable; urgency=medium
 
   * Each CLAP instance holds what its plugin declares (#277, ABI 23): the
     auxiliary ports of each side, their channels, the note input's storage
@@ -60,7 +111,7 @@ omx-clap-host (0.37.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 30 Nov 2026 10:11:24 +0100
 
-omx-clap-host (0.36.1) unstable; urgency=medium
+omx-clap (0.36.1) unstable; urgency=medium
 
   * param_of: a CLAP parameter is named by the symbol its parameter contract
     keeps, as well as by its id
@@ -69,7 +120,7 @@ omx-clap-host (0.36.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 28 Nov 2026 16:15:17 +0100
 
-omx-clap-host (0.36.0) unstable; urgency=medium
+omx-clap (0.36.0) unstable; urgency=medium
 
   * omx-clap-scan reads clap.mini-curve-display/3; a panel display naming a
     curve the plugin does not draw is refused (#244).
@@ -88,7 +139,7 @@ omx-clap-host (0.36.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 27 Nov 2026 03:27:16 +0100
 
-omx-clap-host (0.35.1) unstable; urgency=medium
+omx-clap (0.35.1) unstable; urgency=medium
 
   * Devel wave 2026-11-26: omx-clap-host gives an embedded window's plugin
     its scale again (clap.gui set_scale) when the screen's Xft.dpi changes
@@ -101,7 +152,7 @@ omx-clap-host (0.35.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 26 Nov 2026 21:00:00 +0100
 
-omx-clap-host (0.35.0) unstable; urgency=medium
+omx-clap (0.35.0) unstable; urgency=medium
 
   * Chain 3: the host verbs check reads plugin-hostd-protocol's words from
     the domain plugin-hostd-protocol (V16) and the verb hosts are
@@ -117,7 +168,7 @@ omx-clap-host (0.35.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 24 Nov 2026 22:00:00 +0100
 
-omx-clap-host (0.34.1) unstable; urgency=medium
+omx-clap (0.34.1) unstable; urgency=medium
 
   * The packages 0.34.0 renamed Break and Replace their old names below
     0.34.0: libomx-clap1 libomx-clap-core1, libomx-clap-dev
@@ -130,7 +181,7 @@ omx-clap-host (0.34.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 24 Nov 2026 21:00:00 +0100
 
-omx-clap-host (0.34.0) unstable; urgency=medium
+omx-clap (0.34.0) unstable; urgency=medium
 
   * Sorting pass: the panel words (V1), the host reply codes and track kinds (V15),
     the CLAP scale codes mapped to PARAM_SCALES (V21), the unit code sheet and
@@ -139,7 +190,7 @@ omx-clap-host (0.34.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 22 Nov 2026 12:30:00 +0100
 
-omx-clap-host (0.33.1) unstable; urgency=medium
+omx-clap (0.33.1) unstable; urgency=medium
 
   * The scan domain's x-since on SCAN_DOCUMENTS and SCAN_FIELD_SCOPES is the
     domain version that carried them, 1.0.0, not the omx-contract release
@@ -162,7 +213,7 @@ omx-clap-host (0.33.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 19 Nov 2026 18:00:00 +0100
 
-omx-clap-host (0.33.0) unstable; urgency=medium
+omx-clap (0.33.0) unstable; urgency=medium
 
   * Floors only, no ceilings on our own packages, no epochs: omx-dsp >= 0.33.0
     (was 0.32.0 and below 0.33), omx-contract >= 3.20.0 (was 3.18.0 and below
@@ -205,7 +256,7 @@ omx-clap-host (0.33.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 19 Nov 2026 09:00:00 +0000
 
-omx-clap-host (0.32.5) unstable; urgency=medium
+omx-clap (0.32.5) unstable; urgency=medium
 
   * Built against omx-contract >= 3.18.0 and below 4, plugin-db >= 0.4.2 and
     below 0.5, and plugin-hostd-protocol >= 0.5.9 and below 0.6: every
@@ -219,7 +270,7 @@ omx-clap-host (0.32.5) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 13 Nov 2026 17:00:00 +0100
 
-omx-clap-host (0.32.4) unstable; urgency=medium
+omx-clap (0.32.4) unstable; urgency=medium
 
   * hosting: hosting.rt-safety.own-threads, the code a qualifier writes for a
     plugin that starts threads of its own: conditional and still groupable
@@ -231,7 +282,7 @@ omx-clap-host (0.32.4) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 13 Nov 2026 13:30:00 +0100
 
-omx-clap-host (0.32.3) unstable; urgency=medium
+omx-clap (0.32.3) unstable; urgency=medium
 
   * The rpm spec's CLAP floor is 1.2.10, the Debian control's: the two
     packagings state one floor for the same headers (#50).
@@ -244,7 +295,7 @@ omx-clap-host (0.32.3) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 13 Nov 2026 05:20:00 +0000
 
-omx-clap-host (0.32.2) unstable; urgency=medium
+omx-clap (0.32.2) unstable; urgency=medium
 
   * node_label <instance> [<label word> ...] (plugin-hostd#35): a client's
     label joins the hosted node's pretty-name in JACK metadata, <label>:
@@ -263,7 +314,7 @@ omx-clap-host (0.32.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 13 Nov 2026 01:00:00 +0000
 
-omx-clap-host (0.32.1) unstable; urgency=medium
+omx-clap (0.32.1) unstable; urgency=medium
 
   * Every number the host answers has its code in HOST_REPLY_CODES, with its
     English sentence and its Catalan: -2 (the instance number already taken),
@@ -286,7 +337,7 @@ omx-clap-host (0.32.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 12 Nov 2026 18:00:00 +0000
 
-omx-clap-host (0.32.0) unstable; urgency=medium
+omx-clap (0.32.0) unstable; urgency=medium
 
   * A bypassed plugin's dry path is delayed by the latency the plugin
     publishes, so a bypass does not move the lane against the latency the rest
@@ -317,7 +368,7 @@ omx-clap-host (0.32.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 12 Nov 2026 13:30:00 +0000
 
-omx-clap-host (0.31.2) unstable; urgency=medium
+omx-clap (0.31.2) unstable; urgency=medium
 
   * omx-clap-scan states what a plugin exports through clap.meters/1 and
     org.openmixer.param-contract/1: each meter with its kind, channels,
@@ -342,7 +393,7 @@ omx-clap-host (0.31.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 11 Nov 2026 00:45:00 +0000
 
-omx-clap-host (0.31.1) unstable; urgency=medium
+omx-clap (0.31.1) unstable; urgency=medium
 
   * The instance data races: active and latency_published are atomic (#531).
   * Every code's Catalan moves to catalogs/ca.json; the source sentence stays
@@ -357,7 +408,7 @@ omx-clap-host (0.31.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 09 Nov 2026 15:20:00 +0100
 
-omx-clap-host (0.31.0) unstable; urgency=medium
+omx-clap (0.31.0) unstable; urgency=medium
 
   * Held meters: a plugin that holds its block value until the host reads
     it is read at omx-dsp's host read rate, and a level meter's clip word is
@@ -373,7 +424,7 @@ omx-clap-host (0.31.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 08 Nov 2026 22:49:41 +0100
 
-omx-clap-host (0.30.6) unstable; urgency=medium
+omx-clap (0.30.6) unstable; urgency=medium
 
   * The LV2 adapter no longer drops the worker's queue at deactivate and
     reset: after the worker thread is joined, every queued request goes
@@ -383,7 +434,7 @@ omx-clap-host (0.30.6) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 07 Nov 2026 16:00:00 +0100
 
-omx-clap-host (0.30.5) unstable; urgency=medium
+omx-clap (0.30.5) unstable; urgency=medium
 
   * data/verbs.json declares hide_external_ui as optional of plugin-hostd
     (and mod-host as not offering it): the daemon relays show_external_ui
@@ -391,7 +442,7 @@ omx-clap-host (0.30.5) unstable; urgency=medium
     declared for omx-clap-host alone. The host itself is unchanged.
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 07 Nov 2026 15:00:00 +0100
-omx-clap-host (0.30.4) unstable; urgency=medium
+omx-clap (0.30.4) unstable; urgency=medium
 
   * patch_set and patch_get reach an LV2 plugin's patch:writable properties:
     a number as the parameter above the port indices, a path or a string
@@ -404,7 +455,7 @@ omx-clap-host (0.30.4) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 07 Nov 2026 14:00:00 +0100
 
-omx-clap-host (0.30.2) unstable; urgency=medium
+omx-clap (0.30.2) unstable; urgency=medium
 
   * With no display (neither DISPLAY nor WAYLAND_DISPLAY), Qt is given the
     offscreen platform before a plugin loads, unless the user set
@@ -416,7 +467,7 @@ omx-clap-host (0.30.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 06 Nov 2026 21:30:00 +0100
 
-omx-clap-host (0.30.1) unstable; urgency=medium
+omx-clap (0.30.1) unstable; urgency=medium
 
   * omx-dsp is taken at 0.31: libomxdsp-dev >= 0.31.0 and << 0.32, so the
     channel's omx-dsp 0.31.0 resolves beside this release; nothing else
@@ -424,7 +475,7 @@ omx-clap-host (0.30.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 06 Nov 2026 20:10:00 +0100
 
-omx-clap-host (0.30.0) unstable; urgency=medium
+omx-clap (0.30.0) unstable; urgency=medium
 
   * omx-clap-scan --json has a schema, installed with the host, and a test
     that the JSON holds the data the text lists; docs/scan.md describes the
@@ -435,7 +486,7 @@ omx-clap-host (0.30.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 06 Nov 2026 03:00:00 +0100
 
-omx-clap-host (0.29.0) unstable; urgency=medium
+omx-clap (0.29.0) unstable; urgency=medium
 
   * omx-clap-host speaks the protocol through libplugin-hostd-protocol, and
     plugin-hostd's verbs it answers are that library's declaration; the
@@ -477,7 +528,7 @@ omx-clap-host (0.29.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 04 Nov 2026 18:00:00 +0100
 
-omx-clap-host (0.28.0) unstable; urgency=medium
+omx-clap (0.28.0) unstable; urgency=medium
 
   * preset_show answers what a load would apply, on one line of JSON: a
     listed preset's name, key and location, or a preset file's document;
@@ -498,7 +549,7 @@ omx-clap-host (0.28.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 04 Nov 2026 09:30:00 +0100
 
-omx-clap-host (0.27.0) unstable; urgency=medium
+omx-clap (0.27.0) unstable; urgency=medium
 
   * A chain runs in place: each member's plugin reads the block the member
     before it wrote, with one clamp at the chain's output, a quiet block hands
@@ -524,7 +575,7 @@ omx-clap-host (0.27.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 03 Nov 2026 15:00:00 +0100
 
-omx-clap-host (0.26.4) unstable; urgency=medium
+omx-clap (0.26.4) unstable; urgency=medium
 
   * A plugin that changed only the floating-point control registers is no
     longer moved to a worker of its own. Libraries built with -ffast-math
@@ -534,7 +585,7 @@ omx-clap-host (0.26.4) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 02 Nov 2026 19:15:00 +0100
 
-omx-clap-host (0.26.3) unstable; urgency=medium
+omx-clap (0.26.3) unstable; urgency=medium
 
   * A hosted plugin's output clamp no longer calls the maths library for
     every sample: an empty plugin's hosting cost falls from 5.3 to 1.9 ns
@@ -543,7 +594,7 @@ omx-clap-host (0.26.3) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 02 Nov 2026 14:30:00 +0100
 
-omx-clap-host (0.26.2) unstable; urgency=medium
+omx-clap (0.26.2) unstable; urgency=medium
 
   * Every call into a plugin goes through a guard that saves the registers
     the calling convention says a function must keep (x19-x28, d8-d15 and
@@ -559,7 +610,7 @@ omx-clap-host (0.26.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 01 Nov 2026 23:00:00 +0100
 
-omx-clap-host (0.26.1) unstable; urgency=medium
+omx-clap (0.26.1) unstable; urgency=medium
 
   * One JACK client per worker: the members of a worker share its client
     instead of opening one each, which saves a client's start (about 24 ms
@@ -575,7 +626,7 @@ omx-clap-host (0.26.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 01 Nov 2026 07:30:17 +0100
 
-omx-clap-host (0.26.0) unstable; urgency=medium
+omx-clap (0.26.0) unstable; urgency=medium
 
   * chain_expect <instance> <chain>: the next add of the instance joins
     that chain at its end, in the head's client, with no JACK client of its
@@ -586,7 +637,7 @@ omx-clap-host (0.26.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 31 Oct 2026 23:10:21 +0100
 
-omx-clap-host (0.25.4) unstable; urgency=medium
+omx-clap (0.25.4) unstable; urgency=medium
 
   * A state or a preset loads with the plugin out of processing. Most
     omx plugins refuse a load while they process, so a parameter went back
@@ -598,7 +649,7 @@ omx-clap-host (0.25.4) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 31 Oct 2026 15:47:35 +0100
 
-omx-clap-host (0.25.3) unstable; urgency=medium
+omx-clap (0.25.3) unstable; urgency=medium
 
   * Requires libmod-host-protocol0 0.1.0-8~omx or newer: the host's ports
     listen on 127.0.0.1 and are not reached from another machine
@@ -606,7 +657,7 @@ omx-clap-host (0.25.3) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 31 Oct 2026 09:57:15 +0100
 
-omx-clap-host (0.25.2) unstable; urgency=medium
+omx-clap (0.25.2) unstable; urgency=medium
 
   * The LV2 adapter sends a patch parameter only once the host has written it
     or the plugin has reported it, not every lv2:default on a new instance's
@@ -617,7 +668,7 @@ omx-clap-host (0.25.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 31 Oct 2026 02:41:43 +0100
 
-omx-clap-host (0.25.1) unstable; urgency=medium
+omx-clap (0.25.1) unstable; urgency=medium
 
   * The hosting codes of the memory dimension, hosting.memory.*, for a
     qualifier to read a plugin's measured memory against a host's budget
@@ -629,7 +680,7 @@ omx-clap-host (0.25.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 30 Oct 2026 20:00:00 +0100
 
-omx-clap-host (0.25.0) unstable; urgency=medium
+omx-clap (0.25.0) unstable; urgency=medium
 
   * omx-clap-host describes a plugin from our extensions first, then from the
     standard CLAP params: a plugin without our extensions gets its parameters,
@@ -643,7 +694,7 @@ omx-clap-host (0.25.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 30 Oct 2026 18:00:00 +0100
 
-omx-clap-host (0.24.3) unstable; urgency=medium
+omx-clap (0.24.3) unstable; urgency=medium
 
   * preset_load answers an error when the plugin did not load the preset (its
     on_error, or a false from the load), and a key's path may hold a space
@@ -653,7 +704,7 @@ omx-clap-host (0.24.3) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 30 Oct 2026 02:30:00 +0100
 
-omx-clap-host (0.24.2) unstable; urgency=medium
+omx-clap (0.24.2) unstable; urgency=medium
 
   * preset_load of an unknown location in mod-host's form (a preset URI, not a
     key of preset_get) answers the bare code again, as mod-host does, for a
@@ -661,7 +712,7 @@ omx-clap-host (0.24.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 29 Oct 2026 20:00:00 +0100
 
-omx-clap-host (0.24.1) unstable; urgency=medium
+omx-clap (0.24.1) unstable; urgency=medium
 
   * omx-clap-host answers preset_list and preset_get: the plugin's own
     presets, from its file's preset-discovery factory for a CLAP plugin and
@@ -677,7 +728,7 @@ omx-clap-host (0.24.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 29 Oct 2026 18:00:00 +0100
 
-omx-clap-host (0.24.0) unstable; urgency=medium
+omx-clap (0.24.0) unstable; urgency=medium
 
   * The CLAP host has a thread pool: pinned real-time helper threads run the
     tasks a plugin hands to the host through thread-pool request_exec, and
@@ -704,7 +755,7 @@ omx-clap-host (0.24.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 29 Oct 2026 12:00:00 +0100
 
-omx-clap-host (0.23.2) unstable; urgency=medium
+omx-clap (0.23.2) unstable; urgency=medium
 
   * The shared verbs that plugin-hostd answers declare -901 (data/verbs.json
     and the generated header) (Sami Jawhar, #363).
@@ -715,7 +766,7 @@ omx-clap-host (0.23.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 28 Oct 2026 10:00:00 +0100
 
-omx-clap-host (0.23.0) unstable; urgency=medium
+omx-clap (0.23.0) unstable; urgency=medium
 
   * The parameter contract no longer carries migration steps: the
     org.openmixer.param-contract/1 extension is version, fingerprint and
@@ -732,7 +783,7 @@ omx-clap-host (0.23.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 27 Oct 2026 12:00:00 +0100
 
-omx-clap-host (0.22.1) unstable; urgency=medium
+omx-clap (0.22.1) unstable; urgency=medium
 
   * remote_pages declares -902 beside -3: a line missing its instance is
     answered with -902 by plugin-hostd, and the shared declaration names
@@ -740,7 +791,7 @@ omx-clap-host (0.22.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 26 Oct 2026 19:00:00 +0100
 
-omx-clap-host (0.22.0) unstable; urgency=medium
+omx-clap (0.22.0) unstable; urgency=medium
 
   * The verbs omx-clap-host shares with plugin-hostd (track_info,
     remote_pages, remote_page_get, param_info, pin_expect, note_input,
@@ -759,7 +810,7 @@ omx-clap-host (0.22.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 26 Oct 2026 18:00:00 +0100
 
-omx-clap-host (0.21.0) unstable; urgency=medium
+omx-clap (0.21.0) unstable; urgency=medium
 
   * omx-clap-host runs plugin-hostd's chain line in one JACK client:
     chain <chain> <instance> ... makes the instances, in order, one
@@ -798,7 +849,7 @@ omx-clap-host (0.21.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 26 Oct 2026 12:00:00 +0100
 
-omx-clap-host (0.20.1) unstable; urgency=medium
+omx-clap (0.20.1) unstable; urgency=medium
 
   * The fuzz harnesses read each input by its own grammar, never by the
     reader they test: the preset file's JSON, the state body's base64 and
@@ -810,7 +861,7 @@ omx-clap-host (0.20.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 25 Oct 2026 12:00:00 +0200
 
-omx-clap-host (0.20.0) unstable; urgency=medium
+omx-clap (0.20.0) unstable; urgency=medium
 
   * omx-clap-scan prints the panel a plugin publishes through
     org.openmixer.panel-description/1: --json carries it as "panel" (family,
@@ -823,7 +874,7 @@ omx-clap-host (0.20.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 25 Oct 2026 01:30:00 +0200
 
-omx-clap-host (0.19.1) unstable; urgency=medium
+omx-clap (0.19.1) unstable; urgency=medium
 
   * lv2_locate reads a manifest in work linear in its size: each declaration
     of a namespace the plugin URI starts with read the whole text again, so a
@@ -837,7 +888,7 @@ omx-clap-host (0.19.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 25 Oct 2026 01:30:00 +0200
 
-omx-clap-host (0.19.0) unstable; urgency=medium
+omx-clap (0.19.0) unstable; urgency=medium
 
   * show_external_ui tries a Wayland window first: on a session whose
     WAYLAND_DISPLAY names a compositor that answers, a plugin that offers a
@@ -853,7 +904,7 @@ omx-clap-host (0.19.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 24 Oct 2026 23:30:00 +0200
 
-omx-clap-host (0.18.0) unstable; urgency=medium
+omx-clap (0.18.0) unstable; urgency=medium
 
   * omx-clap-host shows a plugin's own window, over clap.gui and X11, on
     request: show_external_ui <N> as mod-host takes it, hide_external_ui <N>,
@@ -868,7 +919,7 @@ omx-clap-host (0.18.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 24 Oct 2026 21:40:46 +0200
 
-omx-clap-host (0.17.0) unstable; urgency=medium
+omx-clap (0.17.0) unstable; urgency=medium
 
   * omx_clap_host_resource_hints reads the resource hints a plugin declares about
     itself (org.openmixer.resource-hints.draft/0, omx-contract 3.1.0's
@@ -883,7 +934,7 @@ omx-clap-host (0.17.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 24 Oct 2026 12:55:37 +0200
 
-omx-clap-host (0.16.0) unstable; urgency=medium
+omx-clap (0.16.0) unstable; urgency=medium
 
   * clap_chain.h, a new header of libomx-clap-core: the chain, an ordered list of
     stages one audio cycle runs in order, each an instance the library hosts or a
@@ -899,7 +950,7 @@ omx-clap-host (0.16.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 22 Oct 2026 12:00:00 +0200
 
-omx-clap-host (0.15.0) unstable; urgency=medium
+omx-clap (0.15.0) unstable; urgency=medium
 
   * omx_clap_host_config_default_sized(config, caller_size) bounds the defaults' stamp to caller_size,
     never to the library's own current sizeof: a consumer whose struct is smaller, because it was built
@@ -915,7 +966,7 @@ omx-clap-host (0.15.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 22 Oct 2026 09:00:00 +0200
 
-omx-clap-host (0.14.0) unstable; urgency=medium
+omx-clap (0.14.0) unstable; urgency=medium
 
   * libomx-clap-core holds /dev/cpu_dma_latency while a hosted plugin is
     active, at 10 us by default (C1 only), 0 for no idle state, or off: one
@@ -938,7 +989,7 @@ omx-clap-host (0.14.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 20 Oct 2026 20:30:00 +0200
 
-omx-clap-host (0.13.0) unstable; urgency=medium
+omx-clap (0.13.0) unstable; urgency=medium
 
   * Every audio port a plugin declares is described, main and auxiliary, up
     to 64 a side and 64 channels a port, with the refusal codes of omx-
@@ -966,7 +1017,7 @@ omx-clap-host (0.13.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 20 Oct 2026 13:35:53 +0000
 
-omx-clap-host (0.12.0) unstable; urgency=medium
+omx-clap (0.12.0) unstable; urgency=medium
 
   * The host offers a plugin clap.note-ports, clap.note-name and
     clap.voice-info: supported_dialects answers CLAP, MIDI, MIDI MPE and
@@ -1019,7 +1070,7 @@ omx-clap-host (0.12.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 20 Oct 2026 08:00:00 +0000
 
-omx-clap-host (0.11.0) unstable; urgency=medium
+omx-clap (0.11.0) unstable; urgency=medium
 
   * An instrument's clap.voice-info is read at activate and answered through
     omx_clap_host_voice_info, in the version node OMX_CLAP_CORE_0.11. The
@@ -1043,7 +1094,7 @@ omx-clap-host (0.11.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 19 Oct 2026 00:00:00 +0000
 
-omx-clap-host (0.10.0) unstable; urgency=medium
+omx-clap (0.10.0) unstable; urgency=medium
 
   * A CLAP note input takes note ids, an MPE zone and note end; a note port
     that prefers MIDI_MPE gets raw MIDI. The library ABI is 6.
@@ -1069,7 +1120,7 @@ omx-clap-host (0.10.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 17 Oct 2026 00:00:00 +0000
 
-omx-clap-host (0.9.0) unstable; urgency=medium
+omx-clap (0.9.0) unstable; urgency=medium
 
   * omx-clap-host runs LV2 plugins: `add lv2:<uri>` finds the bundle on
     LV2_PATH and loads it through the LV2 adapter, and a refusal answers
@@ -1092,7 +1143,7 @@ omx-clap-host (0.9.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 16 Oct 2026 00:00:00 +0000
 
-omx-clap-host (0.8.0) unstable; urgency=medium
+omx-clap (0.8.0) unstable; urgency=medium
 
   * A new header, omx_clap_raw.h, opens a CLAP plugin the raw way (dlopen,
     clap_entry, factory, a null host) for programs that do not use the core.
@@ -1102,7 +1153,7 @@ omx-clap-host (0.8.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 15 Oct 2026 14:00:00 +0000
 
-omx-clap-host (0.7.0) unstable; urgency=medium
+omx-clap (0.7.0) unstable; urgency=medium
 
   * The host's whole transport (position, bar, time signature, loop) reaches the
     plugins, and the LV2 adapter forges it as time:Position.
@@ -1116,7 +1167,7 @@ omx-clap-host (0.7.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 15 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.6.0) unstable; urgency=medium
+omx-clap (0.6.0) unstable; urgency=medium
 
   * LV2 numeric patch properties appear as CLAP parameters, and a value the
     plugin emits on its own is kept.
@@ -1126,7 +1177,7 @@ omx-clap-host (0.6.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 14 Oct 2026 21:00:00 +0000
 
-omx-clap-host (0.5.0) unstable; urgency=medium
+omx-clap (0.5.0) unstable; urgency=medium
 
   * LV2 plugins keep their state: the adapter saves and restores it through
     clap.state and loads a preset through clap.preset-load. A state longer
@@ -1139,14 +1190,14 @@ omx-clap-host (0.5.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 14 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.4.2) unstable; urgency=medium
+omx-clap (0.4.2) unstable; urgency=medium
 
   * clap_host_limits.h carries CLAP_HOST_LATENCY_HOLD_MS, the hold before a
     hosted stage's new latency takes effect.
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 12 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.4.1) unstable; urgency=medium
+omx-clap (0.4.1) unstable; urgency=medium
 
   * A plugin is now prepared for playing at the block size your host runs it at.
     Before, the short warm-up after a plugin was activated used blocks of at
@@ -1158,7 +1209,7 @@ omx-clap-host (0.4.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 12 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.4.0) unstable; urgency=medium
+omx-clap (0.4.0) unstable; urgency=medium
 
   * New development package, omx-clap-lv2-devel (libomx-clap-lv2-dev on
     Debian): a library that lets a CLAP host run LV2 plugins. An LV2 plugin
@@ -1175,7 +1226,7 @@ omx-clap-host (0.4.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 08 Oct 2026 12:01:00 +0000
 
-omx-clap-host (0.3.1) unstable; urgency=medium
+omx-clap (0.3.1) unstable; urgency=medium
 
   * A plugin may have at most 2048 parameters. One that reports more is served
     its first 2048, and the host's log says so once, when the plugin is
@@ -1188,7 +1239,7 @@ omx-clap-host (0.3.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 08 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.3.0) unstable; urgency=medium
+omx-clap (0.3.0) unstable; urgency=medium
 
   * A plugin whose parameter list has a hole is refused whole, never served
     short; the whole list comes in one call.
@@ -1206,7 +1257,7 @@ omx-clap-host (0.3.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Wed, 07 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.2.0) unstable; urgency=medium
+omx-clap (0.2.0) unstable; urgency=medium
 
   * The library names the threads that carry audio with a test the host
     supplies, so every worker of a split processing chain counts as an audio
@@ -1214,7 +1265,7 @@ omx-clap-host (0.2.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 03 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.1.1) unstable; urgency=medium
+omx-clap (0.1.1) unstable; urgency=medium
 
   * Plugin meters are reported the way mod-host reports its output meters.
   * Before a plugin is activated, the host checks the layout that plugin-hostd
@@ -1225,7 +1276,7 @@ omx-clap-host (0.1.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 01 Oct 2026 12:00:00 +0000
 
-omx-clap-host (0.1.0) unstable; urgency=medium
+omx-clap (0.1.0) unstable; urgency=medium
 
   * First package: the CLAP host, and the library it is built on with its
     development files.

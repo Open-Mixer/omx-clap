@@ -5,7 +5,7 @@
 The check proper of tests/host-verbs-check.sh, over C sources: no string literal types a verb omx-clap-host answers (the
 verbs of ITEMS in plugin-hostd-protocol's domain plugin-hostd-protocol, ruling R5), and no source defines a reply number: a
 HOST_REPLY_* or OMX_REPLY_*_RESP define is red, the number is OMX_REPLY_HOST_<NAME>_RESP of
-<plugin-hostd/plugin_hostd_protocol_vocabulary.h>.
+<plugin-hostd-protocol/vocabulary.h>.
 
     host_verbs_source.py <plugin-hostd-protocol.json> <source>...
 
@@ -51,11 +51,11 @@ def main():
                 hit = starts.search(lit[1:-1]) or inner.search(lit[1:-1])
                 if hit:
                     print('host-verbs-check: %s:%d: %s types the verb %s by hand: write OMX_VERB_%s or its _FMT of '
-                          '<plugin-hostd/plugin_hostd_protocol_host_verbs.h>' % (path, line, lit, hit.group(1), hit.group(1).upper()), file=sys.stderr)
+                          '<plugin-hostd-protocol/host_verbs.h>' % (path, line, lit, hit.group(1), hit.group(1).upper()), file=sys.stderr)
                     bad = 1
             elif name is not None:
                 print('host-verbs-check: %s:%d: %s is a reply number defined by hand: write OMX_REPLY_HOST_<NAME>_RESP of '
-                      '<plugin-hostd/plugin_hostd_protocol_vocabulary.h>, the resp the domain host declares' % (path, line, name), file=sys.stderr)
+                      '<plugin-hostd-protocol/vocabulary.h>, the resp the domain host declares' % (path, line, name), file=sys.stderr)
                 bad = 1
             line += m.group(0).count('\n')
     if bad:

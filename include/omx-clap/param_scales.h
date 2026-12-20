@@ -18,8 +18,8 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-#ifndef OMX_PARAM_SCALES_CODES_H
-#define OMX_PARAM_SCALES_CODES_H
+#ifndef OMX_CLAP_PARAM_SCALES_H
+#define OMX_CLAP_PARAM_SCALES_H
 /*
  * GENERATED: DO NOT EDIT BY HAND.
  * Rendered from OMX_CLAP_SCALE_CODES of the omx-clap-scale domain: the scale codes of org.openmixer.param-contract/1.
@@ -38,4 +38,4 @@
 #define OMX_CLAP_PARAM_SCALES(X) \
     X(0u, "linear") X(1u, "log") X(2u, "stepped")
 
-#endif /* OMX_PARAM_SCALES_CODES_H */
+#endif /* OMX_CLAP_PARAM_SCALES_H */

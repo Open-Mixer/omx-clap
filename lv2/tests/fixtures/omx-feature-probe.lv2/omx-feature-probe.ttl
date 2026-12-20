@@ -58,7 +58,7 @@
 <http://home.gna.org/lv2dynparam/rtmempool/v1>
     a lv2:Feature .
 
-# the twin that requires the pool under lv2dynparam's URI, as zynadd does (omx-clap-core#265)
+# the twin that requires the pool under lv2dynparam's URI, as zynadd does (omx-clap#265)
 <urn:openmixer:test:feature-probe#needs-rtmempool>
     a lv2:Plugin , lv2:UtilityPlugin ;
     doap:name "openmixer feature probe (requires the rtmempool, deprecated URI)" ;
@@ -84,6 +84,46 @@
     doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
     lv2:requiredFeature <http://kxstudio.sf.net/ns/lv2ext/rtmempool#Pool> ;
     lv2:optionalFeature urid:map ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ;
+        lv2:index 0 ;
+        lv2:symbol "in" ;
+        lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 1 ;
+        lv2:symbol "out" ;
+        lv2:name "Out"
+    ] .
+
+# the twin that requires a fixed block of a power of two, as the MOD pitch shifters (mod-devel 2Voices, Capo, Drop,
+# Harmonizer, Harmonizer2, HarmonizerCS, SuperCapo, SuperWhammy) do; it is told a new block length through options
+<urn:openmixer:test:feature-probe#needs-pow2>
+    a lv2:Plugin , lv2:UtilityPlugin ;
+    doap:name "openmixer feature probe (requires a fixed power-of-two block)" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature bufsz:powerOf2BlockLength , bufsz:fixedBlockLength ;
+    lv2:optionalFeature urid:map , opts:options ;
+    lv2:extensionData opts:interface ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ;
+        lv2:index 0 ;
+        lv2:symbol "in" ;
+        lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 1 ;
+        lv2:symbol "out" ;
+        lv2:name "Out"
+    ] .
+
+# the twin that requires nothing and is told a new block length through options
+<urn:openmixer:test:feature-probe#told>
+    a lv2:Plugin , lv2:UtilityPlugin ;
+    doap:name "openmixer feature probe (told its block length)" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:optionalFeature urid:map , opts:options , bufsz:fixedBlockLength , bufsz:powerOf2BlockLength ;
+    lv2:extensionData opts:interface ;
     lv2:port [
         a lv2:AudioPort , lv2:InputPort ;
         lv2:index 0 ;

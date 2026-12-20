@@ -23,3 +23,13 @@
     a lv2:Plugin ;
     lv2:binary <omx-feature-probe.so> ;
     rdfs:seeAlso <omx-feature-probe.ttl> .
+
+<urn:openmixer:test:feature-probe#needs-pow2>
+    a lv2:Plugin ;
+    lv2:binary <omx-feature-probe.so> ;
+    rdfs:seeAlso <omx-feature-probe.ttl> .
+
+<urn:openmixer:test:feature-probe#told>
+    a lv2:Plugin ;
+    lv2:binary <omx-feature-probe.so> ;
+    rdfs:seeAlso <omx-feature-probe.ttl> .

@@ -14,6 +14,56 @@
  * @brief The vocabulary of omx-clap: every code and every word as a string define, with its sentence
  * where it carries one. */
 
+/* HOSTING_BEHAVIOUR_CODES (contract.d/hosting/hosting.json) */
+#define OMX_HOSTING_BEHAVIOUR_HELD "hosting.behaviour.held" ///< suitable: the plugin held its qualification group's rule through load, sound, state save and state load
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_HELD. */
+#define OMX_HOSTING_BEHAVIOUR_HELD_TEXT_EN "This plugin behaved as its kind of plugin must, before and after its state was saved and loaded. Nothing to do."
+#define OMX_HOSTING_BEHAVIOUR_SILENT "hosting.behaviour.silent" ///< unsuitable: no sound came out where the group's rule needs it (out at or under the silence line), at its defaults and with every setting tried
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_SILENT. */
+#define OMX_HOSTING_BEHAVIOUR_SILENT_TEXT_EN "This plugin made no sound where it should have, with its defaults and every setting tried. Treat it as broken here."
+#define OMX_HOSTING_BEHAVIOUR_SILENT_IN_REFERENCE "hosting.behaviour.silent-in-reference" ///< conditional: silent in this host and silent in a reference host too, at its defaults: it needs a setting or content the run did not give
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_SILENT_IN_REFERENCE. */
+#define OMX_HOSTING_BEHAVIOUR_SILENT_IN_REFERENCE_TEXT_EN "This plugin is silent here and in a reference host too. Give it the setting or content it needs before you judge it."
+#define OMX_HOSTING_BEHAVIOUR_NOT_PASSED_THROUGH "hosting.behaviour.not-passed-through" ///< unsuitable: an analyser's audio out is not its audio in (further apart than the pass line)
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_NOT_PASSED_THROUGH. */
+#define OMX_HOSTING_BEHAVIOUR_NOT_PASSED_THROUGH_TEXT_EN "This analyser changes the audio it should pass through unchanged. Do not put it in a signal path."
+#define OMX_HOSTING_BEHAVIOUR_MIDI_NONE "hosting.behaviour.midi-none" ///< unsuitable: a MIDI tool sent no MIDI for the notes it was given, with the transport rolling
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_MIDI_NONE. */
+#define OMX_HOSTING_BEHAVIOUR_MIDI_NONE_TEXT_EN "This MIDI tool sent no MIDI for the notes it was given. Treat it as broken here."
+#define OMX_HOSTING_BEHAVIOUR_MIDI_TIMING "hosting.behaviour.midi-timing" ///< unsuitable: a MIDI tool's first event came outside the timing line after the note that went in
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_MIDI_TIMING. */
+#define OMX_HOSTING_BEHAVIOUR_MIDI_TIMING_TEXT_EN "This MIDI tool answered a note too late or too early. Do not rely on its timing."
+#define OMX_HOSTING_BEHAVIOUR_MIDI_RUNAWAY "hosting.behaviour.midi-runaway" ///< unsuitable: a MIDI tool sent more events in one render than the runaway line
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_MIDI_RUNAWAY. */
+#define OMX_HOSTING_BEHAVIOUR_MIDI_RUNAWAY_TEXT_EN "This MIDI tool floods its output with events. Treat it as broken here."
+#define OMX_HOSTING_BEHAVIOUR_UNSTABLE "hosting.behaviour.unstable" ///< unsuitable: a generator's renders are silent, or further apart than the stability line, on one side of the state save
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_UNSTABLE. */
+#define OMX_HOSTING_BEHAVIOUR_UNSTABLE_TEXT_EN "This generator does not hold a steady output across a save and a load. Do not rely on its output."
+#define OMX_HOSTING_BEHAVIOUR_OUT_OF_BOUNDS "hosting.behaviour.out-of-bounds" ///< unsuitable: the output went over the runaway level, before the state save or after the state load
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_OUT_OF_BOUNDS. */
+#define OMX_HOSTING_BEHAVIOUR_OUT_OF_BOUNDS_TEXT_EN "This plugin\342\200\231s output ran over a safe level. Keep it out of a signal path until it is fixed."
+#define OMX_HOSTING_BEHAVIOUR_CONTENT_LOST "hosting.behaviour.content-lost" ///< unsuitable: the reference content did not come back at its moved root after the state load
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_CONTENT_LOST. */
+#define OMX_HOSTING_BEHAVIOUR_CONTENT_LOST_TEXT_EN "This plugin lost its content when the content folder moved. Reload the content by hand after any move."
+#define OMX_HOSTING_BEHAVIOUR_CONTENT_ABSOLUTE_PATH "hosting.behaviour.content-absolute-path" ///< unsuitable: the plugin's own saved state names its content by an absolute path (a plain string, not a declared file parameter)
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_CONTENT_ABSOLUTE_PATH. */
+#define OMX_HOSTING_BEHAVIOUR_CONTENT_ABSOLUTE_PATH_TEXT_EN "This plugin saves its content by an absolute path, so the content is lost when it moves. Keep the content where it was saved."
+#define OMX_HOSTING_BEHAVIOUR_CONTENT_PATH_UNMAPPED "hosting.behaviour.content-path-unmapped" ///< unknown: the host saved a declared file parameter (atom:Path) by its absolute path: the host's defect, not the plugin's
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_CONTENT_PATH_UNMAPPED. */
+#define OMX_HOSTING_BEHAVIOUR_CONTENT_PATH_UNMAPPED_TEXT_EN "The host saved this plugin\342\200\231s content by an absolute path. This is a host defect; the plugin is not judged by it."
+#define OMX_HOSTING_BEHAVIOUR_STATE_LOST "hosting.behaviour.state-lost" ///< unsuitable: a control, a switch or the sound did not come back after the state save and load
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_STATE_LOST. */
+#define OMX_HOSTING_BEHAVIOUR_STATE_LOST_TEXT_EN "This plugin did not come back as it was saved. Check its settings by hand after every load."
+#define OMX_HOSTING_BEHAVIOUR_CRASHED_IN_STEP "hosting.behaviour.crashed-in-step" ///< unsuitable: the plugin's process died in a step of the run (the reason's step parameter names it, its signal parameter the signal when known)
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_CRASHED_IN_STEP. */
+#define OMX_HOSTING_BEHAVIOUR_CRASHED_IN_STEP_TEXT_EN "This plugin crashed during the check. Do not use it until a version that does not crash is installed."
+#define OMX_HOSTING_BEHAVIOUR_LOAD_FAILED "hosting.behaviour.load-failed" ///< unsuitable: the host made no working instance (the add never answered, or the instance showed no ports) and the process did not die
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_LOAD_FAILED. */
+#define OMX_HOSTING_BEHAVIOUR_LOAD_FAILED_TEXT_EN "This plugin could not be started here. Treat it as unusable on this host."
+#define OMX_HOSTING_BEHAVIOUR_REFUSED_BY_HOST "hosting.behaviour.refused-by-host" ///< unknown: the host refused to load the plugin, so its behaviour was not judged
+/** The source sentence (English) of OMX_HOSTING_BEHAVIOUR_REFUSED_BY_HOST. */
+#define OMX_HOSTING_BEHAVIOUR_REFUSED_BY_HOST_TEXT_EN "The host refused to load this plugin, so it was not checked. Load it in a host that accepts it to judge it."
+
 /* HOSTING_CLAP_CODES (contract.d/hosting/hosting.json) */
 #define OMX_HOSTING_CLAP_EXTENSIONS_NOT_COVERED "hosting.clap.extensions-not-covered" ///< unknown: the plugin passed headless with OMX_CLAP_HOST_EXTENSIONS offered, and this host offers fewer of them, so that pass is not this host's; the record names the extensions it lacks
 /** The source sentence (English) of OMX_HOSTING_CLAP_EXTENSIONS_NOT_COVERED. */
@@ -70,7 +120,7 @@
 #define OMX_HOSTING_FEATURES_MISSING "hosting.features.missing" ///< unsuitable: the plugin requires a feature the host does not provide; the LV2 adapter refuses it at add from its TTL, before its binary is opened
 /** The source sentence (English) of OMX_HOSTING_FEATURES_MISSING. */
 #define OMX_HOSTING_FEATURES_MISSING_TEXT_EN "This plugin is missing a feature it needs to run here. Provide that feature, or run it elsewhere."
-#define OMX_HOSTING_FEATURES_PORTS_UNREADABLE "hosting.features.ports-unreadable" ///< the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap-core#255)
+#define OMX_HOSTING_FEATURES_PORTS_UNREADABLE "hosting.features.ports-unreadable" ///< the plugin declares ports its reader cannot read (a port node shared by several plugins of one bundle, a port with no symbol), so none reaches the host: the bundle's data is the fault, not the layout (omx-clap#255)
 /** The source sentence (English) of OMX_HOSTING_FEATURES_PORTS_UNREADABLE. */
 #define OMX_HOSTING_FEATURES_PORTS_UNREADABLE_TEXT_EN "This plugin declares ports its reader cannot read, so none of them reach the host. The fault is in the plugin\342\200\231s own bundle, not in this host."
 #define OMX_HOSTING_FEATURES_ALL_PROVIDED "hosting.features.all-provided" ///< suitable: every feature the plugin requires is provided, and nothing in its descriptor is a caution

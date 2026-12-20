@@ -60,7 +60,7 @@ hosted() {
     local name=$1 expr=$2 fail=$3 dir=$root/build/sabotage-host-verbs-$1 status
     rm -rf "$dir" "$dir.log"
     mkdir -p "$dir"
-    cp -r "$root/src" "$root/lv2" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
+    cp -r "$root/src" "$root/lv2" "$root/include" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
     make -s -C "$dir" clean >/dev/null 2>&1
     sed -i -e "$expr" "$dir/src/main.c"
     if cmp -s "$root/src/main.c" "$dir/src/main.c"; then

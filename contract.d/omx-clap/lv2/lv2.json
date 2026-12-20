@@ -1,0 +1,3574 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmixer.org/contract/omx-clap/lv2",
+  "x-omx-contract": "0.23",
+  "info": {
+    "title": "The LV2 format table: how an LV2 plugin's field dump becomes a scanned descriptor, row by row",
+    "version": "0.1.0",
+    "x-owner": "omx-clap",
+    "x-stability": "experimental"
+  },
+  "components": {
+    "schemas": {
+      "OMX_CLAP_LV2_MAP": {
+        "description": "How an LV2 plugin's field dump (omx-clap-scan --fields) becomes a scanned descriptor, and, read backwards, what a generator writes an LV2 .ttl from: every LV2 term and the RDF and DOAP predicates a scan reads, each mapped to a descriptor word, carried in the extension bag or dropped by its ruling (plugin-hostd docs/formats.md).",
+        "x-since": "0.1.0",
+        "x-kind": "map",
+        "x-file": "formats/lv2.json",
+        "x-format": "lv2",
+        "oneOf": [
+          {
+            "const": "atom:Atom",
+            "title": "atom:Atom",
+            "x-code": 0,
+            "x-term": "LV2_ATOM_TERMS#Atom",
+            "x-extension": true
+          },
+          {
+            "const": "atom:AtomPort",
+            "title": "atom:AtomPort",
+            "x-code": 1,
+            "x-term": "LV2_ATOM_TERMS#AtomPort",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Blank",
+            "title": "atom:Blank",
+            "x-code": 2,
+            "x-term": "LV2_ATOM_TERMS#Blank",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Bool",
+            "title": "atom:Bool",
+            "x-code": 3,
+            "x-term": "LV2_ATOM_TERMS#Bool",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Chunk",
+            "title": "atom:Chunk",
+            "x-code": 4,
+            "x-term": "LV2_ATOM_TERMS#Chunk",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Double",
+            "title": "atom:Double",
+            "x-code": 5,
+            "x-term": "LV2_ATOM_TERMS#Double",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Event",
+            "title": "atom:Event",
+            "x-code": 6,
+            "x-term": "LV2_ATOM_TERMS#Event",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Float",
+            "title": "atom:Float",
+            "x-code": 7,
+            "x-term": "LV2_ATOM_TERMS#Float",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Int",
+            "title": "atom:Int",
+            "x-code": 8,
+            "x-term": "LV2_ATOM_TERMS#Int",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Literal",
+            "title": "atom:Literal",
+            "x-code": 9,
+            "x-term": "LV2_ATOM_TERMS#Literal",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Long",
+            "title": "atom:Long",
+            "x-code": 10,
+            "x-term": "LV2_ATOM_TERMS#Long",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Number",
+            "title": "atom:Number",
+            "x-code": 11,
+            "x-term": "LV2_ATOM_TERMS#Number",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Object",
+            "title": "atom:Object",
+            "x-code": 12,
+            "x-term": "LV2_ATOM_TERMS#Object",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Path",
+            "title": "atom:Path",
+            "x-code": 13,
+            "x-term": "LV2_ATOM_TERMS#Path",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Property",
+            "title": "atom:Property",
+            "x-code": 14,
+            "x-term": "LV2_ATOM_TERMS#Property",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Resource",
+            "title": "atom:Resource",
+            "x-code": 15,
+            "x-term": "LV2_ATOM_TERMS#Resource",
+            "x-dropped": {
+              "ruling": "LV2_ATOM_TERMS#Resource out-of-scope: LV2 deprecates the term (owl:deprecated)."
+            }
+          },
+          {
+            "const": "atom:Sequence",
+            "title": "atom:Sequence",
+            "x-code": 16,
+            "x-term": "LV2_ATOM_TERMS#Sequence",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Sound",
+            "title": "atom:Sound",
+            "x-code": 17,
+            "x-term": "LV2_ATOM_TERMS#Sound",
+            "x-extension": true
+          },
+          {
+            "const": "atom:String",
+            "title": "atom:String",
+            "x-code": 18,
+            "x-term": "LV2_ATOM_TERMS#String",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Tuple",
+            "title": "atom:Tuple",
+            "x-code": 19,
+            "x-term": "LV2_ATOM_TERMS#Tuple",
+            "x-extension": true
+          },
+          {
+            "const": "atom:URI",
+            "title": "atom:URI",
+            "x-code": 20,
+            "x-term": "LV2_ATOM_TERMS#URI",
+            "x-extension": true
+          },
+          {
+            "const": "atom:URID",
+            "title": "atom:URID",
+            "x-code": 21,
+            "x-term": "LV2_ATOM_TERMS#URID",
+            "x-extension": true
+          },
+          {
+            "const": "atom:Vector",
+            "title": "atom:Vector",
+            "x-code": 22,
+            "x-term": "LV2_ATOM_TERMS#Vector",
+            "x-extension": true
+          },
+          {
+            "const": "atom:atom.lv2",
+            "title": "atom:atom.lv2",
+            "x-code": 23,
+            "x-term": "LV2_ATOM_TERMS#atom.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "atom:atomTransfer",
+            "title": "atom:atomTransfer",
+            "x-code": 24,
+            "x-term": "LV2_ATOM_TERMS#atomTransfer",
+            "x-extension": true
+          },
+          {
+            "const": "atom:beatTime",
+            "title": "atom:beatTime",
+            "x-code": 25,
+            "x-term": "LV2_ATOM_TERMS#beatTime",
+            "x-extension": true
+          },
+          {
+            "const": "atom:bufferType",
+            "title": "atom:bufferType",
+            "x-code": 26,
+            "x-term": "LV2_ATOM_TERMS#bufferType",
+            "x-extension": true
+          },
+          {
+            "const": "atom:cType",
+            "title": "atom:cType",
+            "x-code": 27,
+            "x-term": "LV2_ATOM_TERMS#cType",
+            "x-extension": true
+          },
+          {
+            "const": "atom:childType",
+            "title": "atom:childType",
+            "x-code": 28,
+            "x-term": "LV2_ATOM_TERMS#childType",
+            "x-extension": true
+          },
+          {
+            "const": "atom:eventTransfer",
+            "title": "atom:eventTransfer",
+            "x-code": 29,
+            "x-term": "LV2_ATOM_TERMS#eventTransfer",
+            "x-extension": true
+          },
+          {
+            "const": "atom:frameTime",
+            "title": "atom:frameTime",
+            "x-code": 30,
+            "x-term": "LV2_ATOM_TERMS#frameTime",
+            "x-extension": true
+          },
+          {
+            "const": "atom:supports",
+            "title": "atom:supports",
+            "x-code": 31,
+            "x-term": "LV2_ATOM_TERMS#supports",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:boundedBlockLength",
+            "title": "bufsz:boundedBlockLength",
+            "x-code": 32,
+            "x-term": "LV2_BUF_SIZE_TERMS#boundedBlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:buf-size.lv2",
+            "title": "bufsz:buf-size.lv2",
+            "x-code": 33,
+            "x-term": "LV2_BUF_SIZE_TERMS#buf-size.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:coarseBlockLength",
+            "title": "bufsz:coarseBlockLength",
+            "x-code": 34,
+            "x-term": "LV2_BUF_SIZE_TERMS#coarseBlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:fixedBlockLength",
+            "title": "bufsz:fixedBlockLength",
+            "x-code": 35,
+            "x-term": "LV2_BUF_SIZE_TERMS#fixedBlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:maxBlockLength",
+            "title": "bufsz:maxBlockLength",
+            "x-code": 36,
+            "x-term": "LV2_BUF_SIZE_TERMS#maxBlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:minBlockLength",
+            "title": "bufsz:minBlockLength",
+            "x-code": 37,
+            "x-term": "LV2_BUF_SIZE_TERMS#minBlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:nominalBlockLength",
+            "title": "bufsz:nominalBlockLength",
+            "x-code": 38,
+            "x-term": "LV2_BUF_SIZE_TERMS#nominalBlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:powerOf2BlockLength",
+            "title": "bufsz:powerOf2BlockLength",
+            "x-code": 39,
+            "x-term": "LV2_BUF_SIZE_TERMS#powerOf2BlockLength",
+            "x-extension": true
+          },
+          {
+            "const": "bufsz:sequenceSize",
+            "title": "bufsz:sequenceSize",
+            "x-code": 40,
+            "x-term": "LV2_BUF_SIZE_TERMS#sequenceSize",
+            "x-extension": true
+          },
+          {
+            "const": "da:data-access.lv2",
+            "title": "da:data-access.lv2",
+            "x-code": 41,
+            "x-term": "LV2_DATA_ACCESS_TERMS#data-access.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "dman:DynManifest",
+            "title": "dman:DynManifest",
+            "x-code": 42,
+            "x-term": "LV2_DYNMANIFEST_TERMS#DynManifest",
+            "x-extension": true
+          },
+          {
+            "const": "dman:dynmanifest.lv2",
+            "title": "dman:dynmanifest.lv2",
+            "x-code": 43,
+            "x-term": "LV2_DYNMANIFEST_TERMS#dynmanifest.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "doap:license",
+            "title": "doap:license",
+            "x-code": 44,
+            "x-from": "http://usefulinc.com/ns/doap#license",
+            "x-extension": true
+          },
+          {
+            "const": "doap:maintainer",
+            "title": "doap:maintainer",
+            "x-code": 45,
+            "x-from": "http://usefulinc.com/ns/doap#maintainer",
+            "x-word": {
+              "word": "plugin.vendor",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "doap:name",
+            "title": "doap:name",
+            "x-code": 46,
+            "x-from": "http://usefulinc.com/ns/doap#name",
+            "x-word": {
+              "word": "plugin.name",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "ev:Event",
+            "title": "ev:Event",
+            "x-code": 47,
+            "x-term": "LV2_EVENT_TERMS#Event",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#Event out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:EventPort",
+            "title": "ev:EventPort",
+            "x-code": 48,
+            "x-term": "LV2_EVENT_TERMS#EventPort",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#EventPort out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:FrameStamp",
+            "title": "ev:FrameStamp",
+            "x-code": 49,
+            "x-term": "LV2_EVENT_TERMS#FrameStamp",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#FrameStamp out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:TimeStamp",
+            "title": "ev:TimeStamp",
+            "x-code": 50,
+            "x-term": "LV2_EVENT_TERMS#TimeStamp",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#TimeStamp out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:event.lv2",
+            "title": "ev:event.lv2",
+            "x-code": 51,
+            "x-term": "LV2_EVENT_TERMS#event.lv2",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#event.lv2 out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:generatesTimeStamp",
+            "title": "ev:generatesTimeStamp",
+            "x-code": 52,
+            "x-term": "LV2_EVENT_TERMS#generatesTimeStamp",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#generatesTimeStamp out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:generic",
+            "title": "ev:generic",
+            "x-code": 53,
+            "x-term": "LV2_EVENT_TERMS#generic",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#generic out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:inheritsEvent",
+            "title": "ev:inheritsEvent",
+            "x-code": 54,
+            "x-term": "LV2_EVENT_TERMS#inheritsEvent",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#inheritsEvent out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:inheritsTimeStamp",
+            "title": "ev:inheritsTimeStamp",
+            "x-code": 55,
+            "x-term": "LV2_EVENT_TERMS#inheritsTimeStamp",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#inheritsTimeStamp out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:supportsEvent",
+            "title": "ev:supportsEvent",
+            "x-code": 56,
+            "x-term": "LV2_EVENT_TERMS#supportsEvent",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#supportsEvent out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ev:supportsTimeStamp",
+            "title": "ev:supportsTimeStamp",
+            "x-code": 57,
+            "x-term": "LV2_EVENT_TERMS#supportsTimeStamp",
+            "x-dropped": {
+              "ruling": "LV2_EVENT_TERMS#supportsTimeStamp out-of-scope: LV2 deprecates the event extension (owl:deprecated on http://lv2plug.in/ns/ext/event); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "ia:instance-access.lv2",
+            "title": "ia:instance-access.lv2",
+            "x-code": 58,
+            "x-term": "LV2_INSTANCE_ACCESS_TERMS#instance-access.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "log:Entry",
+            "title": "log:Entry",
+            "x-code": 59,
+            "x-term": "LV2_LOG_TERMS#Entry",
+            "x-extension": true
+          },
+          {
+            "const": "log:Error",
+            "title": "log:Error",
+            "x-code": 60,
+            "x-term": "LV2_LOG_TERMS#Error",
+            "x-extension": true
+          },
+          {
+            "const": "log:Note",
+            "title": "log:Note",
+            "x-code": 61,
+            "x-term": "LV2_LOG_TERMS#Note",
+            "x-extension": true
+          },
+          {
+            "const": "log:Trace",
+            "title": "log:Trace",
+            "x-code": 62,
+            "x-term": "LV2_LOG_TERMS#Trace",
+            "x-extension": true
+          },
+          {
+            "const": "log:Warning",
+            "title": "log:Warning",
+            "x-code": 63,
+            "x-term": "LV2_LOG_TERMS#Warning",
+            "x-extension": true
+          },
+          {
+            "const": "log:log",
+            "title": "log:log",
+            "x-code": 64,
+            "x-term": "LV2_LOG_TERMS#log",
+            "x-extension": true
+          },
+          {
+            "const": "log:log.lv2",
+            "title": "log:log.lv2",
+            "x-code": 65,
+            "x-term": "LV2_LOG_TERMS#log.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:AllpassPlugin",
+            "title": "lv2:AllpassPlugin",
+            "x-code": 66,
+            "x-term": "LV2_CORE_TERMS#AllpassPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:AmplifierPlugin",
+            "title": "lv2:AmplifierPlugin",
+            "x-code": 67,
+            "x-term": "LV2_CORE_TERMS#AmplifierPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:AnalyserPlugin",
+            "title": "lv2:AnalyserPlugin",
+            "x-code": 68,
+            "x-term": "LV2_CORE_TERMS#AnalyserPlugin",
+            "x-word": {
+              "word": "plugin.features",
+              "transform": "lookup",
+              "values": {
+                "lv2:AnalyserPlugin": "analyzer"
+              }
+            }
+          },
+          {
+            "const": "lv2:AudioPort",
+            "title": "lv2:AudioPort",
+            "x-code": 69,
+            "x-term": "LV2_CORE_TERMS#AudioPort",
+            "x-word": {
+              "word": "ports[].kind",
+              "transform": "lookup",
+              "values": {
+                "lv2:AudioPort": "audio"
+              }
+            }
+          },
+          {
+            "const": "lv2:BandpassPlugin",
+            "title": "lv2:BandpassPlugin",
+            "x-code": 70,
+            "x-term": "LV2_CORE_TERMS#BandpassPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:CVPort",
+            "title": "lv2:CVPort",
+            "x-code": 71,
+            "x-term": "LV2_CORE_TERMS#CVPort",
+            "x-word": {
+              "word": "ports[].kind",
+              "transform": "lookup",
+              "values": {
+                "lv2:CVPort": "cv"
+              }
+            }
+          },
+          {
+            "const": "lv2:Channel",
+            "title": "lv2:Channel",
+            "x-code": 72,
+            "x-term": "LV2_CORE_TERMS#Channel",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ChorusPlugin",
+            "title": "lv2:ChorusPlugin",
+            "x-code": 73,
+            "x-term": "LV2_CORE_TERMS#ChorusPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:CombPlugin",
+            "title": "lv2:CombPlugin",
+            "x-code": 74,
+            "x-term": "LV2_CORE_TERMS#CombPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:CompressorPlugin",
+            "title": "lv2:CompressorPlugin",
+            "x-code": 75,
+            "x-term": "LV2_CORE_TERMS#CompressorPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ConstantPlugin",
+            "title": "lv2:ConstantPlugin",
+            "x-code": 76,
+            "x-term": "LV2_CORE_TERMS#ConstantPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ControlPort",
+            "title": "lv2:ControlPort",
+            "x-code": 77,
+            "x-term": "LV2_CORE_TERMS#ControlPort",
+            "x-word": {
+              "word": "controls[].kind",
+              "transform": "lookup",
+              "values": {
+                "lv2:ControlPort": "travel"
+              }
+            }
+          },
+          {
+            "const": "lv2:ConverterPlugin",
+            "title": "lv2:ConverterPlugin",
+            "x-code": 78,
+            "x-term": "LV2_CORE_TERMS#ConverterPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:DelayPlugin",
+            "title": "lv2:DelayPlugin",
+            "x-code": 79,
+            "x-term": "LV2_CORE_TERMS#DelayPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Designation",
+            "title": "lv2:Designation",
+            "x-code": 80,
+            "x-term": "LV2_CORE_TERMS#Designation",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:DistortionPlugin",
+            "title": "lv2:DistortionPlugin",
+            "x-code": 81,
+            "x-term": "LV2_CORE_TERMS#DistortionPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:DynamicsPlugin",
+            "title": "lv2:DynamicsPlugin",
+            "x-code": 82,
+            "x-term": "LV2_CORE_TERMS#DynamicsPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:EQPlugin",
+            "title": "lv2:EQPlugin",
+            "x-code": 83,
+            "x-term": "LV2_CORE_TERMS#EQPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:EnvelopePlugin",
+            "title": "lv2:EnvelopePlugin",
+            "x-code": 84,
+            "x-term": "LV2_CORE_TERMS#EnvelopePlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ExpanderPlugin",
+            "title": "lv2:ExpanderPlugin",
+            "x-code": 85,
+            "x-term": "LV2_CORE_TERMS#ExpanderPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ExtensionData",
+            "title": "lv2:ExtensionData",
+            "x-code": 86,
+            "x-term": "LV2_CORE_TERMS#ExtensionData",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Feature",
+            "title": "lv2:Feature",
+            "x-code": 87,
+            "x-term": "LV2_CORE_TERMS#Feature",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:FilterPlugin",
+            "title": "lv2:FilterPlugin",
+            "x-code": 88,
+            "x-term": "LV2_CORE_TERMS#FilterPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:FlangerPlugin",
+            "title": "lv2:FlangerPlugin",
+            "x-code": 89,
+            "x-term": "LV2_CORE_TERMS#FlangerPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:FunctionPlugin",
+            "title": "lv2:FunctionPlugin",
+            "x-code": 90,
+            "x-term": "LV2_CORE_TERMS#FunctionPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:GatePlugin",
+            "title": "lv2:GatePlugin",
+            "x-code": 91,
+            "x-term": "LV2_CORE_TERMS#GatePlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:GeneratorPlugin",
+            "title": "lv2:GeneratorPlugin",
+            "x-code": 92,
+            "x-term": "LV2_CORE_TERMS#GeneratorPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:HighpassPlugin",
+            "title": "lv2:HighpassPlugin",
+            "x-code": 93,
+            "x-term": "LV2_CORE_TERMS#HighpassPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:InputPort",
+            "title": "lv2:InputPort",
+            "x-code": 94,
+            "x-term": "LV2_CORE_TERMS#InputPort",
+            "x-word": {
+              "word": "ports[].direction",
+              "transform": "lookup",
+              "values": {
+                "lv2:InputPort": "in"
+              }
+            }
+          },
+          {
+            "const": "lv2:InstrumentPlugin",
+            "title": "lv2:InstrumentPlugin",
+            "x-code": 95,
+            "x-term": "LV2_CORE_TERMS#InstrumentPlugin",
+            "x-word": {
+              "word": "plugin.features",
+              "transform": "lookup",
+              "values": {
+                "lv2:InstrumentPlugin": "instrument"
+              }
+            }
+          },
+          {
+            "const": "lv2:LimiterPlugin",
+            "title": "lv2:LimiterPlugin",
+            "x-code": 96,
+            "x-term": "LV2_CORE_TERMS#LimiterPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:LowpassPlugin",
+            "title": "lv2:LowpassPlugin",
+            "x-code": 97,
+            "x-term": "LV2_CORE_TERMS#LowpassPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:MIDIPlugin",
+            "title": "lv2:MIDIPlugin",
+            "x-code": 98,
+            "x-term": "LV2_CORE_TERMS#MIDIPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Markdown",
+            "title": "lv2:Markdown",
+            "x-code": 99,
+            "x-term": "LV2_CORE_TERMS#Markdown",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:MixerPlugin",
+            "title": "lv2:MixerPlugin",
+            "x-code": 100,
+            "x-term": "LV2_CORE_TERMS#MixerPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ModulatorPlugin",
+            "title": "lv2:ModulatorPlugin",
+            "x-code": 101,
+            "x-term": "LV2_CORE_TERMS#ModulatorPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:MultiEQPlugin",
+            "title": "lv2:MultiEQPlugin",
+            "x-code": 102,
+            "x-term": "LV2_CORE_TERMS#MultiEQPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:OscillatorPlugin",
+            "title": "lv2:OscillatorPlugin",
+            "x-code": 103,
+            "x-term": "LV2_CORE_TERMS#OscillatorPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:OutputPort",
+            "title": "lv2:OutputPort",
+            "x-code": 104,
+            "x-term": "LV2_CORE_TERMS#OutputPort",
+            "x-word": {
+              "word": "ports[].direction",
+              "transform": "lookup",
+              "values": {
+                "lv2:OutputPort": "out"
+              }
+            }
+          },
+          {
+            "const": "lv2:ParaEQPlugin",
+            "title": "lv2:ParaEQPlugin",
+            "x-code": 105,
+            "x-term": "LV2_CORE_TERMS#ParaEQPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Parameter",
+            "title": "lv2:Parameter",
+            "x-code": 106,
+            "x-term": "LV2_CORE_TERMS#Parameter",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:PhaserPlugin",
+            "title": "lv2:PhaserPlugin",
+            "x-code": 107,
+            "x-term": "LV2_CORE_TERMS#PhaserPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:PitchPlugin",
+            "title": "lv2:PitchPlugin",
+            "x-code": 108,
+            "x-term": "LV2_CORE_TERMS#PitchPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Plugin",
+            "title": "lv2:Plugin",
+            "x-code": 109,
+            "x-term": "LV2_CORE_TERMS#Plugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:PluginBase",
+            "title": "lv2:PluginBase",
+            "x-code": 110,
+            "x-term": "LV2_CORE_TERMS#PluginBase",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Point",
+            "title": "lv2:Point",
+            "x-code": 111,
+            "x-term": "LV2_CORE_TERMS#Point",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Port",
+            "title": "lv2:Port",
+            "x-code": 112,
+            "x-term": "LV2_CORE_TERMS#Port",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:PortBase",
+            "title": "lv2:PortBase",
+            "x-code": 113,
+            "x-term": "LV2_CORE_TERMS#PortBase",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:PortProperty",
+            "title": "lv2:PortProperty",
+            "x-code": 114,
+            "x-term": "LV2_CORE_TERMS#PortProperty",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ReverbPlugin",
+            "title": "lv2:ReverbPlugin",
+            "x-code": 115,
+            "x-term": "LV2_CORE_TERMS#ReverbPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:ScalePoint",
+            "title": "lv2:ScalePoint",
+            "x-code": 116,
+            "x-term": "LV2_CORE_TERMS#ScalePoint",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:SimulatorPlugin",
+            "title": "lv2:SimulatorPlugin",
+            "x-code": 117,
+            "x-term": "LV2_CORE_TERMS#SimulatorPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:SpatialPlugin",
+            "title": "lv2:SpatialPlugin",
+            "x-code": 118,
+            "x-term": "LV2_CORE_TERMS#SpatialPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Specification",
+            "title": "lv2:Specification",
+            "x-code": 119,
+            "x-term": "LV2_CORE_TERMS#Specification",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:SpectralPlugin",
+            "title": "lv2:SpectralPlugin",
+            "x-code": 120,
+            "x-term": "LV2_CORE_TERMS#SpectralPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:Symbol",
+            "title": "lv2:Symbol",
+            "x-code": 121,
+            "x-term": "LV2_CORE_TERMS#Symbol",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:UtilityPlugin",
+            "title": "lv2:UtilityPlugin",
+            "x-code": 122,
+            "x-term": "LV2_CORE_TERMS#UtilityPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:WaveshaperPlugin",
+            "title": "lv2:WaveshaperPlugin",
+            "x-code": 123,
+            "x-term": "LV2_CORE_TERMS#WaveshaperPlugin",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:appliesTo",
+            "title": "lv2:appliesTo",
+            "x-code": 124,
+            "x-term": "LV2_CORE_TERMS#appliesTo",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:binary",
+            "title": "lv2:binary",
+            "x-code": 125,
+            "x-term": "LV2_CORE_TERMS#binary",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:connectionOptional",
+            "title": "lv2:connectionOptional",
+            "x-code": 126,
+            "x-term": "LV2_CORE_TERMS#connectionOptional",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:control",
+            "title": "lv2:control",
+            "x-code": 127,
+            "x-term": "LV2_CORE_TERMS#control",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:core.lv2",
+            "title": "lv2:core.lv2",
+            "x-code": 128,
+            "x-term": "LV2_CORE_TERMS#core.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:default",
+            "title": "lv2:default",
+            "x-code": 129,
+            "x-term": "LV2_CORE_TERMS#default",
+            "x-word": {
+              "word": "controls[].travel.default",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:designation",
+            "title": "lv2:designation",
+            "x-code": 130,
+            "x-term": "LV2_CORE_TERMS#designation",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:documentation",
+            "title": "lv2:documentation",
+            "x-code": 131,
+            "x-term": "LV2_CORE_TERMS#documentation",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:enabled",
+            "title": "lv2:enabled",
+            "x-code": 132,
+            "x-term": "LV2_CORE_TERMS#enabled",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "lv2:enumeration",
+            "title": "lv2:enumeration",
+            "x-code": 133,
+            "x-term": "LV2_CORE_TERMS#enumeration",
+            "x-word": {
+              "word": "controls[].kind",
+              "transform": "lookup",
+              "values": {
+                "lv2:enumeration": "choice"
+              }
+            }
+          },
+          {
+            "const": "lv2:extensionData",
+            "title": "lv2:extensionData",
+            "x-code": 134,
+            "x-term": "LV2_CORE_TERMS#extensionData",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:freeWheeling",
+            "title": "lv2:freeWheeling",
+            "x-code": 135,
+            "x-term": "LV2_CORE_TERMS#freeWheeling",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:hardRTCapable",
+            "title": "lv2:hardRTCapable",
+            "x-code": 136,
+            "x-term": "LV2_CORE_TERMS#hardRTCapable",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:inPlaceBroken",
+            "title": "lv2:inPlaceBroken",
+            "x-code": 137,
+            "x-term": "LV2_CORE_TERMS#inPlaceBroken",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:index",
+            "title": "lv2:index",
+            "x-code": 138,
+            "x-term": "LV2_CORE_TERMS#index",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:integer",
+            "title": "lv2:integer",
+            "x-code": 139,
+            "x-term": "LV2_CORE_TERMS#integer",
+            "x-word": {
+              "word": "controls[].travel.scale",
+              "transform": "lookup",
+              "values": {
+                "lv2:integer": "stepped"
+              }
+            }
+          },
+          {
+            "const": "lv2:isLive",
+            "title": "lv2:isLive",
+            "x-code": 140,
+            "x-term": "LV2_CORE_TERMS#isLive",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:isSideChain",
+            "title": "lv2:isSideChain",
+            "x-code": 141,
+            "x-term": "LV2_CORE_TERMS#isSideChain",
+            "x-word": {
+              "word": "ports[].role",
+              "transform": "lookup",
+              "values": {
+                "lv2:isSideChain": "sidechain"
+              }
+            }
+          },
+          {
+            "const": "lv2:latency",
+            "title": "lv2:latency",
+            "x-code": 142,
+            "x-term": "LV2_CORE_TERMS#latency",
+            "x-word": {
+              "word": "latency.reports",
+              "transform": "lookup",
+              "values": {
+                "lv2:latency": true
+              }
+            }
+          },
+          {
+            "const": "lv2:maximum",
+            "title": "lv2:maximum",
+            "x-code": 143,
+            "x-term": "LV2_CORE_TERMS#maximum",
+            "x-word": {
+              "word": "controls[].travel.max",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:microVersion",
+            "title": "lv2:microVersion",
+            "x-code": 144,
+            "x-term": "LV2_CORE_TERMS#microVersion",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:minimum",
+            "title": "lv2:minimum",
+            "x-code": 145,
+            "x-term": "LV2_CORE_TERMS#minimum",
+            "x-word": {
+              "word": "controls[].travel.min",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:minorVersion",
+            "title": "lv2:minorVersion",
+            "x-code": 146,
+            "x-term": "LV2_CORE_TERMS#minorVersion",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:name",
+            "title": "lv2:name",
+            "x-code": 147,
+            "x-term": "LV2_CORE_TERMS#name",
+            "x-word": {
+              "word": "controls[].name",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:optionalFeature",
+            "title": "lv2:optionalFeature",
+            "x-code": 148,
+            "x-term": "LV2_CORE_TERMS#optionalFeature",
+            "x-word": {
+              "word": "needs.extensions.optional",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:port",
+            "title": "lv2:port",
+            "x-code": 149,
+            "x-term": "LV2_CORE_TERMS#port",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:portProperty",
+            "title": "lv2:portProperty",
+            "x-code": 150,
+            "x-term": "LV2_CORE_TERMS#portProperty",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:project",
+            "title": "lv2:project",
+            "x-code": 151,
+            "x-term": "LV2_CORE_TERMS#project",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:prototype",
+            "title": "lv2:prototype",
+            "x-code": 152,
+            "x-term": "LV2_CORE_TERMS#prototype",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:reportsLatency",
+            "title": "lv2:reportsLatency",
+            "x-code": 153,
+            "x-term": "LV2_CORE_TERMS#reportsLatency",
+            "x-word": {
+              "word": "latency.reports",
+              "transform": "lookup",
+              "values": {
+                "lv2:reportsLatency": true
+              }
+            }
+          },
+          {
+            "const": "lv2:requiredFeature",
+            "title": "lv2:requiredFeature",
+            "x-code": 154,
+            "x-term": "LV2_CORE_TERMS#requiredFeature",
+            "x-word": {
+              "word": "needs.extensions.required",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:sampleRate",
+            "title": "lv2:sampleRate",
+            "x-code": 155,
+            "x-term": "LV2_CORE_TERMS#sampleRate",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:scalePoint",
+            "title": "lv2:scalePoint",
+            "x-code": 156,
+            "x-term": "LV2_CORE_TERMS#scalePoint",
+            "x-word": {
+              "word": "controls[].labels",
+              "transform": "scale-points"
+            }
+          },
+          {
+            "const": "lv2:shortName",
+            "title": "lv2:shortName",
+            "x-code": 157,
+            "x-term": "LV2_CORE_TERMS#shortName",
+            "x-extension": true
+          },
+          {
+            "const": "lv2:symbol",
+            "title": "lv2:symbol",
+            "x-code": 158,
+            "x-term": "LV2_CORE_TERMS#symbol",
+            "x-word": {
+              "word": "controls[].id",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "lv2:toggled",
+            "title": "lv2:toggled",
+            "x-code": 159,
+            "x-term": "LV2_CORE_TERMS#toggled",
+            "x-word": {
+              "word": "controls[].kind",
+              "transform": "lookup",
+              "values": {
+                "lv2:toggled": "toggle"
+              }
+            }
+          },
+          {
+            "const": "midi:ActiveSense",
+            "title": "midi:ActiveSense",
+            "x-code": 160,
+            "x-term": "LV2_MIDI_TERMS#ActiveSense",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Aftertouch",
+            "title": "midi:Aftertouch",
+            "x-code": 161,
+            "x-term": "LV2_MIDI_TERMS#Aftertouch",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Bender",
+            "title": "midi:Bender",
+            "x-code": 162,
+            "x-term": "LV2_MIDI_TERMS#Bender",
+            "x-extension": true
+          },
+          {
+            "const": "midi:ChannelPressure",
+            "title": "midi:ChannelPressure",
+            "x-code": 163,
+            "x-term": "LV2_MIDI_TERMS#ChannelPressure",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Chunk",
+            "title": "midi:Chunk",
+            "x-code": 164,
+            "x-term": "LV2_MIDI_TERMS#Chunk",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Clock",
+            "title": "midi:Clock",
+            "x-code": 165,
+            "x-term": "LV2_MIDI_TERMS#Clock",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Continue",
+            "title": "midi:Continue",
+            "x-code": 166,
+            "x-term": "LV2_MIDI_TERMS#Continue",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Controller",
+            "title": "midi:Controller",
+            "x-code": 167,
+            "x-term": "LV2_MIDI_TERMS#Controller",
+            "x-extension": true
+          },
+          {
+            "const": "midi:HexByte",
+            "title": "midi:HexByte",
+            "x-code": 168,
+            "x-term": "LV2_MIDI_TERMS#HexByte",
+            "x-extension": true
+          },
+          {
+            "const": "midi:MidiEvent",
+            "title": "midi:MidiEvent",
+            "x-code": 169,
+            "x-term": "LV2_MIDI_TERMS#MidiEvent",
+            "x-word": {
+              "word": "ports[].kind",
+              "transform": "lookup",
+              "values": {
+                "midi:MidiEvent": "midi"
+              }
+            }
+          },
+          {
+            "const": "midi:NoteOff",
+            "title": "midi:NoteOff",
+            "x-code": 170,
+            "x-term": "LV2_MIDI_TERMS#NoteOff",
+            "x-extension": true
+          },
+          {
+            "const": "midi:NoteOn",
+            "title": "midi:NoteOn",
+            "x-code": 171,
+            "x-term": "LV2_MIDI_TERMS#NoteOn",
+            "x-extension": true
+          },
+          {
+            "const": "midi:ProgramChange",
+            "title": "midi:ProgramChange",
+            "x-code": 172,
+            "x-term": "LV2_MIDI_TERMS#ProgramChange",
+            "x-extension": true
+          },
+          {
+            "const": "midi:QuarterFrame",
+            "title": "midi:QuarterFrame",
+            "x-code": 173,
+            "x-term": "LV2_MIDI_TERMS#QuarterFrame",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Reset",
+            "title": "midi:Reset",
+            "x-code": 174,
+            "x-term": "LV2_MIDI_TERMS#Reset",
+            "x-extension": true
+          },
+          {
+            "const": "midi:SongPosition",
+            "title": "midi:SongPosition",
+            "x-code": 175,
+            "x-term": "LV2_MIDI_TERMS#SongPosition",
+            "x-extension": true
+          },
+          {
+            "const": "midi:SongSelect",
+            "title": "midi:SongSelect",
+            "x-code": 176,
+            "x-term": "LV2_MIDI_TERMS#SongSelect",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Start",
+            "title": "midi:Start",
+            "x-code": 177,
+            "x-term": "LV2_MIDI_TERMS#Start",
+            "x-extension": true
+          },
+          {
+            "const": "midi:Stop",
+            "title": "midi:Stop",
+            "x-code": 178,
+            "x-term": "LV2_MIDI_TERMS#Stop",
+            "x-extension": true
+          },
+          {
+            "const": "midi:SystemCommon",
+            "title": "midi:SystemCommon",
+            "x-code": 179,
+            "x-term": "LV2_MIDI_TERMS#SystemCommon",
+            "x-extension": true
+          },
+          {
+            "const": "midi:SystemExclusive",
+            "title": "midi:SystemExclusive",
+            "x-code": 180,
+            "x-term": "LV2_MIDI_TERMS#SystemExclusive",
+            "x-extension": true
+          },
+          {
+            "const": "midi:SystemMessage",
+            "title": "midi:SystemMessage",
+            "x-code": 181,
+            "x-term": "LV2_MIDI_TERMS#SystemMessage",
+            "x-extension": true
+          },
+          {
+            "const": "midi:SystemRealtime",
+            "title": "midi:SystemRealtime",
+            "x-code": 182,
+            "x-term": "LV2_MIDI_TERMS#SystemRealtime",
+            "x-extension": true
+          },
+          {
+            "const": "midi:TuneRequest",
+            "title": "midi:TuneRequest",
+            "x-code": 183,
+            "x-term": "LV2_MIDI_TERMS#TuneRequest",
+            "x-extension": true
+          },
+          {
+            "const": "midi:VoiceMessage",
+            "title": "midi:VoiceMessage",
+            "x-code": 184,
+            "x-term": "LV2_MIDI_TERMS#VoiceMessage",
+            "x-extension": true
+          },
+          {
+            "const": "midi:benderValue",
+            "title": "midi:benderValue",
+            "x-code": 185,
+            "x-term": "LV2_MIDI_TERMS#benderValue",
+            "x-extension": true
+          },
+          {
+            "const": "midi:binding",
+            "title": "midi:binding",
+            "x-code": 186,
+            "x-term": "LV2_MIDI_TERMS#binding",
+            "x-extension": true
+          },
+          {
+            "const": "midi:byteNumber",
+            "title": "midi:byteNumber",
+            "x-code": 187,
+            "x-term": "LV2_MIDI_TERMS#byteNumber",
+            "x-extension": true
+          },
+          {
+            "const": "midi:channel",
+            "title": "midi:channel",
+            "x-code": 188,
+            "x-term": "LV2_MIDI_TERMS#channel",
+            "x-extension": true
+          },
+          {
+            "const": "midi:chunk",
+            "title": "midi:chunk",
+            "x-code": 189,
+            "x-term": "LV2_MIDI_TERMS#chunk",
+            "x-extension": true
+          },
+          {
+            "const": "midi:controllerNumber",
+            "title": "midi:controllerNumber",
+            "x-code": 190,
+            "x-term": "LV2_MIDI_TERMS#controllerNumber",
+            "x-extension": true
+          },
+          {
+            "const": "midi:controllerValue",
+            "title": "midi:controllerValue",
+            "x-code": 191,
+            "x-term": "LV2_MIDI_TERMS#controllerValue",
+            "x-extension": true
+          },
+          {
+            "const": "midi:midi.lv2",
+            "title": "midi:midi.lv2",
+            "x-code": 192,
+            "x-term": "LV2_MIDI_TERMS#midi.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "midi:noteNumber",
+            "title": "midi:noteNumber",
+            "x-code": 193,
+            "x-term": "LV2_MIDI_TERMS#noteNumber",
+            "x-extension": true
+          },
+          {
+            "const": "midi:pressure",
+            "title": "midi:pressure",
+            "x-code": 194,
+            "x-term": "LV2_MIDI_TERMS#pressure",
+            "x-extension": true
+          },
+          {
+            "const": "midi:programNumber",
+            "title": "midi:programNumber",
+            "x-code": 195,
+            "x-term": "LV2_MIDI_TERMS#programNumber",
+            "x-extension": true
+          },
+          {
+            "const": "midi:property",
+            "title": "midi:property",
+            "x-code": 196,
+            "x-term": "LV2_MIDI_TERMS#property",
+            "x-extension": true
+          },
+          {
+            "const": "midi:songNumber",
+            "title": "midi:songNumber",
+            "x-code": 197,
+            "x-term": "LV2_MIDI_TERMS#songNumber",
+            "x-extension": true
+          },
+          {
+            "const": "midi:songPosition",
+            "title": "midi:songPosition",
+            "x-code": 198,
+            "x-term": "LV2_MIDI_TERMS#songPosition",
+            "x-extension": true
+          },
+          {
+            "const": "midi:status",
+            "title": "midi:status",
+            "x-code": 199,
+            "x-term": "LV2_MIDI_TERMS#status",
+            "x-extension": true
+          },
+          {
+            "const": "midi:statusMask",
+            "title": "midi:statusMask",
+            "x-code": 200,
+            "x-term": "LV2_MIDI_TERMS#statusMask",
+            "x-extension": true
+          },
+          {
+            "const": "midi:velocity",
+            "title": "midi:velocity",
+            "x-code": 201,
+            "x-term": "LV2_MIDI_TERMS#velocity",
+            "x-extension": true
+          },
+          {
+            "const": "morph:AutoMorphPort",
+            "title": "morph:AutoMorphPort",
+            "x-code": 202,
+            "x-term": "LV2_MORPH_TERMS#AutoMorphPort",
+            "x-extension": true
+          },
+          {
+            "const": "morph:MorphPort",
+            "title": "morph:MorphPort",
+            "x-code": 203,
+            "x-term": "LV2_MORPH_TERMS#MorphPort",
+            "x-extension": true
+          },
+          {
+            "const": "morph:currentType",
+            "title": "morph:currentType",
+            "x-code": 204,
+            "x-term": "LV2_MORPH_TERMS#currentType",
+            "x-extension": true
+          },
+          {
+            "const": "morph:morph.lv2",
+            "title": "morph:morph.lv2",
+            "x-code": 205,
+            "x-term": "LV2_MORPH_TERMS#morph.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "morph:supportsType",
+            "title": "morph:supportsType",
+            "x-code": 206,
+            "x-term": "LV2_MORPH_TERMS#supportsType",
+            "x-extension": true
+          },
+          {
+            "const": "opts:Option",
+            "title": "opts:Option",
+            "x-code": 207,
+            "x-term": "LV2_OPTIONS_TERMS#Option",
+            "x-extension": true
+          },
+          {
+            "const": "opts:interface",
+            "title": "opts:interface",
+            "x-code": 208,
+            "x-term": "LV2_OPTIONS_TERMS#interface",
+            "x-extension": true
+          },
+          {
+            "const": "opts:options",
+            "title": "opts:options",
+            "x-code": 209,
+            "x-term": "LV2_OPTIONS_TERMS#options",
+            "x-extension": true
+          },
+          {
+            "const": "opts:options.lv2",
+            "title": "opts:options.lv2",
+            "x-code": 210,
+            "x-term": "LV2_OPTIONS_TERMS#options.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "opts:requiredOption",
+            "title": "opts:requiredOption",
+            "x-code": 211,
+            "x-term": "LV2_OPTIONS_TERMS#requiredOption",
+            "x-extension": true
+          },
+          {
+            "const": "opts:supportedOption",
+            "title": "opts:supportedOption",
+            "x-code": 212,
+            "x-term": "LV2_OPTIONS_TERMS#supportedOption",
+            "x-extension": true
+          },
+          {
+            "const": "param:CompressorControls",
+            "title": "param:CompressorControls",
+            "x-code": 213,
+            "x-term": "LV2_PARAMETERS_TERMS#CompressorControls",
+            "x-extension": true
+          },
+          {
+            "const": "param:ControlGroup",
+            "title": "param:ControlGroup",
+            "x-code": 214,
+            "x-term": "LV2_PARAMETERS_TERMS#ControlGroup",
+            "x-extension": true
+          },
+          {
+            "const": "param:EnvelopeControls",
+            "title": "param:EnvelopeControls",
+            "x-code": 215,
+            "x-term": "LV2_PARAMETERS_TERMS#EnvelopeControls",
+            "x-extension": true
+          },
+          {
+            "const": "param:FilterControls",
+            "title": "param:FilterControls",
+            "x-code": 216,
+            "x-term": "LV2_PARAMETERS_TERMS#FilterControls",
+            "x-extension": true
+          },
+          {
+            "const": "param:OscillatorControls",
+            "title": "param:OscillatorControls",
+            "x-code": 217,
+            "x-term": "LV2_PARAMETERS_TERMS#OscillatorControls",
+            "x-extension": true
+          },
+          {
+            "const": "param:amplitude",
+            "title": "param:amplitude",
+            "x-code": 218,
+            "x-term": "LV2_PARAMETERS_TERMS#amplitude",
+            "x-extension": true
+          },
+          {
+            "const": "param:attack",
+            "title": "param:attack",
+            "x-code": 219,
+            "x-term": "LV2_PARAMETERS_TERMS#attack",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:bypass",
+            "title": "param:bypass",
+            "x-code": 220,
+            "x-term": "LV2_PARAMETERS_TERMS#bypass",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:cutoffFrequency",
+            "title": "param:cutoffFrequency",
+            "x-code": 221,
+            "x-term": "LV2_PARAMETERS_TERMS#cutoffFrequency",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:decay",
+            "title": "param:decay",
+            "x-code": 222,
+            "x-term": "LV2_PARAMETERS_TERMS#decay",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:delay",
+            "title": "param:delay",
+            "x-code": 223,
+            "x-term": "LV2_PARAMETERS_TERMS#delay",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:dryLevel",
+            "title": "param:dryLevel",
+            "x-code": 224,
+            "x-term": "LV2_PARAMETERS_TERMS#dryLevel",
+            "x-extension": true
+          },
+          {
+            "const": "param:frequency",
+            "title": "param:frequency",
+            "x-code": 225,
+            "x-term": "LV2_PARAMETERS_TERMS#frequency",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:gain",
+            "title": "param:gain",
+            "x-code": 226,
+            "x-term": "LV2_PARAMETERS_TERMS#gain",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:hold",
+            "title": "param:hold",
+            "x-code": 227,
+            "x-term": "LV2_PARAMETERS_TERMS#hold",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:parameters.lv2",
+            "title": "param:parameters.lv2",
+            "x-code": 228,
+            "x-term": "LV2_PARAMETERS_TERMS#parameters.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "param:pulseWidth",
+            "title": "param:pulseWidth",
+            "x-code": 229,
+            "x-term": "LV2_PARAMETERS_TERMS#pulseWidth",
+            "x-extension": true
+          },
+          {
+            "const": "param:ratio",
+            "title": "param:ratio",
+            "x-code": 230,
+            "x-term": "LV2_PARAMETERS_TERMS#ratio",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:release",
+            "title": "param:release",
+            "x-code": 231,
+            "x-term": "LV2_PARAMETERS_TERMS#release",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:resonance",
+            "title": "param:resonance",
+            "x-code": 232,
+            "x-term": "LV2_PARAMETERS_TERMS#resonance",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:sampleRate",
+            "title": "param:sampleRate",
+            "x-code": 233,
+            "x-term": "LV2_PARAMETERS_TERMS#sampleRate",
+            "x-extension": true
+          },
+          {
+            "const": "param:sustain",
+            "title": "param:sustain",
+            "x-code": 234,
+            "x-term": "LV2_PARAMETERS_TERMS#sustain",
+            "x-extension": true
+          },
+          {
+            "const": "param:threshold",
+            "title": "param:threshold",
+            "x-code": 235,
+            "x-term": "LV2_PARAMETERS_TERMS#threshold",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:waveform",
+            "title": "param:waveform",
+            "x-code": 236,
+            "x-term": "LV2_PARAMETERS_TERMS#waveform",
+            "x-extension": true
+          },
+          {
+            "const": "param:wetDryRatio",
+            "title": "param:wetDryRatio",
+            "x-code": 237,
+            "x-term": "LV2_PARAMETERS_TERMS#wetDryRatio",
+            "x-word": {
+              "word": "controls[].meaning",
+              "transform": "designation-meaning"
+            }
+          },
+          {
+            "const": "param:wetLevel",
+            "title": "param:wetLevel",
+            "x-code": 238,
+            "x-term": "LV2_PARAMETERS_TERMS#wetLevel",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Ack",
+            "title": "patch:Ack",
+            "x-code": 239,
+            "x-term": "LV2_PATCH_TERMS#Ack",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Copy",
+            "title": "patch:Copy",
+            "x-code": 240,
+            "x-term": "LV2_PATCH_TERMS#Copy",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Delete",
+            "title": "patch:Delete",
+            "x-code": 241,
+            "x-term": "LV2_PATCH_TERMS#Delete",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Error",
+            "title": "patch:Error",
+            "x-code": 242,
+            "x-term": "LV2_PATCH_TERMS#Error",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Get",
+            "title": "patch:Get",
+            "x-code": 243,
+            "x-term": "LV2_PATCH_TERMS#Get",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Insert",
+            "title": "patch:Insert",
+            "x-code": 244,
+            "x-term": "LV2_PATCH_TERMS#Insert",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Message",
+            "title": "patch:Message",
+            "x-code": 245,
+            "x-term": "LV2_PATCH_TERMS#Message",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Move",
+            "title": "patch:Move",
+            "x-code": 246,
+            "x-term": "LV2_PATCH_TERMS#Move",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Patch",
+            "title": "patch:Patch",
+            "x-code": 247,
+            "x-term": "LV2_PATCH_TERMS#Patch",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Put",
+            "title": "patch:Put",
+            "x-code": 248,
+            "x-term": "LV2_PATCH_TERMS#Put",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Request",
+            "title": "patch:Request",
+            "x-code": 249,
+            "x-term": "LV2_PATCH_TERMS#Request",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Response",
+            "title": "patch:Response",
+            "x-code": 250,
+            "x-term": "LV2_PATCH_TERMS#Response",
+            "x-extension": true
+          },
+          {
+            "const": "patch:Set",
+            "title": "patch:Set",
+            "x-code": 251,
+            "x-term": "LV2_PATCH_TERMS#Set",
+            "x-extension": true
+          },
+          {
+            "const": "patch:accept",
+            "title": "patch:accept",
+            "x-code": 252,
+            "x-term": "LV2_PATCH_TERMS#accept",
+            "x-extension": true
+          },
+          {
+            "const": "patch:add",
+            "title": "patch:add",
+            "x-code": 253,
+            "x-term": "LV2_PATCH_TERMS#add",
+            "x-extension": true
+          },
+          {
+            "const": "patch:body",
+            "title": "patch:body",
+            "x-code": 254,
+            "x-term": "LV2_PATCH_TERMS#body",
+            "x-extension": true
+          },
+          {
+            "const": "patch:context",
+            "title": "patch:context",
+            "x-code": 255,
+            "x-term": "LV2_PATCH_TERMS#context",
+            "x-extension": true
+          },
+          {
+            "const": "patch:destination",
+            "title": "patch:destination",
+            "x-code": 256,
+            "x-term": "LV2_PATCH_TERMS#destination",
+            "x-extension": true
+          },
+          {
+            "const": "patch:patch.lv2",
+            "title": "patch:patch.lv2",
+            "x-code": 257,
+            "x-term": "LV2_PATCH_TERMS#patch.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "patch:property",
+            "title": "patch:property",
+            "x-code": 258,
+            "x-term": "LV2_PATCH_TERMS#property",
+            "x-extension": true
+          },
+          {
+            "const": "patch:readable",
+            "title": "patch:readable",
+            "x-code": 259,
+            "x-term": "LV2_PATCH_TERMS#readable",
+            "x-extension": true
+          },
+          {
+            "const": "patch:remove",
+            "title": "patch:remove",
+            "x-code": 260,
+            "x-term": "LV2_PATCH_TERMS#remove",
+            "x-extension": true
+          },
+          {
+            "const": "patch:request",
+            "title": "patch:request",
+            "x-code": 261,
+            "x-term": "LV2_PATCH_TERMS#request",
+            "x-extension": true
+          },
+          {
+            "const": "patch:sequenceNumber",
+            "title": "patch:sequenceNumber",
+            "x-code": 262,
+            "x-term": "LV2_PATCH_TERMS#sequenceNumber",
+            "x-extension": true
+          },
+          {
+            "const": "patch:subject",
+            "title": "patch:subject",
+            "x-code": 263,
+            "x-term": "LV2_PATCH_TERMS#subject",
+            "x-extension": true
+          },
+          {
+            "const": "patch:value",
+            "title": "patch:value",
+            "x-code": 264,
+            "x-term": "LV2_PATCH_TERMS#value",
+            "x-extension": true
+          },
+          {
+            "const": "patch:wildcard",
+            "title": "patch:wildcard",
+            "x-code": 265,
+            "x-term": "LV2_PATCH_TERMS#wildcard",
+            "x-extension": true
+          },
+          {
+            "const": "patch:writable",
+            "title": "patch:writable",
+            "x-code": 266,
+            "x-term": "LV2_PATCH_TERMS#writable",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN0",
+            "title": "pg:ACN0",
+            "x-code": 267,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN0",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN1",
+            "title": "pg:ACN1",
+            "x-code": 268,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN1",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN10",
+            "title": "pg:ACN10",
+            "x-code": 269,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN10",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN11",
+            "title": "pg:ACN11",
+            "x-code": 270,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN11",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN12",
+            "title": "pg:ACN12",
+            "x-code": 271,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN12",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN13",
+            "title": "pg:ACN13",
+            "x-code": 272,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN13",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN14",
+            "title": "pg:ACN14",
+            "x-code": 273,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN14",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN15",
+            "title": "pg:ACN15",
+            "x-code": 274,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN15",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN2",
+            "title": "pg:ACN2",
+            "x-code": 275,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN2",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN3",
+            "title": "pg:ACN3",
+            "x-code": 276,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN3",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN4",
+            "title": "pg:ACN4",
+            "x-code": 277,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN4",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN5",
+            "title": "pg:ACN5",
+            "x-code": 278,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN5",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN6",
+            "title": "pg:ACN6",
+            "x-code": 279,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN6",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN7",
+            "title": "pg:ACN7",
+            "x-code": 280,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN7",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN8",
+            "title": "pg:ACN8",
+            "x-code": 281,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN8",
+            "x-extension": true
+          },
+          {
+            "const": "pg:ACN9",
+            "title": "pg:ACN9",
+            "x-code": 282,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ACN9",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH1P0Group",
+            "title": "pg:AmbisonicBH1P0Group",
+            "x-code": 283,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH1P0Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH1P1Group",
+            "title": "pg:AmbisonicBH1P1Group",
+            "x-code": 284,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH1P1Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH2P0Group",
+            "title": "pg:AmbisonicBH2P0Group",
+            "x-code": 285,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH2P0Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH2P1Group",
+            "title": "pg:AmbisonicBH2P1Group",
+            "x-code": 286,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH2P1Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH2P2Group",
+            "title": "pg:AmbisonicBH2P2Group",
+            "x-code": 287,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH2P2Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH3P0Group",
+            "title": "pg:AmbisonicBH3P0Group",
+            "x-code": 288,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH3P0Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH3P1Group",
+            "title": "pg:AmbisonicBH3P1Group",
+            "x-code": 289,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH3P1Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH3P2Group",
+            "title": "pg:AmbisonicBH3P2Group",
+            "x-code": 290,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH3P2Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicBH3P3Group",
+            "title": "pg:AmbisonicBH3P3Group",
+            "x-code": 291,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicBH3P3Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:AmbisonicGroup",
+            "title": "pg:AmbisonicGroup",
+            "x-code": 292,
+            "x-term": "LV2_PORT_GROUPS_TERMS#AmbisonicGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:DiscreteGroup",
+            "title": "pg:DiscreteGroup",
+            "x-code": 293,
+            "x-term": "LV2_PORT_GROUPS_TERMS#DiscreteGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:Element",
+            "title": "pg:Element",
+            "x-code": 294,
+            "x-term": "LV2_PORT_GROUPS_TERMS#Element",
+            "x-extension": true
+          },
+          {
+            "const": "pg:FivePointOneGroup",
+            "title": "pg:FivePointOneGroup",
+            "x-code": 295,
+            "x-term": "LV2_PORT_GROUPS_TERMS#FivePointOneGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:FivePointZeroGroup",
+            "title": "pg:FivePointZeroGroup",
+            "x-code": 296,
+            "x-term": "LV2_PORT_GROUPS_TERMS#FivePointZeroGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:FourPointZeroGroup",
+            "title": "pg:FourPointZeroGroup",
+            "x-code": 297,
+            "x-term": "LV2_PORT_GROUPS_TERMS#FourPointZeroGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:Group",
+            "title": "pg:Group",
+            "x-code": 298,
+            "x-term": "LV2_PORT_GROUPS_TERMS#Group",
+            "x-extension": true
+          },
+          {
+            "const": "pg:InputGroup",
+            "title": "pg:InputGroup",
+            "x-code": 299,
+            "x-term": "LV2_PORT_GROUPS_TERMS#InputGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:MidSideGroup",
+            "title": "pg:MidSideGroup",
+            "x-code": 300,
+            "x-term": "LV2_PORT_GROUPS_TERMS#MidSideGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:MonoGroup",
+            "title": "pg:MonoGroup",
+            "x-code": 301,
+            "x-term": "LV2_PORT_GROUPS_TERMS#MonoGroup",
+            "x-word": {
+              "word": "ports[].layout",
+              "transform": "lookup",
+              "values": {
+                "pg:MonoGroup": "mono"
+              }
+            }
+          },
+          {
+            "const": "pg:OutputGroup",
+            "title": "pg:OutputGroup",
+            "x-code": 302,
+            "x-term": "LV2_PORT_GROUPS_TERMS#OutputGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:SevenPointOneGroup",
+            "title": "pg:SevenPointOneGroup",
+            "x-code": 303,
+            "x-term": "LV2_PORT_GROUPS_TERMS#SevenPointOneGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:SevenPointOneWideGroup",
+            "title": "pg:SevenPointOneWideGroup",
+            "x-code": 304,
+            "x-term": "LV2_PORT_GROUPS_TERMS#SevenPointOneWideGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:SixPointOneGroup",
+            "title": "pg:SixPointOneGroup",
+            "x-code": 305,
+            "x-term": "LV2_PORT_GROUPS_TERMS#SixPointOneGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:StereoGroup",
+            "title": "pg:StereoGroup",
+            "x-code": 306,
+            "x-term": "LV2_PORT_GROUPS_TERMS#StereoGroup",
+            "x-word": {
+              "word": "ports[].layout",
+              "transform": "lookup",
+              "values": {
+                "pg:StereoGroup": "stereo"
+              }
+            }
+          },
+          {
+            "const": "pg:ThreePointZeroGroup",
+            "title": "pg:ThreePointZeroGroup",
+            "x-code": 307,
+            "x-term": "LV2_PORT_GROUPS_TERMS#ThreePointZeroGroup",
+            "x-extension": true
+          },
+          {
+            "const": "pg:center",
+            "title": "pg:center",
+            "x-code": 308,
+            "x-term": "LV2_PORT_GROUPS_TERMS#center",
+            "x-extension": true
+          },
+          {
+            "const": "pg:centerLeft",
+            "title": "pg:centerLeft",
+            "x-code": 309,
+            "x-term": "LV2_PORT_GROUPS_TERMS#centerLeft",
+            "x-extension": true
+          },
+          {
+            "const": "pg:centerRight",
+            "title": "pg:centerRight",
+            "x-code": 310,
+            "x-term": "LV2_PORT_GROUPS_TERMS#centerRight",
+            "x-extension": true
+          },
+          {
+            "const": "pg:element",
+            "title": "pg:element",
+            "x-code": 311,
+            "x-term": "LV2_PORT_GROUPS_TERMS#element",
+            "x-extension": true
+          },
+          {
+            "const": "pg:group",
+            "title": "pg:group",
+            "x-code": 312,
+            "x-term": "LV2_PORT_GROUPS_TERMS#group",
+            "x-word": {
+              "word": "controls[].group",
+              "transform": "port-group"
+            }
+          },
+          {
+            "const": "pg:harmonicDegree",
+            "title": "pg:harmonicDegree",
+            "x-code": 313,
+            "x-term": "LV2_PORT_GROUPS_TERMS#harmonicDegree",
+            "x-extension": true
+          },
+          {
+            "const": "pg:harmonicIndex",
+            "title": "pg:harmonicIndex",
+            "x-code": 314,
+            "x-term": "LV2_PORT_GROUPS_TERMS#harmonicIndex",
+            "x-extension": true
+          },
+          {
+            "const": "pg:left",
+            "title": "pg:left",
+            "x-code": 315,
+            "x-term": "LV2_PORT_GROUPS_TERMS#left",
+            "x-extension": true
+          },
+          {
+            "const": "pg:letterCode",
+            "title": "pg:letterCode",
+            "x-code": 316,
+            "x-term": "LV2_PORT_GROUPS_TERMS#letterCode",
+            "x-extension": true
+          },
+          {
+            "const": "pg:lowFrequencyEffects",
+            "title": "pg:lowFrequencyEffects",
+            "x-code": 317,
+            "x-term": "LV2_PORT_GROUPS_TERMS#lowFrequencyEffects",
+            "x-extension": true
+          },
+          {
+            "const": "pg:mainInput",
+            "title": "pg:mainInput",
+            "x-code": 318,
+            "x-term": "LV2_PORT_GROUPS_TERMS#mainInput",
+            "x-extension": true
+          },
+          {
+            "const": "pg:mainOutput",
+            "title": "pg:mainOutput",
+            "x-code": 319,
+            "x-term": "LV2_PORT_GROUPS_TERMS#mainOutput",
+            "x-extension": true
+          },
+          {
+            "const": "pg:port-groups.lv2",
+            "title": "pg:port-groups.lv2",
+            "x-code": 320,
+            "x-term": "LV2_PORT_GROUPS_TERMS#port-groups.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "pg:rearCenter",
+            "title": "pg:rearCenter",
+            "x-code": 321,
+            "x-term": "LV2_PORT_GROUPS_TERMS#rearCenter",
+            "x-extension": true
+          },
+          {
+            "const": "pg:rearLeft",
+            "title": "pg:rearLeft",
+            "x-code": 322,
+            "x-term": "LV2_PORT_GROUPS_TERMS#rearLeft",
+            "x-extension": true
+          },
+          {
+            "const": "pg:rearRight",
+            "title": "pg:rearRight",
+            "x-code": 323,
+            "x-term": "LV2_PORT_GROUPS_TERMS#rearRight",
+            "x-extension": true
+          },
+          {
+            "const": "pg:right",
+            "title": "pg:right",
+            "x-code": 324,
+            "x-term": "LV2_PORT_GROUPS_TERMS#right",
+            "x-extension": true
+          },
+          {
+            "const": "pg:side",
+            "title": "pg:side",
+            "x-code": 325,
+            "x-term": "LV2_PORT_GROUPS_TERMS#side",
+            "x-extension": true
+          },
+          {
+            "const": "pg:sideChainOf",
+            "title": "pg:sideChainOf",
+            "x-code": 326,
+            "x-term": "LV2_PORT_GROUPS_TERMS#sideChainOf",
+            "x-extension": true
+          },
+          {
+            "const": "pg:sideLeft",
+            "title": "pg:sideLeft",
+            "x-code": 327,
+            "x-term": "LV2_PORT_GROUPS_TERMS#sideLeft",
+            "x-extension": true
+          },
+          {
+            "const": "pg:sideRight",
+            "title": "pg:sideRight",
+            "x-code": 328,
+            "x-term": "LV2_PORT_GROUPS_TERMS#sideRight",
+            "x-extension": true
+          },
+          {
+            "const": "pg:source",
+            "title": "pg:source",
+            "x-code": 329,
+            "x-term": "LV2_PORT_GROUPS_TERMS#source",
+            "x-extension": true
+          },
+          {
+            "const": "pg:subGroupOf",
+            "title": "pg:subGroupOf",
+            "x-code": 330,
+            "x-term": "LV2_PORT_GROUPS_TERMS#subGroupOf",
+            "x-word": {
+              "word": "controls[].group",
+              "transform": "port-group"
+            }
+          },
+          {
+            "const": "pprops:causesArtifacts",
+            "title": "pprops:causesArtifacts",
+            "x-code": 331,
+            "x-term": "LV2_PORT_PROPS_TERMS#causesArtifacts",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:continuousCV",
+            "title": "pprops:continuousCV",
+            "x-code": 332,
+            "x-term": "LV2_PORT_PROPS_TERMS#continuousCV",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:discreteCV",
+            "title": "pprops:discreteCV",
+            "x-code": 333,
+            "x-term": "LV2_PORT_PROPS_TERMS#discreteCV",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:displayPriority",
+            "title": "pprops:displayPriority",
+            "x-code": 334,
+            "x-term": "LV2_PORT_PROPS_TERMS#displayPriority",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:expensive",
+            "title": "pprops:expensive",
+            "x-code": 335,
+            "x-term": "LV2_PORT_PROPS_TERMS#expensive",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:hasStrictBounds",
+            "title": "pprops:hasStrictBounds",
+            "x-code": 336,
+            "x-term": "LV2_PORT_PROPS_TERMS#hasStrictBounds",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:logarithmic",
+            "title": "pprops:logarithmic",
+            "x-code": 337,
+            "x-term": "LV2_PORT_PROPS_TERMS#logarithmic",
+            "x-word": {
+              "word": "controls[].travel.scale",
+              "transform": "lookup",
+              "values": {
+                "pprops:logarithmic": "log"
+              }
+            }
+          },
+          {
+            "const": "pprops:notAutomatic",
+            "title": "pprops:notAutomatic",
+            "x-code": 338,
+            "x-term": "LV2_PORT_PROPS_TERMS#notAutomatic",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:notOnGUI",
+            "title": "pprops:notOnGUI",
+            "x-code": 339,
+            "x-term": "LV2_PORT_PROPS_TERMS#notOnGUI",
+            "x-word": {
+              "word": "controls[].hidden",
+              "transform": "flag"
+            }
+          },
+          {
+            "const": "pprops:port-props.lv2",
+            "title": "pprops:port-props.lv2",
+            "x-code": 340,
+            "x-term": "LV2_PORT_PROPS_TERMS#port-props.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:rangeSteps",
+            "title": "pprops:rangeSteps",
+            "x-code": 341,
+            "x-term": "LV2_PORT_PROPS_TERMS#rangeSteps",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:supportsStrictBounds",
+            "title": "pprops:supportsStrictBounds",
+            "x-code": 342,
+            "x-term": "LV2_PORT_PROPS_TERMS#supportsStrictBounds",
+            "x-extension": true
+          },
+          {
+            "const": "pprops:trigger",
+            "title": "pprops:trigger",
+            "x-code": 343,
+            "x-term": "LV2_PORT_PROPS_TERMS#trigger",
+            "x-word": {
+              "word": "controls[].kind",
+              "transform": "lookup",
+              "values": {
+                "pprops:trigger": "trigger"
+              }
+            }
+          },
+          {
+            "const": "pset:Bank",
+            "title": "pset:Bank",
+            "x-code": 344,
+            "x-term": "LV2_PRESETS_TERMS#Bank",
+            "x-extension": true
+          },
+          {
+            "const": "pset:Preset",
+            "title": "pset:Preset",
+            "x-code": 345,
+            "x-term": "LV2_PRESETS_TERMS#Preset",
+            "x-extension": true
+          },
+          {
+            "const": "pset:bank",
+            "title": "pset:bank",
+            "x-code": 346,
+            "x-term": "LV2_PRESETS_TERMS#bank",
+            "x-extension": true
+          },
+          {
+            "const": "pset:preset",
+            "title": "pset:preset",
+            "x-code": 347,
+            "x-term": "LV2_PRESETS_TERMS#preset",
+            "x-extension": true
+          },
+          {
+            "const": "pset:presets.lv2",
+            "title": "pset:presets.lv2",
+            "x-code": 348,
+            "x-term": "LV2_PRESETS_TERMS#presets.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "pset:value",
+            "title": "pset:value",
+            "x-code": 349,
+            "x-term": "LV2_PRESETS_TERMS#value",
+            "x-extension": true
+          },
+          {
+            "const": "rdf:type",
+            "title": "rdf:type",
+            "x-code": 350,
+            "x-from": "https://www.w3.org/TR/rdf-schema/#ch_type",
+            "x-extension": true
+          },
+          {
+            "const": "rdfs:comment",
+            "title": "rdfs:comment",
+            "x-code": 351,
+            "x-from": "https://www.w3.org/TR/rdf-schema/#ch_comment",
+            "x-word": {
+              "word": "plugin.doc",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "rdfs:seeAlso",
+            "title": "rdfs:seeAlso",
+            "x-code": 352,
+            "x-from": "https://www.w3.org/TR/rdf-schema/#ch_seealso",
+            "x-word": {
+              "word": "source.from",
+              "transform": "identity"
+            }
+          },
+          {
+            "const": "rsz:asLargeAs",
+            "title": "rsz:asLargeAs",
+            "x-code": 353,
+            "x-term": "LV2_RESIZE_PORT_TERMS#asLargeAs",
+            "x-extension": true
+          },
+          {
+            "const": "rsz:minimumSize",
+            "title": "rsz:minimumSize",
+            "x-code": 354,
+            "x-term": "LV2_RESIZE_PORT_TERMS#minimumSize",
+            "x-extension": true
+          },
+          {
+            "const": "rsz:resize",
+            "title": "rsz:resize",
+            "x-code": 355,
+            "x-term": "LV2_RESIZE_PORT_TERMS#resize",
+            "x-extension": true
+          },
+          {
+            "const": "rsz:resize-port.lv2",
+            "title": "rsz:resize-port.lv2",
+            "x-code": 356,
+            "x-term": "LV2_RESIZE_PORT_TERMS#resize-port.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "state:State",
+            "title": "state:State",
+            "x-code": 357,
+            "x-term": "LV2_STATE_TERMS#State",
+            "x-extension": true
+          },
+          {
+            "const": "state:StateChanged",
+            "title": "state:StateChanged",
+            "x-code": 358,
+            "x-term": "LV2_STATE_TERMS#StateChanged",
+            "x-extension": true
+          },
+          {
+            "const": "state:freePath",
+            "title": "state:freePath",
+            "x-code": 359,
+            "x-term": "LV2_STATE_TERMS#freePath",
+            "x-extension": true
+          },
+          {
+            "const": "state:interface",
+            "title": "state:interface",
+            "x-code": 360,
+            "x-term": "LV2_STATE_TERMS#interface",
+            "x-extension": true
+          },
+          {
+            "const": "state:loadDefaultState",
+            "title": "state:loadDefaultState",
+            "x-code": 361,
+            "x-term": "LV2_STATE_TERMS#loadDefaultState",
+            "x-extension": true
+          },
+          {
+            "const": "state:makePath",
+            "title": "state:makePath",
+            "x-code": 362,
+            "x-term": "LV2_STATE_TERMS#makePath",
+            "x-extension": true
+          },
+          {
+            "const": "state:mapPath",
+            "title": "state:mapPath",
+            "x-code": 363,
+            "x-term": "LV2_STATE_TERMS#mapPath",
+            "x-extension": true
+          },
+          {
+            "const": "state:state",
+            "title": "state:state",
+            "x-code": 364,
+            "x-term": "LV2_STATE_TERMS#state",
+            "x-extension": true
+          },
+          {
+            "const": "state:state.lv2",
+            "title": "state:state.lv2",
+            "x-code": 365,
+            "x-term": "LV2_STATE_TERMS#state.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "state:threadSafeRestore",
+            "title": "state:threadSafeRestore",
+            "x-code": 366,
+            "x-term": "LV2_STATE_TERMS#threadSafeRestore",
+            "x-extension": true
+          },
+          {
+            "const": "time:Position",
+            "title": "time:Position",
+            "x-code": 367,
+            "x-term": "LV2_TIME_TERMS#Position",
+            "x-word": {
+              "word": "needs.transport",
+              "transform": "flag"
+            }
+          },
+          {
+            "const": "time:Rate",
+            "title": "time:Rate",
+            "x-code": 368,
+            "x-term": "LV2_TIME_TERMS#Rate",
+            "x-extension": true
+          },
+          {
+            "const": "time:Time",
+            "title": "time:Time",
+            "x-code": 369,
+            "x-term": "LV2_TIME_TERMS#Time",
+            "x-extension": true
+          },
+          {
+            "const": "time:bar",
+            "title": "time:bar",
+            "x-code": 370,
+            "x-term": "LV2_TIME_TERMS#bar",
+            "x-extension": true
+          },
+          {
+            "const": "time:barBeat",
+            "title": "time:barBeat",
+            "x-code": 371,
+            "x-term": "LV2_TIME_TERMS#barBeat",
+            "x-extension": true
+          },
+          {
+            "const": "time:beat",
+            "title": "time:beat",
+            "x-code": 372,
+            "x-term": "LV2_TIME_TERMS#beat",
+            "x-extension": true
+          },
+          {
+            "const": "time:beatUnit",
+            "title": "time:beatUnit",
+            "x-code": 373,
+            "x-term": "LV2_TIME_TERMS#beatUnit",
+            "x-extension": true
+          },
+          {
+            "const": "time:beatsPerBar",
+            "title": "time:beatsPerBar",
+            "x-code": 374,
+            "x-term": "LV2_TIME_TERMS#beatsPerBar",
+            "x-extension": true
+          },
+          {
+            "const": "time:beatsPerMinute",
+            "title": "time:beatsPerMinute",
+            "x-code": 375,
+            "x-term": "LV2_TIME_TERMS#beatsPerMinute",
+            "x-word": {
+              "word": "needs.tempo",
+              "transform": "flag"
+            }
+          },
+          {
+            "const": "time:frame",
+            "title": "time:frame",
+            "x-code": 376,
+            "x-term": "LV2_TIME_TERMS#frame",
+            "x-extension": true
+          },
+          {
+            "const": "time:framesPerSecond",
+            "title": "time:framesPerSecond",
+            "x-code": 377,
+            "x-term": "LV2_TIME_TERMS#framesPerSecond",
+            "x-extension": true
+          },
+          {
+            "const": "time:position",
+            "title": "time:position",
+            "x-code": 378,
+            "x-term": "LV2_TIME_TERMS#position",
+            "x-extension": true
+          },
+          {
+            "const": "time:speed",
+            "title": "time:speed",
+            "x-code": 379,
+            "x-term": "LV2_TIME_TERMS#speed",
+            "x-extension": true
+          },
+          {
+            "const": "time:time.lv2",
+            "title": "time:time.lv2",
+            "x-code": 380,
+            "x-term": "LV2_TIME_TERMS#time.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "ui:CocoaUI",
+            "title": "ui:CocoaUI",
+            "x-code": 381,
+            "x-term": "LV2_UI_TERMS#CocoaUI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#CocoaUI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:Gtk3UI",
+            "title": "ui:Gtk3UI",
+            "x-code": 382,
+            "x-term": "LV2_UI_TERMS#Gtk3UI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#Gtk3UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:GtkUI",
+            "title": "ui:GtkUI",
+            "x-code": 383,
+            "x-term": "LV2_UI_TERMS#GtkUI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#GtkUI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:PortNotification",
+            "title": "ui:PortNotification",
+            "x-code": 384,
+            "x-term": "LV2_UI_TERMS#PortNotification",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#PortNotification out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:PortProtocol",
+            "title": "ui:PortProtocol",
+            "x-code": 385,
+            "x-term": "LV2_UI_TERMS#PortProtocol",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#PortProtocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:Qt4UI",
+            "title": "ui:Qt4UI",
+            "x-code": 386,
+            "x-term": "LV2_UI_TERMS#Qt4UI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#Qt4UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:Qt5UI",
+            "title": "ui:Qt5UI",
+            "x-code": 387,
+            "x-term": "LV2_UI_TERMS#Qt5UI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#Qt5UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:UI",
+            "title": "ui:UI",
+            "x-code": 388,
+            "x-term": "LV2_UI_TERMS#UI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:WindowsUI",
+            "title": "ui:WindowsUI",
+            "x-code": 389,
+            "x-term": "LV2_UI_TERMS#WindowsUI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#WindowsUI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:X11UI",
+            "title": "ui:X11UI",
+            "x-code": 390,
+            "x-term": "LV2_UI_TERMS#X11UI",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#X11UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:backgroundColor",
+            "title": "ui:backgroundColor",
+            "x-code": 391,
+            "x-term": "LV2_UI_TERMS#backgroundColor",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#backgroundColor out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:binary",
+            "title": "ui:binary",
+            "x-code": 392,
+            "x-term": "LV2_UI_TERMS#binary",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#binary out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:fixedSize",
+            "title": "ui:fixedSize",
+            "x-code": 393,
+            "x-term": "LV2_UI_TERMS#fixedSize",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#fixedSize out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:floatProtocol",
+            "title": "ui:floatProtocol",
+            "x-code": 394,
+            "x-term": "LV2_UI_TERMS#floatProtocol",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#floatProtocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:foregroundColor",
+            "title": "ui:foregroundColor",
+            "x-code": 395,
+            "x-term": "LV2_UI_TERMS#foregroundColor",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#foregroundColor out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:idleInterface",
+            "title": "ui:idleInterface",
+            "x-code": 396,
+            "x-term": "LV2_UI_TERMS#idleInterface",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#idleInterface out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:makeSONameResident",
+            "title": "ui:makeSONameResident",
+            "x-code": 397,
+            "x-term": "LV2_UI_TERMS#makeSONameResident",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#makeSONameResident out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:noUserResize",
+            "title": "ui:noUserResize",
+            "x-code": 398,
+            "x-term": "LV2_UI_TERMS#noUserResize",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#noUserResize out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:notifyType",
+            "title": "ui:notifyType",
+            "x-code": 399,
+            "x-term": "LV2_UI_TERMS#notifyType",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#notifyType out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:parent",
+            "title": "ui:parent",
+            "x-code": 400,
+            "x-term": "LV2_UI_TERMS#parent",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#parent out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:peakProtocol",
+            "title": "ui:peakProtocol",
+            "x-code": 401,
+            "x-term": "LV2_UI_TERMS#peakProtocol",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#peakProtocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:plugin",
+            "title": "ui:plugin",
+            "x-code": 402,
+            "x-term": "LV2_UI_TERMS#plugin",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#plugin out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:portIndex",
+            "title": "ui:portIndex",
+            "x-code": 403,
+            "x-term": "LV2_UI_TERMS#portIndex",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#portIndex out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:portMap",
+            "title": "ui:portMap",
+            "x-code": 404,
+            "x-term": "LV2_UI_TERMS#portMap",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#portMap out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:portNotification",
+            "title": "ui:portNotification",
+            "x-code": 405,
+            "x-term": "LV2_UI_TERMS#portNotification",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#portNotification out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:portSubscribe",
+            "title": "ui:portSubscribe",
+            "x-code": 406,
+            "x-term": "LV2_UI_TERMS#portSubscribe",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#portSubscribe out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:protocol",
+            "title": "ui:protocol",
+            "x-code": 407,
+            "x-term": "LV2_UI_TERMS#protocol",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#protocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:requestValue",
+            "title": "ui:requestValue",
+            "x-code": 408,
+            "x-term": "LV2_UI_TERMS#requestValue",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#requestValue out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:resize",
+            "title": "ui:resize",
+            "x-code": 409,
+            "x-term": "LV2_UI_TERMS#resize",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#resize out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:scaleFactor",
+            "title": "ui:scaleFactor",
+            "x-code": 410,
+            "x-term": "LV2_UI_TERMS#scaleFactor",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#scaleFactor out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:showInterface",
+            "title": "ui:showInterface",
+            "x-code": 411,
+            "x-term": "LV2_UI_TERMS#showInterface",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#showInterface out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:touch",
+            "title": "ui:touch",
+            "x-code": 412,
+            "x-term": "LV2_UI_TERMS#touch",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#touch out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:ui",
+            "title": "ui:ui",
+            "x-code": 413,
+            "x-term": "LV2_UI_TERMS#ui",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#ui out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:ui.lv2",
+            "title": "ui:ui.lv2",
+            "x-code": 414,
+            "x-term": "LV2_UI_TERMS#ui.lv2",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#ui.lv2 out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:updateRate",
+            "title": "ui:updateRate",
+            "x-code": 415,
+            "x-term": "LV2_UI_TERMS#updateRate",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#updateRate out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "ui:windowTitle",
+            "title": "ui:windowTitle",
+            "x-code": 416,
+            "x-term": "LV2_UI_TERMS#windowTitle",
+            "x-dropped": {
+              "ruling": "LV2_UI_TERMS#windowTitle out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
+            }
+          },
+          {
+            "const": "units:Conversion",
+            "title": "units:Conversion",
+            "x-code": 417,
+            "x-term": "LV2_UNITS_TERMS#Conversion",
+            "x-extension": true
+          },
+          {
+            "const": "units:Unit",
+            "title": "units:Unit",
+            "x-code": 418,
+            "x-term": "LV2_UNITS_TERMS#Unit",
+            "x-extension": true
+          },
+          {
+            "const": "units:bar",
+            "title": "units:bar",
+            "x-code": 419,
+            "x-term": "LV2_UNITS_TERMS#bar",
+            "x-extension": true
+          },
+          {
+            "const": "units:beat",
+            "title": "units:beat",
+            "x-code": 420,
+            "x-term": "LV2_UNITS_TERMS#beat",
+            "x-extension": true
+          },
+          {
+            "const": "units:bpm",
+            "title": "units:bpm",
+            "x-code": 421,
+            "x-term": "LV2_UNITS_TERMS#bpm",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:cent",
+            "title": "units:cent",
+            "x-code": 422,
+            "x-term": "LV2_UNITS_TERMS#cent",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:cm",
+            "title": "units:cm",
+            "x-code": 423,
+            "x-term": "LV2_UNITS_TERMS#cm",
+            "x-extension": true
+          },
+          {
+            "const": "units:coef",
+            "title": "units:coef",
+            "x-code": 424,
+            "x-term": "LV2_UNITS_TERMS#coef",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:conversion",
+            "title": "units:conversion",
+            "x-code": 425,
+            "x-term": "LV2_UNITS_TERMS#conversion",
+            "x-extension": true
+          },
+          {
+            "const": "units:db",
+            "title": "units:db",
+            "x-code": 426,
+            "x-term": "LV2_UNITS_TERMS#db",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:degree",
+            "title": "units:degree",
+            "x-code": 427,
+            "x-term": "LV2_UNITS_TERMS#degree",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:factor",
+            "title": "units:factor",
+            "x-code": 428,
+            "x-term": "LV2_UNITS_TERMS#factor",
+            "x-extension": true
+          },
+          {
+            "const": "units:frame",
+            "title": "units:frame",
+            "x-code": 429,
+            "x-term": "LV2_UNITS_TERMS#frame",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:hz",
+            "title": "units:hz",
+            "x-code": 430,
+            "x-term": "LV2_UNITS_TERMS#hz",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:inch",
+            "title": "units:inch",
+            "x-code": 431,
+            "x-term": "LV2_UNITS_TERMS#inch",
+            "x-extension": true
+          },
+          {
+            "const": "units:khz",
+            "title": "units:khz",
+            "x-code": 432,
+            "x-term": "LV2_UNITS_TERMS#khz",
+            "x-extension": true
+          },
+          {
+            "const": "units:km",
+            "title": "units:km",
+            "x-code": 433,
+            "x-term": "LV2_UNITS_TERMS#km",
+            "x-extension": true
+          },
+          {
+            "const": "units:m",
+            "title": "units:m",
+            "x-code": 434,
+            "x-term": "LV2_UNITS_TERMS#m",
+            "x-extension": true
+          },
+          {
+            "const": "units:mhz",
+            "title": "units:mhz",
+            "x-code": 435,
+            "x-term": "LV2_UNITS_TERMS#mhz",
+            "x-extension": true
+          },
+          {
+            "const": "units:midiNote",
+            "title": "units:midiNote",
+            "x-code": 436,
+            "x-term": "LV2_UNITS_TERMS#midiNote",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:mile",
+            "title": "units:mile",
+            "x-code": 437,
+            "x-term": "LV2_UNITS_TERMS#mile",
+            "x-extension": true
+          },
+          {
+            "const": "units:min",
+            "title": "units:min",
+            "x-code": 438,
+            "x-term": "LV2_UNITS_TERMS#min",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:mm",
+            "title": "units:mm",
+            "x-code": 439,
+            "x-term": "LV2_UNITS_TERMS#mm",
+            "x-extension": true
+          },
+          {
+            "const": "units:ms",
+            "title": "units:ms",
+            "x-code": 440,
+            "x-term": "LV2_UNITS_TERMS#ms",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:oct",
+            "title": "units:oct",
+            "x-code": 441,
+            "x-term": "LV2_UNITS_TERMS#oct",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:pc",
+            "title": "units:pc",
+            "x-code": 442,
+            "x-term": "LV2_UNITS_TERMS#pc",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:prefixConversion",
+            "title": "units:prefixConversion",
+            "x-code": 443,
+            "x-term": "LV2_UNITS_TERMS#prefixConversion",
+            "x-extension": true
+          },
+          {
+            "const": "units:render",
+            "title": "units:render",
+            "x-code": 444,
+            "x-term": "LV2_UNITS_TERMS#render",
+            "x-extension": true
+          },
+          {
+            "const": "units:s",
+            "title": "units:s",
+            "x-code": 445,
+            "x-term": "LV2_UNITS_TERMS#s",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:semitone12TET",
+            "title": "units:semitone12TET",
+            "x-code": 446,
+            "x-term": "LV2_UNITS_TERMS#semitone12TET",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:symbol",
+            "title": "units:symbol",
+            "x-code": 447,
+            "x-term": "LV2_UNITS_TERMS#symbol",
+            "x-extension": true
+          },
+          {
+            "const": "units:to",
+            "title": "units:to",
+            "x-code": 448,
+            "x-term": "LV2_UNITS_TERMS#to",
+            "x-extension": true
+          },
+          {
+            "const": "units:unit",
+            "title": "units:unit",
+            "x-code": 449,
+            "x-term": "LV2_UNITS_TERMS#unit",
+            "x-word": {
+              "word": "controls[].travel.unit",
+              "transform": "unit-id"
+            }
+          },
+          {
+            "const": "units:units.lv2",
+            "title": "units:units.lv2",
+            "x-code": 450,
+            "x-term": "LV2_UNITS_TERMS#units.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "urid:map",
+            "title": "urid:map",
+            "x-code": 451,
+            "x-term": "LV2_URID_TERMS#map",
+            "x-extension": true
+          },
+          {
+            "const": "urid:unmap",
+            "title": "urid:unmap",
+            "x-code": 452,
+            "x-term": "LV2_URID_TERMS#unmap",
+            "x-extension": true
+          },
+          {
+            "const": "urid:urid.lv2",
+            "title": "urid:urid.lv2",
+            "x-code": 453,
+            "x-term": "LV2_URID_TERMS#urid.lv2",
+            "x-extension": true
+          },
+          {
+            "const": "urimap:uri-map.lv2",
+            "title": "urimap:uri-map.lv2",
+            "x-code": 454,
+            "x-term": "LV2_URI_MAP_TERMS#uri-map.lv2",
+            "x-dropped": {
+              "ruling": "LV2_URI_MAP_TERMS#uri-map.lv2 out-of-scope: LV2 deprecates the uri-map extension (owl:deprecated on http://lv2plug.in/ns/ext/uri-map); a consumer that reads it does so to refuse it."
+            }
+          },
+          {
+            "const": "work:interface",
+            "title": "work:interface",
+            "x-code": 455,
+            "x-term": "LV2_WORKER_TERMS#interface",
+            "x-extension": true
+          },
+          {
+            "const": "work:schedule",
+            "title": "work:schedule",
+            "x-code": 456,
+            "x-term": "LV2_WORKER_TERMS#schedule",
+            "x-extension": true
+          },
+          {
+            "const": "work:worker.lv2",
+            "title": "work:worker.lv2",
+            "x-code": 457,
+            "x-term": "LV2_WORKER_TERMS#worker.lv2",
+            "x-extension": true
+          }
+        ]
+      }
+    }
+  }
+}

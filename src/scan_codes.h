@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-#ifndef OMX_SCAN_CODES_H
-#define OMX_SCAN_CODES_H
+#ifndef OMX_CLAP_SCAN_CODES_H
+#define OMX_CLAP_SCAN_CODES_H
 /*
  * GENERATED: DO NOT EDIT BY HAND.
  * Produced by `omx-contract render --target c --package scan` from the domain scan: the codes of its items marked
@@ -26,4 +26,4 @@
 #define OMX_SCAN_FIELD_SCOPES_METER 13u
 #define OMX_SCAN_FIELD_SCOPES_COUNT 14u
 
-#endif /* OMX_SCAN_CODES_H */
+#endif /* OMX_CLAP_SCAN_CODES_H */

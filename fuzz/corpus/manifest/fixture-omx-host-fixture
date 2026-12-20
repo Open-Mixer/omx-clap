@@ -66,6 +66,11 @@
     lv2:binary <omx-host-fixture.so> ;
     rdfs:seeAlso <omx-host-fixture.ttl> .
 
+<urn:openmixer:test:host-fixture#pow2>
+    a lv2:Plugin ;
+    lv2:binary <omx-host-fixture.so> ;
+    rdfs:seeAlso <omx-host-fixture.ttl> .
+
 <urn:openmixer:test:host-fixture#inplace>
     a lv2:Plugin ;
     lv2:binary <omx-host-fixture.so> ;

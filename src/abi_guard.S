@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com> */
 /*
- * omx_abi_call6: a call into a plugin that the plugin cannot break the host's frame with (src/abi_guard.h).
+ * omx_abi_call6: a call into a plugin that the plugin cannot break the host's frame with (include/omx-clap/abi_guard.h).
  *
  *   uint64_t omx_abi_call6(struct omx_abi_report *r, const void *fn, uint64_t a0, ..., uint64_t a5)
  *
@@ -24,7 +24,7 @@
 #define OMX_ABI_CALL6F omx_abi_call6f
 #endif
 
-/* the same code under the names of its other C signatures (src/abi_guard.h): one with a double argument, which arrives
+/* the same code under the names of its other C signatures (include/omx-clap/abi_guard.h): one with a double argument, which arrives
  * in the first floating-point register and is left there for fn, and one returning fn's double */
 #define OMX_ABI_ALIASES \
     .globl OMX_ABI_CALL6D; .set OMX_ABI_CALL6D, OMX_ABI_CALL6; \

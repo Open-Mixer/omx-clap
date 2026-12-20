@@ -64,7 +64,7 @@ item added carries that version as its `x-since`. After the `VERSION` bump and b
 `info.version` and commit the file; `make check-domain`, which CI runs, holds it to the newest release tag that carries it
 with omx-contract's `domain check`: a code added or removed under an unchanged version is refused by name, and so are two
 codes reordered (a new code is appended after the existing ones). Every code carries its doc. `make test-contract`
-renders `clap_host_limits.h`, the vocabulary and the TypeScript modules from it (`--with-domain`) and holds them to the
+renders `omx-clap/host_limits.h`, the vocabulary and the TypeScript modules from it (`--with-domain`) and holds them to the
 committed files, byte for byte.
 
 Licence

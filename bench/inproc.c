@@ -37,8 +37,8 @@
 #include <spa/pod/builder.h>
 #include <spa/param/latency-utils.h>
 
-#include "clap_host.h"
-#include "omx_clap_lv2.h"
+#include <omx-clap/host.h>
+#include <omx-clap/lv2.h>
 
 #define MAX_FX 64
 #define MAX_BLOCK 8192

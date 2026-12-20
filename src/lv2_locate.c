@@ -27,6 +27,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#include <plugin-hostd-protocol/search_paths.h>
+
 #include "lv2_locate.h"
 
 // a manifest longer than this is not read: a manifest lists plugins, it does not describe them
@@ -237,7 +239,7 @@ static int locate(const char *path, const char *uri, int data_only, lv2_locate_f
     if (!path)
         path = getenv("LV2_PATH");
     if (!path || !*path)
-        path = LV2_LOCATE_DEFAULT_PATH;
+        path = PHD_DEFAULT_LV2_PATH;   /* the declared list (domain search-paths), never one of our own (CSD-02) */
     copy = strdup(path);
     if (!copy)
         return 0;

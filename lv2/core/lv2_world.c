@@ -58,7 +58,7 @@
 #include <lv2/units/units.h>
 #include <lv2/urid/urid.h>
 
-#include "abi_guard.h"
+#include <omx-clap/abi_guard.h>
 #include "lv2_core_internal.h"
 #include "lv2_param_order.h"
 #include "lv2_ll_midi.h"
@@ -111,7 +111,7 @@ static struct
 enum
 {
     N_AUDIO, N_CONTROL, N_CV, N_ATOM, N_EVENT, N_INPUT, N_OUTPUT, N_DESIGNATION, N_ENABLED, N_LATENCY,
-    N_REPORTS_LATENCY, N_INTEGER, N_TOGGLED, N_ENUMERATION, N_NOT_ON_GUI, N_TRIGGER, N_LOGARITHMIC,
+    N_REPORTS_LATENCY, N_INTEGER, N_TOGGLED, N_SAMPLE_RATE, N_ENUMERATION, N_NOT_ON_GUI, N_TRIGGER, N_LOGARITHMIC,
     N_SUPPORTS, N_BUFFER_TYPE, N_SEQUENCE, N_PATCH_MESSAGE, N_RSZ_MIN, N_PATCH_WRITABLE, N_PATCH_READABLE, N_PATCH_PARAMETER,
     N_RDF_TYPE, N_RDFS_RANGE, N_RDFS_LABEL, N_SYMBOL, N_MINIMUM, N_MAXIMUM, N_DEFAULT,
     N_ATOM_FLOAT, N_ATOM_DOUBLE, N_ATOM_INT, N_ATOM_LONG, N_ATOM_BOOL, N_ATOM_STRING, N_ATOM_PATH, N_MIDI_EVENT, N_TIME_POSITION,
@@ -134,6 +134,7 @@ static const char *const NODE_URIS[N_COUNT] =
     [N_REPORTS_LATENCY] = LV2_CORE__reportsLatency,
     [N_INTEGER] = LV2_CORE__integer,
     [N_TOGGLED] = LV2_CORE__toggled,
+    [N_SAMPLE_RATE] = LV2_CORE__sampleRate,
     [N_ENUMERATION] = LV2_CORE__enumeration,
     [N_NOT_ON_GUI] = LV2_PORT_PROPS__notOnGUI,
     [N_TRIGGER] = LV2_PORT_PROPS__trigger,
@@ -524,6 +525,7 @@ static uint32_t port_props(const LilvPlugin *pl, const LilvPort *port)
     {
         { N_INTEGER, LV2_PROP_INTEGER }, { N_TOGGLED, LV2_PROP_TOGGLED }, { N_ENUMERATION, LV2_PROP_ENUMERATION },
         { N_NOT_ON_GUI, LV2_PROP_NOT_ON_GUI }, { N_TRIGGER, LV2_PROP_TRIGGER }, { N_LOGARITHMIC, LV2_PROP_LOGARITHMIC },
+        { N_SAMPLE_RATE, LV2_PROP_SAMPLE_RATE },
     };
     uint32_t props = 0;
     size_t i;
@@ -1729,10 +1731,51 @@ static const struct
     { N_EVENT, N_ATOM, { LV2_URI_MAP_URI, LV2_EVENT_URI, NULL } },
 };
 
-/* every port against g_port_needs: NULL, or LV2_CODE_FEATURES_MISSING when a port needs a feature not offered */
+/* the features the open under way on this thread is missing (lv2_plugin_missing_features) */
+static _Thread_local char g_missing[LV2_CORE_MISSING_MAX];
+
+/* `uri` named among the missing features, once, only whole, and in URI order: lilv answers a plugin's features in
+ * an order of its own, so the line the host logs reads the same for the same plugin whatever lilv's order */
+static void missing_add(const char *uri)
+{
+    const size_t have = strlen(g_missing), n = strlen(uri);
+    char *at = g_missing;
+
+    if (have + (have ? 1u : 0u) + n >= sizeof(g_missing))
+        return;
+    // the first URI that sorts after it, or the end
+    while (*at)
+    {
+        const size_t len = strcspn(at, " ");
+        const int c = strncmp(at, uri, len < n ? len : n);
+
+        if (c == 0 && len == n)
+            return;     // named already: a port need and a requiredFeature may be one URI
+        if (c > 0 || (c == 0 && len > n))
+            break;
+        at += len;
+        at += *at == ' ';
+    }
+    if (*at)
+    {
+        memmove(at + n + 1u, at, strlen(at) + 1u);
+        memcpy(at, uri, n);
+        at[n] = ' ';
+    }
+    else
+    {
+        if (at != g_missing)
+            *at++ = ' ';
+        memcpy(at, uri, n + 1u);
+    }
+}
+
+/* every port against g_port_needs: NULL, or LV2_CODE_FEATURES_MISSING when a port needs a feature not offered, each
+ * such feature named (missing_add) */
 static const char *read_port_needs(const LilvPlugin *pl)
 {
     const uint32_t n = L.lilv_plugin_get_num_ports(pl);
+    const char *refused = NULL;
     uint32_t i, r, k;
 
     for (i = 0; i < n; i++)
@@ -1747,10 +1790,13 @@ static const char *read_port_needs(const LilvPlugin *pl)
                 continue;
             for (k = 0; g_port_needs[r].needs[k]; k++)
                 if (!lv2_feature_offered_within(lv2_core_feature_options(), lv2_features_configured(), g_port_needs[r].needs[k]))
-                    return LV2_CODE_FEATURES_MISSING;
+                {
+                    missing_add(g_port_needs[r].needs[k]);
+                    refused = LV2_CODE_FEATURES_MISSING;
+                }
         }
     }
-    return NULL;
+    return refused;
 }
 
 /* what a feature says of the plugin, required or optional alike */
@@ -1761,7 +1807,7 @@ static void feature_note(struct lv2_plugin *p, const char *uri)
     p->in_place_broken |= strcmp(uri, LV2_CORE__inPlaceBroken) == 0;
 }
 
-/* lv2:requiredFeature, and the refusal of one outside the configured list */
+/* lv2:requiredFeature, and the refusal of one outside the configured list, each such feature named (missing_add) */
 static const char *read_required(struct lv2_plugin *p, const LilvPlugin *pl)
 {
     LilvNodes *req = L.lilv_plugin_get_required_features(pl);
@@ -1791,13 +1837,16 @@ static const char *read_required(struct lv2_plugin *p, const LilvPlugin *pl)
         feature_note(p, L.lilv_node_as_uri(L.lilv_nodes_get(req, it)));
     if (req)
         L.lilv_nodes_free(req);
-    for (k = 0; k < n && !refused && lv2_core_feature_options()->strict; k++)
+    for (k = 0; k < n && lv2_core_feature_options()->strict; k++)
     {
         // state:threadSafeRestore is the plugin's own declaration, not a feature to hand over
         if (strcmp(p->required[k], LV2_STATE__threadSafeRestore) == 0)
             continue;
         if (!lv2_feature_offered_within(lv2_core_feature_options(), lv2_features_configured(), p->required[k]))
+        {
+            missing_add(p->required[k]);
             refused = LV2_CODE_FEATURES_MISSING;
+        }
     }
     return refused;
 }
@@ -1978,6 +2027,7 @@ struct lv2_plugin *lv2_plugin_open(struct lv2_bundle *bundle, const char *uri, c
     const LilvPlugin *pl;
     const char *refusal;
 
+    g_missing[0] = '\0';
     if (!bundle || !uri || !g.world)
     {
         lv2_why_set(why, LV2_CODE_NO_REALISATION);
@@ -2021,6 +2071,9 @@ struct lv2_plugin *lv2_plugin_open(struct lv2_bundle *bundle, const char *uri, c
         refusal = read_roles(p);
     if (!refusal)
         refusal = read_required(p, pl);
+    // only a refusal for missing features names any
+    if (!refusal || strcmp(refusal, LV2_CODE_FEATURES_MISSING) != 0)
+        g_missing[0] = '\0';
     if (refusal)
     {
         lv2_plugin_close(p);
@@ -2033,6 +2086,11 @@ struct lv2_plugin *lv2_plugin_open(struct lv2_bundle *bundle, const char *uri, c
 }
 
 /* the binary, RTLD_NOW so the first RT run() faults in no code page, walked to the URI */
+const char *lv2_plugin_missing_features(void)
+{
+    return g_missing;
+}
+
 int lv2_plugin_load(struct lv2_plugin *p, char why[LV2_CORE_WHY_MAX])
 {
     const LilvPlugin *pl = L.lilv_plugins_get_by_uri(L.lilv_world_get_all_plugins(g.world), p->uri_node);
@@ -2339,16 +2397,26 @@ int lv2_plugin_state_check(const char *text, LV2_URID_Map *map)
     return 0;
 }
 
+/* a preset node the listing reads: a pset:Preset, by the manifest's statements alone */
+static int is_preset(const LilvNode *node)
+{
+    return L.lilv_world_ask(g.world, node, g.node[N_RDF_TYPE], g.node[N_PSET_PRESET]);
+}
+
 /* the presets of one plugin of the bundle: every pset:Preset that lv2:appliesTo it, in the world's order, with its
- * rdfs:label (the preset's resource is loaded for the label, as for its state, then unloaded; a preset with no label
- * is named by its URI) */
-static int plugin_presets(const struct lv2_bundle *b, uint32_t index, lv2_preset_fn fn, void *ctx, int *stopped)
+ * rdfs:label (a preset with no label is named by its URI). Each preset's resource is loaded for its label and left
+ * loaded: lilv parses a file once while it stays loaded, and a bundle's presets often share one (jpcima miniopl3: 695
+ * in one 2.3 MB presets.ttl, parsed again for each when each was unloaded at once, past plugin-hostd's 5 s rpc
+ * timeout). `*held` takes the plugin's preset nodes, for lv2_bundle_presets to unload when the whole listing is done. */
+static int plugin_presets(const struct lv2_bundle *b, uint32_t index, lv2_preset_fn fn, void *ctx, int *stopped,
+                          LilvNodes **held)
 {
     LilvNode *plugin = L.lilv_new_uri(g.world, b->uris[index]);
     LilvNodes *presets;
     LilvIter *it;
     int listed = 0;
 
+    *held = NULL;
     if (!plugin)
         return 0;
     presets = L.lilv_world_find_nodes(g.world, NULL, g.node[N_APPLIES_TO], plugin);
@@ -2359,34 +2427,48 @@ static int plugin_presets(const struct lv2_bundle *b, uint32_t index, lv2_preset
         LilvNodes *labels;
         char *label;
 
-        if (!L.lilv_world_ask(g.world, preset, g.node[N_RDF_TYPE], g.node[N_PSET_PRESET]))
+        if (!is_preset(preset))
             continue;
         L.lilv_world_load_resource(g.world, preset);
         labels = L.lilv_world_find_nodes(g.world, preset, g.node[N_RDFS_LABEL], NULL);
         label = first_string(labels);
         if (labels)
             L.lilv_nodes_free(labels);
-        L.lilv_world_unload_resource(g.world, preset);
         listed++;
         if (fn && fn(ctx, b->uris[index], L.lilv_node_as_uri(preset), label ? label : L.lilv_node_as_uri(preset)) != 0)
             *stopped = 1;
         free(label);
     }
-    if (presets)
-        L.lilv_nodes_free(presets);
+    *held = presets;
     L.lilv_node_free(plugin);
     return listed;
 }
 
 int lv2_bundle_presets(const struct lv2_bundle *b, lv2_preset_fn fn, void *ctx)
 {
+    LilvNodes **held;
+    LilvIter *it;
     uint32_t i;
     int listed = 0, stopped = 0;
 
     if (!b || !g.world)
         return -1;
+    held = calloc(b->count ? b->count : 1u, sizeof(*held));
+    if (!held)
+        return -1;
     for (i = 0; i < b->count && !stopped; i++)
-        listed += plugin_presets(b, i, fn, ctx, &stopped);
+        listed += plugin_presets(b, i, fn, ctx, &stopped, &held[i]);
+    // the listing done, every preset it loaded is unloaded: the world holds no preset's statements after it, as before
+    for (i = 0; i < b->count; i++)
+    {
+        for (it = held[i] ? L.lilv_nodes_begin(held[i]) : NULL; it && !L.lilv_nodes_is_end(held[i], it);
+             it = L.lilv_nodes_next(held[i], it))
+            if (is_preset(L.lilv_nodes_get(held[i], it)))
+                L.lilv_world_unload_resource(g.world, L.lilv_nodes_get(held[i], it));
+        if (held[i])
+            L.lilv_nodes_free(held[i]);
+    }
+    free(held);
     return listed;
 }
 

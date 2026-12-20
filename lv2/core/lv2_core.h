@@ -59,12 +59,12 @@
 #include <lv2/uri-map/uri-map.h>
 #include <lv2/urid/urid.h>
 #include <lv2/worker/worker.h>
-#include <omxcontract/omx_resource_hints.h>
+#include <omx-contract/resource_hints.h>
 
-#include "omx_lv2_features.h"
+#include <omx-clap/lv2_features.h>
 #include "lv2_rtmempool.h"
-#include "omx_clap_vocabulary.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/vocabulary.h>
+#include <omx-clap/hosted_stage_limits.h>
 
 /* The pool's URI as the specification spells it: the header's LV2_RTSAFE_MEMORY_POOL__Pool macro drops the '#'
  * ("…/rtmempoolPool"), and that is what a plugin compiled against it asks for, while a description written by hand
@@ -109,7 +109,7 @@ _Static_assert(OMX_HOSTED_STAGE_AUX_INPUTS == OMX_HOSTED_STAGE_AUX_OUTPUTS, "a s
       LV2_STATE__loadDefaultState, LV2_LOG__log, LV2_RTSAFE_MEMORY_POOL__Pool, LV2_RTMEMPOOL_POOL_SPELLED_URI, LV2_RTSAFE_MEMORY_POOL_DEPRECATED_URI, \
       LV2_STATE__makePath, LV2_STATE__mapPath, LV2_STATE__freePath, LV2_URI_MAP_URI, LV2_EVENT_URI, NULL }
 
-/* the refusals, the verdict's spelling: each the code data/hosting/ declares, from its omx_clap_vocabulary.h */
+/* the refusals, the verdict's spelling: each the code data/hosting/ declares, from its omx-clap/vocabulary.h */
 #define LV2_CODE_NO_REALISATION         OMX_HOSTING_NO_REALISATION
 #define LV2_CODE_MIDI_IN                OMX_HOSTING_FEATURES_MIDI_IN_FED_EMPTY
 #define LV2_CODE_ATOM_IN                OMX_HOSTING_FEATURES_ATOM_IN_UNFED  // a non-MIDI atom input no buffer here can feed
@@ -147,6 +147,12 @@ _Static_assert(OMX_HOSTED_STAGE_AUX_INPUTS == OMX_HOSTED_STAGE_AUX_OUTPUTS, "a s
 #define LV2_PROP_NOT_ON_GUI             (1u << 4)
 #define LV2_PROP_TRIGGER                (1u << 5)
 #define LV2_PROP_LOGARITHMIC            (1u << 6)
+#define LV2_PROP_SAMPLE_RATE            (1u << 7)   // lv2:sampleRate: the bounds and the default are fractions of the rate
+
+/* the rate an instance's lv2:sampleRate ports are scaled at before its first activate tells it the real one, when the
+ * host has not said its rate (lv2_core_rate_set): a CLAP plugin's parameters are read before activate, and the console
+ * runs at 48 kHz */
+#define LV2_CORE_STATED_RATE            48000.0
 
 
 /*
@@ -197,7 +203,9 @@ struct lv2_control
     enum lv2_control_kind kind;
     char *symbol;
     char *name;
-    float min, max, def;            // def: lv2:default, else lv2:minimum, else 0; the hold value for the bypass
+    float min, max, def;            // def: lv2:default, else lv2:minimum, else 0; the hold value for the bypass. As the
+                                    // TTL declares them: with LV2_PROP_SAMPLE_RATE, fractions of the rate, which an
+                                    // instance scales (lv2_instance_control_range); a port value is never a fraction
     uint32_t props;                 // LV2_PROP_*
     char *unit;                     // units:unit, the local name of one of LV2's units ("hz", "db"); NULL: none, or another
     uint32_t range_steps;           // pprops:rangeSteps, 0: none
@@ -392,6 +400,8 @@ struct lv2_counters
     uint32_t midi_in_dropped;       // a MIDI input event with no room left in the input buffer: dropped, never waited for
     uint32_t make_path_refused;     // state:makePath answered NULL: a path outside the instance's directory, a call on the
                                     // audio role, or a directory that could not be made
+    uint32_t inputs_overwritten;    // a block written over inputs a worker request may still point into: every spare
+                                    // input set was held by requests not yet serviced (omx-clap#351)
 };
 
 /* One event the plugin wrote to its MIDI output: its frame, as written, and the bytes, which stay in the plugin's output
@@ -470,8 +480,12 @@ int lv2_bundle_instrument(const struct lv2_bundle *bundle, uint32_t index);
  * nonzero to stop the listing */
 typedef int (*lv2_preset_fn)(void *ctx, const char *plugin_uri, const char *preset_uri, const char *label);
 
-/* [main] Every pset:Preset of the bundle that applies to one of its plugins, plugin by plugin in the bundle's order:
- * the presets listed, or -1 for no bundle. */
+/** [main] Every pset:Preset of the bundle that applies to one of its plugins, plugin by plugin in the bundle's order:
+ * the presets listed, or -1 for no bundle.
+ * PRE: none (a NULL bundle, or no world loaded, answers -1).
+ * POST: `fn` was called once per preset in that order until it returned nonzero; the count of presets listed, or -1
+ * (no bundle, no world, or memory ran out); each preset file was parsed once, and the world holds none of the
+ * presets' statements afterwards. */
 int lv2_bundle_presets(const struct lv2_bundle *bundle, lv2_preset_fn fn, void *ctx);
 
 /* The field dump (omx-clap-scan --fields): one predicate the dump asks a plugin and its ports about, by its absolute URI;
@@ -500,9 +514,12 @@ typedef void (*lv2_field_fn)(void *ctx, int32_t port, uint32_t ask, enum lv2_fie
 int lv2_bundle_fields(struct lv2_bundle *bundle, const char *uri, const struct lv2_field_ask *asks, uint32_t count,
                       lv2_field_fn fn, void *ctx, char why[LV2_CORE_WHY_MAX]);
 
-/* Read the plugin `uri` of `bundle`: its ports and its required features, refused with the verdict's code before any
+/** Read the plugin `uri` of `bundle`: its ports and its required features, refused with the verdict's code before any
  * binary is opened, including, under strict feature options, a required feature the configured list and the options do
- * not offer between them. Takes a reference on the bundle. */
+ * not offer between them. Takes a reference on the bundle.
+ * PRE: none (a NULL bundle or URI, or no world loaded, is refused with LV2_CODE_NO_REALISATION).
+ * POST: the plugin, holding a reference on the bundle, `why` ""; or NULL with the refusal's code in `why`, and
+ * lv2_plugin_missing_features naming the missing features when that code is LV2_CODE_FEATURES_MISSING ("" otherwise). */
 struct lv2_plugin *lv2_plugin_open(struct lv2_bundle *bundle, const char *uri, char why[LV2_CORE_WHY_MAX]);
 
 /* Open the plugin's binary RTLD_NOW and walk lv2_descriptor to its URI: 0, or -1 with `why`. */
@@ -511,11 +528,26 @@ int lv2_plugin_load(struct lv2_plugin *plugin, char why[LV2_CORE_WHY_MAX]);
 /* The binary closed, the bundle's reference dropped. NULL is a no-op. */
 void lv2_plugin_close(struct lv2_plugin *plugin);
 
-/* An instance of a loaded plugin, nothing instantiated yet: LV2 needs the rate. */
+/* the bytes lv2_plugin_missing_features answers at most, its NUL included */
+#define LV2_CORE_MISSING_MAX            512
+
+/** The features the last lv2_plugin_open on this thread was refused for (LV2_CODE_FEATURES_MISSING): the URI of each
+ * one the plugin requires (lv2:requiredFeature, or what a port of its needs) and the configuration does not offer, in
+ * URI order, separated by one space; "" after an open refused for anything else, or not refused. A URI that would
+ * not fit whole is left out, never cut.
+ * PRE: none.
+ * POST: a NUL-terminated string of at most LV2_CORE_MISSING_MAX bytes, never NULL, valid until this thread's next
+ * lv2_plugin_open. */
+const char *lv2_plugin_missing_features(void);
+
+/** An instance of a loaded plugin, nothing instantiated yet: LV2 needs the rate.
+ * PRE: none (a NULL or unloaded plugin, or no configuration, answers NULL).
+ * POST: a new instance the caller frees with lv2_instance_free, its controls at their defaults scaled at the rate
+ * lv2_core_rate_set said; NULL when the plugin is NULL or not loaded, there is no configuration, or memory ran out. */
 struct lv2_instance *lv2_instance_new(const struct lv2_plugin *plugin);
 
 struct omx_abi_clobber;
-/* the instance's first plugin call that returned with a callee-saved register changed (src/abi_guard.h): 1 and *out
+/* the instance's first plugin call that returned with a callee-saved register changed (include/omx-clap/abi_guard.h): 1 and *out
  * filled when there was one, 0 otherwise; any thread */
 int lv2_instance_abi_clobber(const struct lv2_instance *in, struct omx_abi_clobber *out);
 
@@ -574,6 +606,27 @@ const float *lv2_instance_port_bound(const struct lv2_instance *in, uint32_t por
 
 /* [audio] Write the input control `k` (the index in plugin->controls); the bypass and the outputs are not writable. */
 void lv2_instance_control_set(struct lv2_instance *in, uint32_t k, float value);
+
+/** The range and the default of control `k` in the port's own domain, as this instance's plugin reads it: the declared
+ * ones, times the instance's scale rate for an lv2:sampleRate port (the LV2 spec: such bounds are multiples of the
+ * sample rate, the port value is not).
+ * PRE: in != NULL, k < plugin->n_controls, and min, max and def are not NULL.
+ * POST: *min <= *def <= *max. */
+void lv2_instance_control_range(const struct lv2_instance *in, uint32_t k, float *min, float *max, float *def);
+
+/** The rate the lv2:sampleRate ports are scaled at: the rate lv2_core_rate_set said when the instance was made
+ * (LV2_CORE_STATED_RATE when none was said) until an activate tells the real one, then that activate's rate.
+ * PRE: in != NULL.
+ * POST: a positive, finite rate in Hz; the instance is unchanged. */
+double lv2_instance_scale_rate(const struct lv2_instance *in);
+
+/** [main-thread] The rate the host runs at, when it knows it before any activate: the instances made from now on scale
+ * their lv2:sampleRate controls at it, so an activate at that rate moves no parameter range. A rate that is not
+ * positive and finite goes back to LV2_CORE_STATED_RATE.
+ * PRE: none (any rate).
+ * POST: instances made from now on scale at `rate`, or at LV2_CORE_STATED_RATE for one not positive and finite;
+ * instances already made are unchanged. */
+void lv2_core_rate_set(double rate);
 
 /* [thread-safe] The value of control `k`: an input as last written, the bypass's hold, an output as the last run
  * published it. */

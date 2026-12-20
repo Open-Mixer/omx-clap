@@ -22,7 +22,7 @@
  * output of the same cycle (an identity effect), and the frame time is the cycle's. Each case runs in a child of its
  * own, from the feeder's initial state:
  *   - go before the cycle: the source and the recorder both start in it;
- *   - go between the source's callback and the recorder's in one cycle, as it landed in omx-clap-core#56's red CI run
+ *   - go between the source's callback and the recorder's in one cycle, as it landed in omx-clap#56's red CI run
  *     (the recordings one quantum early against the source, sample 0 of each arm being the source's sample -quantum);
  *   - go after both callbacks of a cycle: both start in the next.
  * In every case each recording equals the source sample for sample. The recorder's callback always runs after the

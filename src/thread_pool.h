@@ -44,10 +44,16 @@ void thread_pool_release(void);
  * 1 when it changed them or was refused, with `line` the log line saying which; 0 otherwise */
 int thread_pool_follow(char *line, size_t size);
 
-/* the audio thread of an instance holding the pool, inside its request_exec: tasks 0 to num - 1 of `in`, run by the
+/** the audio thread of an instance holding the pool, inside its request_exec: tasks 0 to num - 1 of `in`, run by the
  * helpers and the calling thread, all ended when it returns 0; *late is 1 when the wait for the helpers ran past
  * `budget_ns`. -1: not run (another request holds the pool, or num is 1 or above the hand-out word's 65535), the caller
- * runs them serial */
+ * runs them serial. The first request from a thread records it as the one the helpers follow and wakes the control
+ * loop (omx_clap_host_wake), whose tick sets the helpers to that thread's scheduling (thread_pool_follow): the loop is
+ * woken by work, never by a clock, so without the wake the helpers kept the priority guessed at the grant.
+ * PRE: none (a NULL `in` or `late` is refused: -1, nothing run, so the audio thread reaches no failure report).
+ * POST: -1 with none run by the pool (and *late untouched when `late` is NULL); else *late is set and 0 with every task
+ * ended; a thread asking for the first time is the one thread_pool_follow reads, and the control loop has been woken
+ * once for it. */
 int thread_pool_run(struct omx_clap_instance *in, uint32_t num, uint64_t budget_ns, int *late);
 
 /* whether the calling thread is a helper running a task of `in` (the audio role of the instance, for that task) */

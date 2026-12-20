@@ -42,21 +42,21 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "clap_host.h"
-#include "clap_meters.h"
-#include "hosted_stage_limits.h"
+#include <omx-clap/host.h>
+#include <omx-clap/meters.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "lv2_core.h"
 #include "lv2_locate.h"
 #include "scan_codes.h"
 #include "scan_fields.h"
 #include "scan_panel.h"
 
-#include <plugin-hostd/protocol.h>
-#include <omxcontract/omx_domain.h>
+#include <plugin-hostd-protocol/surface.h>
+#include <omx-contract/domain.h>
 
 
 /* The scopes of the dump are the words of the scan domain's SCAN_FIELD_SCOPES (contract.d/scan/scan.json), read once at start-up through
- * libomx-domain, never literals here (omx-contract docs/consumer-move.md, step 4). Only the codes, which index the words, are compiled in
+ * libomx-contract-domain, never literals here (omx-contract docs/consumer-move.md, step 4). Only the codes, which index the words, are compiled in
  * (scan_codes.h, the one item C indexes by). This is a command line: it reads OMX_CONTRACT_PATH, a ':' list of directories standing where
  * the contract directory stands (the first that holds the domain wins), and passes each to omx_domain_open_at; without it, the installed
  * directory. The library code of omx-clap never reads it. A missing or invalid domain is refused by name, exit 78; no version

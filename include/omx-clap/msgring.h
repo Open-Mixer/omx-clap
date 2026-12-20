@@ -22,7 +22,7 @@
  * @brief A single-producer single-consumer ring of length-prefixed records. */
 
 /*
- * omx_msgring.h: the variable-length SPSC message ring between an in-process plugin's RT `run()`
+ * omx-clap/msgring.h: the variable-length SPSC message ring between an in-process plugin's RT `run()`
  * and its own non-RT worker thread. Part of the shared host-services layer: used by the CLAP
  * core's hosts and by an LV2 adapter's worker, with nothing of any one console in it.
  *
@@ -50,8 +50,8 @@
  * ACQUIRE-loads `head` before reading them, and RELEASE-stores `tail` only after it is done with
  * the payload, so the producer never overwrites bytes the consumer is still reading.
  */
-#ifndef OMX_MSGRING_H
-#define OMX_MSGRING_H
+#ifndef OMX_CLAP_MSGRING_H
+#define OMX_CLAP_MSGRING_H
 
 #include <stdatomic.h>
 #include <stdint.h>
@@ -147,4 +147,4 @@ static inline void omx_msgring_pop(struct omx_msgring *r) {
   atomic_store_explicit(&r->tail, t + omx_msgring_record_bytes(size), memory_order_release);
 }
 
-#endif /* OMX_MSGRING_H */
+#endif /* OMX_CLAP_MSGRING_H */

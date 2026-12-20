@@ -122,7 +122,8 @@ A root the host cannot make or write is said on stderr, and a plugin that
 requires
 .B state:makePath
 is then refused with
-.BR "resp \-102 hosting.features.missing" .
+.BR "resp \-102 hosting.features.missing http://lv2plug.in/ns/ext/state#makePath" ,
+the code followed by the URI of each required feature the host does not offer.
 .TP
 .BR \-t ", " \-\-follow\-jack\-transport
 Hand every plugin the JACK transport: playing while it rolls, its frame as
@@ -479,8 +480,9 @@ an unset or relative value is
 .B LV2_PATH
 The directories searched for the bundle of an LV2 plugin, separated by
 .BR : ;
-unset, ~/.lv2, /usr/local/lib64/lv2, /usr/local/lib/lv2, /usr/lib64/lv2 and
-/usr/lib/lv2.
+unset, the default list plugin-hostd-protocol declares (its domain
+.IR search-paths ,
+~/.lv2 first).
 .TP
 .B WAYLAND_DISPLAY
 The compositor a plugin's own window goes on first, when the plugin offers a

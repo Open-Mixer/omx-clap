@@ -29,7 +29,7 @@ arm() {
     log=$dir.log
     rm -rf "$dir"
     mkdir -p "$dir"
-    cp -a "$root/src" "$root/lv2" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
+    cp -a "$root/src" "$root/lv2" "$root/include" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
     sed -i -e "$expr" "$dir/$file"
     if cmp -s "$root/$file" "$dir/$file"; then
         echo "FAIL $name: the sed left $file as it was"

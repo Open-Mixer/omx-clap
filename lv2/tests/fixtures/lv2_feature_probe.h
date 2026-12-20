@@ -15,6 +15,9 @@
 #define LV2_FEATURE_PROBE_WORKER_URI "urn:openmixer:test:feature-probe#needs-worker"
 #define LV2_FEATURE_PROBE_RTMEMPOOL_URI "urn:openmixer:test:feature-probe#needs-rtmempool"   /* requires the pool's deprecated URI, as zynadd does */
 #define LV2_FEATURE_PROBE_RTMEMPOOL_SPELLED_URI "urn:openmixer:test:feature-probe#needs-rtmempool-spelled"   /* requires rtmempool#Pool */
+#define LV2_FEATURE_PROBE_POW2_URI "urn:openmixer:test:feature-probe#needs-pow2"   /* requires a fixed, power-of-two block, as
+                                                                                  * the MOD pitch shifters do; options:interface */
+#define LV2_FEATURE_PROBE_TOLD_URI "urn:openmixer:test:feature-probe#told"   /* requires nothing; options:interface */
 
 /* the line the probe logs at instantiate, with the rate as an integer */
 #define LV2_FEATURE_PROBE_LINE "feature-probe: instantiated at %d Hz\n"
@@ -62,6 +65,7 @@ struct lv2_feature_probe
                                      * destroyed: 1; 0 when a step refused, -1 without the feature */
     int pool_v1_round_trip;         /* the same through the deprecated URI's struct */
     int pool_spelled_round_trip;    /* the same through the entry spelled rtmempool#Pool */
+    unsigned options_set_calls;     /* the twins with options:interface: the host told new options, since instantiate */
 };
 extern struct lv2_feature_probe lv2_feature_probe;
 

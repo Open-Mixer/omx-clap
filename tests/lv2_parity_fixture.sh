@@ -51,7 +51,7 @@ t "the host fixture at 96000, $repeats runs: every one IDENTICAL ($repeat_bad no
 pass "$out/sabotage" offset
 t "sabotage (the adapter one sample late): no IDENTICAL ($(classes "$out/sabotage"))" \
   "[ \$(tail -n +2 '$out/sabotage/parity.tsv' | wc -l) = 6 ] && ! tail -n +2 '$out/sabotage/parity.tsv' | cut -f3 | grep -qx IDENTICAL"
-# the property fixture (omx-clap-core#15, adapter spec §10.3/§10.4): the second instance of each host is given the same
+# the property fixture (omx-clap#15, adapter spec §10.3/§10.4): the second instance of each host is given the same
 # path, mod-host by patch_set with the property's URI, omx-clap-host by property_set with its symbol; the first of each
 # stays unset. The path names a file holding -12: each host's set instance must play 12.00 dB under its unset one, and
 # the two hosts' set instances bit for bit alike, at both rates. With LV2_PARITY_SABOTAGE=property the adapter's set

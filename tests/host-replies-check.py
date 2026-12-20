@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-"""The replies this package declares, typed and named (omx-clap-core#49): OMX_CLAP_REPLIES of the omx-clap domain
+"""The replies this package declares, typed and named (omx-clap#49): OMX_CLAP_REPLIES of the omx-clap domain
 (contract.d/omx-clap/omx-clap.json) types each reply whose verb omx-clap-host answers, in plugin-hostd-protocol's reply form
 (plugin-hostd-protocol#19): resp 0 or resp count, then name:type for each field, each type one of the protocol table's
 arg_types or one OMX_CLAP_REPLY_TYPES declares, once. And the code that writes each reply names the same fields: the
@@ -49,10 +49,10 @@ VERB_ITEMS = ('PLUGIN_HOSTD_PROTOCOL_SHARED_VERBS', 'PLUGIN_HOSTD_PROTOCOL_CLAP_
 # mod-host.h whose reply its host-dispatch writes from a struct it declares, and property_list, whose family the
 # protocol's PHD_REPLY_ARGS types; their typed form is the protocol's to give
 PROTOCOL_OWNED = {
-    'remotePages': 'include/host-dispatch.h (host_plugin_info_t.remote_pages, the count the dispatcher answers)',
-    'remotePageGet': 'include/host-dispatch.h (host_remote_page_t, the fields the dispatcher writes)',
-    'paramInfo': 'include/host-dispatch.h (host_param_info_t, the fields the dispatcher writes)',
-    'propertyList': 'include/plugin-hostd/protocol.h (PHD_REPLY_ARGS, which types property_info and property_get)',
+    'remotePages': 'include/plugin-hostd-protocol/dispatch.h (host_plugin_info_t.remote_pages, the count the dispatcher answers)',
+    'remotePageGet': 'include/plugin-hostd-protocol/dispatch.h (host_remote_page_t, the fields the dispatcher writes)',
+    'paramInfo': 'include/plugin-hostd-protocol/dispatch.h (host_param_info_t, the fields the dispatcher writes)',
+    'propertyList': 'include/plugin-hostd-protocol/surface.h (PHD_REPLY_ARGS, which types property_info and property_get)',
 }
 # this package's replies not typed yet, each with what it needs
 PENDING = {

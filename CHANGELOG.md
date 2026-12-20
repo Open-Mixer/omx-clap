@@ -4,6 +4,42 @@
 
 Lines for the next release; the release moves them into debian/changelog and the spec.
 
+- A sampler loads its sample every time (#351): drumkv1 and samplv1 send their worker the address of the path inside
+  the patch:Set run() was handed, and the adapter wrote the next block's inputs over it, so a load whose work() ran
+  after a later block's notes read a clobbered path and stayed silent (drumkv1, about one load in ten in the Zynthian
+  container). The input buffers a run scheduled work from are now held until the worker has serviced that run's
+  requests; the next blocks are written into one of three spare sets, the ports connected there. With all three held
+  the oldest is written over and counted, `lv2_counters.inputs_overwritten`, never waited for. `make test-properties`
+  arm byref: 50 loads through a pointer into the input, under a label written into every following block, each at its
+  level (0 of 50 before).
+- An LV2 control port with `lv2:sampleRate` reaches the plugin in Hz: its bounds and default are fractions of the rate,
+  which the adapter passed on as they are. swh bandpass_a_iir's centre (0.0001 .. 0.45, default 0.112575) ran at
+  0.11 Hz instead of 5403.6 Hz at 48 kHz, near silence (-58 dBFS at defaults) and unstable after a state round trip
+  (-44 to -64 dBFS). The CLAP parameter is the port value; its range and default are the declared ones times the rate
+  the plugin is created at: the graph's, which omx-clap-host now says through `omx_clap_lv2_rate_set`, else 48 kHz. An
+  activate at another rate scales them again and calls `params.rescan(ALL)`; a value still at the default follows the
+  rate, any other stays the frequency it is, held inside the range. About 16 bundles of the Zynthian
+  image declare it (blop, Harmless, Helm, Larynx, Modulay, Shiroverb, the swh filters). `lv2_clap_test` srate: run()
+  reads 5403.6 Hz at 48 kHz and 10807.2 Hz at 96 kHz (0.1126 before), 1000 Hz through state, a preset and get_value.
+- A refusal `hosting.features.missing` names the features: the adapter's clap.log line, a new
+  `omx_clap_lv2_last_refusal_detail` and omx-clap-host's add reply carry each required feature's URI the adapter does
+  not offer, after the code (`resp -102 hosting.features.missing http://lv2plug.in/ns/ext/buf-size#fixedBlockLength
+  http://lv2plug.in/ns/ext/buf-size#powerOf2BlockLength` for the MOD pitch shifters, 2Voices, Capo, Drop, Harmonizer,
+  Harmonizer2, HarmonizerCS, SuperCapo, SuperWhammy; cabsim-IR-loader requires powerOf2BlockLength). The code itself is
+  unchanged, a contract code matched whole. `lv2_host_test` and `lv2_clap_test` refusals: a twin requiring both reads
+  both, in URI order; before, the code alone.
+- `bufsz:powerOf2BlockLength` is handed under a fixed block at an activation whose length is a power of two: omx-clap-host
+  declares the fixed block (every cycle the JACK buffer size, a change of it an activation again), so at a buffer size of
+  a power of two the MOD pitch shifters (mod-devel 2Voices, Capo, Drop, Harmonizer, Harmonizer2, HarmonizerCS,
+  SuperCapo, SuperWhammy, which require it with `fixedBlockLength`) and cabsim-IR-loader are admitted and run; before,
+  each was refused `hosting.features.missing`. At a size that is no power of two it is not handed and such a plugin is
+  refused at that activation; a running instance whose new length changes what holds is instantiated again rather than
+  told the length through `options:interface`, so no plugin keeps a promise the host no longer keeps. `lv2_host_test`
+  pow2 under fixed, `lv2_features_test` block.
+- A `state_save` that fails answers its own code, `-110` `reply.host.state-save-failed` (plugin-hostd-protocol), where it
+  answered the load's `-105` `reply.host.state-load-failed`: a folder that cannot be made, a state the plugin would not
+  give, a file that could not be written. A client told a save failed no longer reads that a state would not load.
+  `effects_meter_test` (the host's own effects.c), `jack_e2e` state_save into a folder under a file.
 - A sample in a data directory is portable with its data root (lv2-as-clap-adapter spec §6.5, owner 2026-12-10): the
   host declares its data roots once, `OMX_CLAP_PATH_ROOTS` for omx-clap-host (one `<name>=<directory>` a line, what a
   Zynthian derives from zynthian_portable_path.py's table; plugin-hostd's workers inherit it), `omx_clap_lv2_path_roots`

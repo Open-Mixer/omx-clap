@@ -49,6 +49,7 @@ tests/fake_state.clap
 tests/fake_gui.clap
 tests/fake_gui_wl.clap
 tests/fake_panel.clap
+tests/fake_curve.clap
 tests/panel_abi_test
 tests/scan_panel_words_test
 tests/jack_meter_source
@@ -91,6 +92,7 @@ tests/xrun_report_test
 tests/live_list_test
 tests/state_root_test
 tests/jack_xrun_shim.so
+tests/jack_thread_init_shim.so
 tests/hosted_cost_bench
 tests/hosted_cost_bench_lv2
 tests/hosted_clamp_test

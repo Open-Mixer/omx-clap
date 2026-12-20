@@ -20,7 +20,7 @@
 
 /*
  * lv2_property_fixture.c: the plugin of omx-property-fixture.lv2, a test fixture and never a shipped plugin
- * (lv2-as-clap-adapter spec §10.3, omx-clap-core#15).
+ * (lv2-as-clap-adapter spec §10.3, omx-clap#15).
  *
  *   urn:openmixer:test:property-fixture   out = in x gain. Its patch:writable, patch:readable atom:Path `gainfile`
  *                                         names a file holding a gain in dB: a patch:Set of it in run() is handed to
@@ -37,13 +37,22 @@
  *                                         patch:property and patch:value (Sfizz's sfizz:Notify). Its gainfile is
  *                                         writable and not readable, its label readable.
  *
+ *   urn:openmixer:test:property-fixture#byref   the same as the first, as drumkv1 and samplv1 hand a set path to their
+ *                                         worker (omx-clap#351): the request carries a POINTER to the path inside
+ *                                         the patch input's patch:Set, not the path, and work() reads through it only
+ *                                         after the host has run two more blocks (drumkv1 adds its element before it
+ *                                         opens the file). A host that writes the next blocks' inputs over the bytes
+ *                                         that run() was handed loads a clobbered path, and the gain stays at 0 dB.
+ *
  * Nothing is allocated or locked in run().
  */
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <lv2/atom/atom.h>
 #include <lv2/atom/forge.h>
@@ -58,6 +67,9 @@
 #define FX_GAINFILE FX_URI "#gainfile"
 #define FX_LABEL FX_URI "#label"
 #define FX_ASKED_URI FX_URI "#asked"
+#define FX_BYREF_URI FX_URI "#byref"
+#define FX_BYREF_WAIT_RUNS 2u           // #byref: the blocks work() waits for before it reads through the pointer
+#define FX_BYREF_WAIT_US 500000u        // and the longest it waits for them
 #define FX_NOTIFY FX_URI "#Notify"
 #define FX_TEXT_MAX 4096u
 
@@ -88,6 +100,15 @@ struct fx
     int asked;                      // the #asked twin: no echo, the path the plugin's once loaded, Gets answered FX_NOTIFY
     char loading[FX_TEXT_MAX];      // #asked: the path set, until work_response() makes it the plugin's
     uint32_t loading_len;
+    int byref;                      // the #byref twin: the worker is handed a pointer into the patch input
+    _Atomic uint32_t runs;          // #byref: the blocks run, read by work() on the worker's thread
+};
+
+/* #byref's request: where the path is in the input the run read, and the block that read it (drumkv1's message) */
+struct byref_msg
+{
+    const char *path;
+    uint32_t run;
 };
 
 /* the dB a file holds, read on the worker's thread or at restore; 0 dB for a file that cannot be read */
@@ -142,6 +163,7 @@ static LV2_Handle instantiate(const LV2_Descriptor *d, double rate, const char *
     p->u.label = p->map->map(p->map->handle, FX_LABEL);
     p->u.notify = p->map->map(p->map->handle, FX_NOTIFY);
     p->asked = strcmp(d->URI, FX_ASKED_URI) == 0;
+    p->byref = strcmp(d->URI, FX_BYREF_URI) == 0;
     lv2_atom_forge_init(&p->forge, p->map);
     p->gain = 1.0f;
     return p;
@@ -228,6 +250,15 @@ static void run(LV2_Handle h, uint32_t frames)
                 keep_text(p->loading, &p->loading_len, value);
                 p->schedule->schedule_work(p->schedule->handle, p->loading_len + 1u, p->loading);
             }
+            else if (((const LV2_Atom_URID *)property)->body == p->u.gainfile && value->type == p->u.atom_path && p->byref)
+            {
+                // #byref: the request names the path where it lies in the input, as drumkv1's does
+                const struct byref_msg msg = { LV2_ATOM_BODY_CONST(value), atomic_load_explicit(&p->runs, memory_order_relaxed) };
+
+                keep_text(p->path, &p->path_len, value);
+                p->schedule->schedule_work(p->schedule->handle, sizeof(msg), &msg);
+                p->echo_path = 1;
+            }
             else if (((const LV2_Atom_URID *)property)->body == p->u.gainfile && value->type == p->u.atom_path)
             {
                 keep_text(p->path, &p->path_len, value);
@@ -252,14 +283,41 @@ static void run(LV2_Handle h, uint32_t frames)
     p->echo_path = p->echo_label = 0;
     for (i = 0; i < frames; i++)
         p->out[i] = p->in[i] * p->gain;
+    atomic_fetch_add_explicit(&p->runs, 1u, memory_order_release);
+}
+
+/* #byref: the blocks after the one that scheduled the request, waited for (bounded), then the file through the pointer */
+static float byref_db(struct fx *p, const struct byref_msg *msg)
+{
+    const struct timespec tick = { 0, 100000L };
+    char path[FX_TEXT_MAX];
+    uint32_t waited;
+
+    for (waited = 0; waited < FX_BYREF_WAIT_US
+                     && atomic_load_explicit(&p->runs, memory_order_acquire) - msg->run < FX_BYREF_WAIT_RUNS + 1u; waited += 100u)
+        nanosleep(&tick, NULL);
+    // the bytes as they are now: bounded, so a clobbered path is a wrong path, never a read past the buffer
+    memcpy(path, msg->path, sizeof(path) - 1u);
+    path[sizeof(path) - 1u] = '\0';
+    return db_of_file(path);
 }
 
 static LV2_Worker_Status work(LV2_Handle h, LV2_Worker_Respond_Function respond, LV2_Worker_Respond_Handle rh, uint32_t size,
                               const void *data)
 {
+    struct fx *p = h;
     float db;
 
-    (void)h;
+    if (p->byref)
+    {
+        struct byref_msg msg;
+
+        if (size != sizeof(msg))
+            return LV2_WORKER_ERR_UNKNOWN;
+        memcpy(&msg, data, sizeof(msg));
+        db = byref_db(p, &msg);
+        return respond(rh, sizeof(db), &db);
+    }
     if (!size || ((const char *)data)[size - 1] != '\0')
         return LV2_WORKER_ERR_UNKNOWN;
     db = db_of_file(data);
@@ -361,8 +419,9 @@ static void cleanup(LV2_Handle h) { free(h); }
 
 static const LV2_Descriptor g_descriptor = { FX_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
 static const LV2_Descriptor g_asked = { FX_ASKED_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
+static const LV2_Descriptor g_byref = { FX_BYREF_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
 
 LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index)
 {
-    return index == 0 ? &g_descriptor : index == 1 ? &g_asked : NULL;
+    return index == 0 ? &g_descriptor : index == 1 ? &g_asked : index == 2 ? &g_byref : NULL;
 }

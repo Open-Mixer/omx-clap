@@ -15,8 +15,8 @@
  * LV2 adapter's (omx-clap-lv2/), whose static archive carries its own hidden copy: a program that links only the archive
  * (plugin-qualify's measurers) defines OMX_ABI_LV2 before it includes this header, and gets that copy's names.
  */
-#ifndef OMX_ABI_GUARD_H
-#define OMX_ABI_GUARD_H
+#ifndef OMX_CLAP_ABI_GUARD_H
+#define OMX_CLAP_ABI_GUARD_H
 
 #include <stdatomic.h>
 #include <stdint.h>
@@ -116,7 +116,7 @@ static inline void omx_abi_guard_block(struct omx_abi_guard *g)
     atomic_fetch_add_explicit(&g->block, 1, memory_order_relaxed);
 }
 
-/* the control loop's wake (clap_host.h, docs/control-loop.md), named weakly: the LV2 adapter's archive and a program
+/* the control loop's wake (omx-clap/host.h, docs/control-loop.md), named weakly: the LV2 adapter's archive and a program
  * that links the guard without the core have none, and their first clobber is read by whoever asks, as before. The unit
  * that defines it (src/control_wake.c) names it strongly, so its definition is not made weak. Default visibility either
  * way: a hidden weak reference in the adapter's archive would bind to nothing in the program that links the core */

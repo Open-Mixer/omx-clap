@@ -23,7 +23,7 @@ export declare const HOSTED_STAGE_LIMITS: {
   readonly portChannels: 64;
   readonly auxOutputs: 64;
   readonly auxInputs: 64;
-  readonly stateMaxBytes: 1048576;
+  readonly stateMaxBytes: 16777216;
   readonly logBytes: 256;
   readonly rolePollUs: 1000;
   readonly roleTimeoutUs: 200000;

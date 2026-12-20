@@ -4,7 +4,8 @@
     "test-supplements runs clap_properties_test on a copy of the fixture whose TTL lists neither (an LSP sampler's shape,",
     "plugin-hostd#417) with this rendered bundle loaded as the plugin's data, and on the copy alone, which must fail.",
     "The #asked twin (plugin-hostd#396) names the fixture's own properties, so its family's property template names",
-    "them, and only its label is readable, as its TTL says."
+    "them, and only its label is readable, as its TTL says. The #byref twin (#351) names them the same way, both",
+    "readable."
   ],
   "bundle": "omx-property-supplement.lv2",
   "families": [
@@ -28,6 +29,18 @@
       "plugins": [
         {"uri": "urn:openmixer:test:property-fixture#asked", "properties": [
           {"id": "gainfile", "label": "Gain file"},
+          {"id": "label", "label": "Label", "range": "String", "readable": true}
+        ]}
+      ]
+    },
+    {
+      "name": "the property fixture's #byref twin",
+      "read_on": "lv2_property_fixture.c",
+      "property": "urn:openmixer:test:property-fixture#{id}",
+      "file_types": "txt",
+      "plugins": [
+        {"uri": "urn:openmixer:test:property-fixture#byref", "properties": [
+          {"id": "gainfile", "label": "Gain file", "readable": true},
           {"id": "label", "label": "Label", "range": "String", "readable": true}
         ]}
       ]

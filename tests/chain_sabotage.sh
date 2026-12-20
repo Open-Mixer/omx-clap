@@ -27,7 +27,7 @@ arm() {
     log=$dir.log
     rm -rf "$dir"
     mkdir -p "$dir"
-    cp -r "$root/src" "$root/lv2" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
+    cp -r "$root/src" "$root/lv2" "$root/include" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
     # what the worktree built is not the copy's: everything is built again from the sabotaged sources
     make -s -C "$dir" clean >/dev/null 2>&1
     sed -i -e "$expr" "$dir/$file"

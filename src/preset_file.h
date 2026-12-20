@@ -33,8 +33,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <omx-clap/hosted_stage_limits.h>
 
-#include <plugin-hostd/protocol.h>
+#include <plugin-hostd-protocol/surface.h>
 
 /* the format word and the two versions a file may carry; any other is refused */
 #define PRESET_FORMAT_PREFIX  "org.openmixer.preset/"
@@ -61,7 +62,10 @@
 #define PRESET_CODE_NOT_APPLIED     "PRESET_NOT_APPLIED"
 
 /* the largest preset file read, in bytes: a state body of OMX_HOSTED_STAGE_STATE_MAX_BYTES in base64 and its parameters */
-#define PRESET_FILE_MAX_BYTES (3u * 1024u * 1024u)
+#define PRESET_FILE_MAX_BYTES (24u * 1024u * 1024u)
+/* a preset of the largest state this host saves is one it reads back: the body's base64 and 1 MiB for the rest */
+_Static_assert((OMX_HOSTED_STAGE_STATE_MAX_BYTES + 2u) / 3u * 4u + 1024u * 1024u <= PRESET_FILE_MAX_BYTES,
+               "PRESET_FILE_MAX_BYTES does not hold a preset of the largest state OMX_HOSTED_STAGE_STATE_MAX_BYTES");
 /* stricter than the protocol's ceiling, never above it: a file this host writes is one every reader of the format reads */
 _Static_assert(PRESET_FILE_MAX_BYTES <= PHD_PRESET_FILE_MAX,
                "PRESET_FILE_MAX_BYTES is above the protocol's PHD_PRESET_FILE_MAX: other readers would refuse such a file");

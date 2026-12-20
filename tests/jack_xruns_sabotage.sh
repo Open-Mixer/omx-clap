@@ -23,7 +23,7 @@ arm() {
     log=$dir.log
     rm -rf "$dir"
     mkdir -p "$dir"
-    cp -r "$root/src" "$root/lv2" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
+    cp -r "$root/src" "$root/lv2" "$root/include" "$root/tests" "$root/data" "$root/Makefile" "$root/VERSION" "$dir/"
     make -s -C "$dir" clean >/dev/null 2>&1
     local e
     for e in "$@"; do sed -i -e "$e" "$dir/src/effects.c"; done

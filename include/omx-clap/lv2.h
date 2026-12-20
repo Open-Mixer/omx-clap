@@ -38,7 +38,7 @@
 
 #include <clap/entry.h>
 
-#include "omx_lv2_features.h"
+#include <omx-clap/lv2_features.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,7 +64,7 @@ typedef struct omx_clap_lv2_config {
  * with another list is refused. */
 int omx_clap_lv2_configure(const omx_clap_lv2_config_t *cfg, char why[OMX_CLAP_LV2_WHY_MAX]);
 
-/* [main-thread] The feature options of the plugins created from now on (omx_lv2_features.h), NULL being the defaults,
+/* [main-thread] The feature options of the plugins created from now on (omx-clap/lv2_features.h), NULL being the defaults,
  * which are what the adapter did before it had options: 0, or -1 with `why` when they do not check, the options then
  * unchanged. A feature the configured list does not name is never offered, whatever the options say. The sink and the
  * capture buffer they name must outlive every plugin created under them. */
@@ -91,7 +91,7 @@ uint32_t omx_clap_lv2_saved_dir(const clap_plugin_t *plugin, char *buf, uint32_t
 
 struct omx_abi_clobber;
 /* [any thread] The first call into the LV2 plugin behind `plugin` (one this adapter created) that returned with a
- * callee-saved register changed: its registers, its function and its run block (src/abi_guard.h). The adapter put them
+ * callee-saved register changed: its registers, its function and its run block (include/omx-clap/abi_guard.h). The adapter put them
  * back inside the shim, so the CLAP host's own guard sees nothing: a host asks here. 1 and *out filled when there was
  * one; 0 otherwise, and for a plugin the adapter did not create. Such a plugin is run only in a worker of its own. */
 int omx_clap_lv2_abi_clobber(const clap_plugin_t *plugin, struct omx_abi_clobber *out);
@@ -174,11 +174,32 @@ const char *omx_clap_lv2_resource_hints_why(const clap_plugin_t *plugin);
  * a test that compares two hosts pins the worker's schedule. The real worker thread runs; only the schedule is pinned. */
 void omx_clap_lv2_worker_quiesce(const clap_plugin_t *plugin);
 
+/** [main-thread] The rate the host runs at, when it knows it before it activates a plugin: a plugin created from now on
+ * presents its lv2:sampleRate parameters (bounds and default declared as fractions of the rate, the value in Hz) scaled
+ * at it, so the activate at that rate leaves their ranges as they were read. Until it is said, and for a rate that is
+ * not positive and finite, 48000. An activate at another rate scales them again and calls params.rescan(ALL).
+ * PRE: none (any rate; one not positive and finite means 48000).
+ * POST: plugins created from now on scale their lv2:sampleRate parameters at `rate` (48000 for one not positive and
+ * finite); plugins already created are unchanged. */
+void omx_clap_lv2_rate_set(double rate);
+
 /* [main-thread] The code of the last refusal on the calling thread: what create_plugin, init or activate of a plugin
  * this adapter makes wrote to the host's clap.log before it failed (a hosting.* code), "" when the last of those calls
  * did not fail. A host that sees create_plugin return NULL, or init or activate return false, reads the reason here
  * rather than from its log. */
 const char *omx_clap_lv2_last_refusal(void);
+
+/* the bytes omx_clap_lv2_last_refusal_detail answers at most, its NUL included */
+#define OMX_CLAP_LV2_DETAIL_MAX 512
+
+/** [main-thread] What the last refusal on the calling thread names beyond its code, "" when it names nothing: for
+ * hosting.features.missing the URIs of the required features the adapter does not offer, in URI order, separated by
+ * one space. The code stays omx_clap_lv2_last_refusal's alone (a contract code, matched whole); a host that says why
+ * an add was refused writes this after it (omx-clap-host: "resp -102 <code> <uri> ..."). Cleared with the code.
+ * PRE: none.
+ * POST: a NUL-terminated string of at most OMX_CLAP_LV2_DETAIL_MAX bytes, never NULL, owned by the adapter and valid
+ * until the calling thread's next create_plugin, init or activate of a plugin the adapter makes. */
+const char *omx_clap_lv2_last_refusal_detail(void);
 
 /* [main-thread] The lv2:symbol of the control port that is the parameter `id` (its port index) of a plugin this adapter
  * created; NULL for an id that is no control port's (a patch parameter, the latency port, an audio port) or for a

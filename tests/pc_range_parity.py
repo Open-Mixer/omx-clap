@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
 # The installed omx-clap.pc names the libraries whose headers omx-clap's take in Requires.private (omx-contract and
-# omxdsp), by name and with no version: no hand-kept floor and no ceiling (owner ruling 2026-11-24). A consumer that builds through
+# omx-dsp), by name and with no version: no hand-kept floor and no ceiling (owner ruling 2026-11-24). A consumer that builds through
 # pkg-config takes whatever its build installed of the lower level. The .pc checked is the one `make install-lib`
 # writes, not its template.
 #
@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 # the pkg-config names the installed .pc must carry in Requires.private
-LIBRARIES = ["omx-contract", "omxdsp"]
+LIBRARIES = ["omx-contract", "omx-dsp"]
 
 
 def requires_private(pc_text):
@@ -60,7 +60,7 @@ def self_test():
         for line in found:
             print("     " + line)
         return 1
-    print("ok   the tree's installed omx-clap.pc names omx-contract and omxdsp with no version")
+    print("ok   the tree's installed omx-clap.pc names omx-contract and omx-dsp with no version")
     failed = 0
     for label, planted in (("a floor", "omx-contract >= 3.0.0"), ("a ceiling", "omx-contract < 4")):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,11 +69,11 @@ def self_test():
             tpl_path = os.path.join(tree, "omx-clap.pc.in")
             with open(tpl_path, encoding="utf-8") as f:
                 tpl = f.read()
-            if "Requires.private: omxdsp, omx-contract, " not in tpl:
+            if "Requires.private: omx-dsp, omx-contract, " not in tpl:
                 print("FAIL the arm no longer applies: the template's Requires.private changed")
                 return 1
             with open(tpl_path, "w", encoding="utf-8") as f:
-                f.write(tpl.replace("Requires.private: omxdsp, omx-contract, ", "Requires.private: omxdsp, %s, " % planted))
+                f.write(tpl.replace("Requires.private: omx-dsp, omx-contract, ", "Requires.private: omx-dsp, %s, " % planted))
             with tempfile.TemporaryDirectory() as dest:
                 pc = installed_pc(tree, dest)
             if check(pc):
@@ -94,7 +94,7 @@ def main():
         print("FAIL " + line)
     if found:
         sys.exit(1)
-    print("ok   the installed omx-clap.pc names omx-contract and omxdsp with no version")
+    print("ok   the installed omx-clap.pc names omx-contract and omx-dsp with no version")
 
 
 if __name__ == "__main__":

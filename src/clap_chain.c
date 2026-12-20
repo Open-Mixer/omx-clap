@@ -21,7 +21,7 @@
 /*
 ************************************************************************************************************************
 *
-* The chain (clap_chain.h, docs/chain.md): the members as the control thread keeps them, in order, and the walk a cycle
+* The chain (omx-clap/chain.h, docs/chain.md): the members as the control thread keeps them, in order, and the walk a cycle
 * reads, one of two plans. A change builds the spare plan, publishes it with one store and waits for the cycle that may
 * still be reading the other to leave, so the cycle reads a plan no control thread writes and takes no lock.
 *
@@ -40,7 +40,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "clap_chain.h"
+#include <omx-clap/chain.h>
 
 
 /*

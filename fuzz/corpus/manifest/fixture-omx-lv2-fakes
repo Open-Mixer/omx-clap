@@ -1,6 +1,6 @@
 urn:omx:test:pad:mono#0# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-# The fakes of lv2_fakes.c: one binary, eleven plugins.
+# The fakes of lv2_fakes.c: one binary, twelve plugins.
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
@@ -58,3 +58,13 @@
     a lv2:Plugin ;
     lv2:binary <omx-lv2-fakes.so> ;
     rdfs:seeAlso <omx-lv2-fakes.ttl> .
+
+<urn:omx:test:srate:mono#0>
+    a lv2:Plugin ;
+    lv2:binary <omx-lv2-fakes.so> ;
+    rdfs:seeAlso <omx-lv2-fakes.ttl> .
+
+<urn:omx:test:srate-preset:1k>
+    a <http://lv2plug.in/ns/ext/presets#Preset> ;
+    lv2:appliesTo <urn:omx:test:srate:mono#0> ;
+    rdfs:seeAlso <omx-lv2-fakes-presets.ttl> .

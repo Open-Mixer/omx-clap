@@ -3,14 +3,14 @@
 # Meters: one extension for one fact
 
 A plugin's meters (its gain reduction, its levels) are one fact, and two CLAP extensions carried it:
-`org.openmixer.meters/1`, this repository's vendor extension (`omx_clap_ext.h`), and `clap.meters/1`, the CLAP
+`org.openmixer.meters/1`, this repository's vendor extension (`omx-clap/ext.h`), and `clap.meters/1`, the CLAP
 meters extension (`include/clap/ext/draft/meters.h`, proposed to the CLAP SDK in free-audio/clap#521). The host read
 only the vendor one. A plugin that wanted every host to draw its meters had to serve both and publish each number
 twice.
 
 ## Decision
 
-`clap.meters/1` stays. `org.openmixer.meters/1` is removed: the host no longer asks for it, and `omx_clap_ext.h` no
+`clap.meters/1` stays. `org.openmixer.meters/1` is removed: the host no longer asks for it, and `omx-clap/ext.h` no
 longer declares it. It is not kept as an alias, read second or under another name: a plugin that offers only the
 vendor extension has no meters here.
 
@@ -20,7 +20,7 @@ Why `clap.meters/1`:
   with CLAP's sign, a level in dBFS), a channel count, and a read that is safe from any thread.
 - It carries what the vendor extension lacked: a display range, a flag promising that every channel of one read
   comes from the same block, an `other` kind, and a host callback for a meter list that changes.
-- Any CLAP host can read it. The rule `omx_clap_ext.h` already states holds for meters too: what CLAP covers is
+- Any CLAP host can read it. The rule `omx-clap/ext.h` already states holds for meters too: what CLAP covers is
   read through CLAP. A vendor extension is for what CLAP has no word for, and CLAP has one for meters.
 
 Why not the vendor one: only OpenMixer's plugins speak it, it has no display range and no coherence promise, and
@@ -44,7 +44,7 @@ for them, so the host does not forward them.
 A meter is read between blocks, so what it shows depends on who keeps the value until the read. Two halves, and each
 has one owner:
 
-- **The plugin holds.** A meter whose `flags` carry `OMX_CLAP_METER_IS_HELD` (bit 8, `src/clap_host.h`) keeps the block
+- **The plugin holds.** A meter whose `flags` carry `OMX_CLAP_METER_IS_HELD` (bit 8, `include/omx-clap/host.h`) keeps the block
   value until the host reads it: the largest level of the blocks since the last read, the deepest gain reduction,
   and any clip. `get_values()` hands that over and starts again. It may be called from any thread but the audio role,
   and the plugin has one reader. A burst of 10 ms between two reads is in the next read. The audio thread does the
@@ -97,7 +97,7 @@ own and passes nothing to the audio thread; the caller decides what to read and 
 
 ## The declaration
 
-No released CLAP SDK ships `clap/ext/draft/meters.h` yet, so `src/clap_meters.h` declares the draft's id and
+No released CLAP SDK ships `clap/ext/draft/meters.h` yet, so `include/omx-clap/meters.h` declares the draft's id and
 structures exactly as the draft does. If the extension's id or layout changes before it is merged, this header
 follows it.
 

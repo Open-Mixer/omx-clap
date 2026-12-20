@@ -35,8 +35,8 @@
 ************************************************************************************************************************
 */
 
-#ifndef OMX_LV2_FEATURES_H
-#define OMX_LV2_FEATURES_H
+#ifndef OMX_CLAP_LV2_FEATURES_H
+#define OMX_CLAP_LV2_FEATURES_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -71,7 +71,9 @@ enum omx_lv2_feature_kind
 #define OMX_LV2_FEATURES_ALL            (OMX_LV2_FEATURE_BIT(OMX_LV2_FEATURE_KINDS) - 1u)
 
 /* The buf-size declarations, made when OMX_LV2_F_BOUNDED is offered: each one a feature of its own in the array. A host
- * that declares FIXED runs every block at the declared maximum; one that declares POW2 runs blocks of a power of two. */
+ * that declares FIXED runs every block at the declared maximum; one that declares POW2 runs blocks of a power of two.
+ * Under FIXED, power of two is handed at an activation whose fixed length is a power of two, since every block is then
+ * that length, and not at another: a plugin requiring it is admitted, and refused at an activation of another length. */
 #define OMX_LV2_BLOCK_BOUNDED           (1u << 0)   /* bufsz:boundedBlockLength */
 #define OMX_LV2_BLOCK_FIXED             (1u << 1)   /* bufsz:fixedBlockLength */
 #define OMX_LV2_BLOCK_POW2              (1u << 2)   /* bufsz:powerOf2BlockLength */
@@ -164,11 +166,14 @@ int omx_lv2_features_admit(const struct omx_lv2_feature_options *o, const char *
 LV2_URID omx_lv2_urid_map(const char *uri);
 const char *omx_lv2_urid_unmap(LV2_URID id);
 
-/* Fill `b` with the features `o` (NULL: the defaults) offers, in the kinds' order and the declarations after them,
+/** Fill `b` with the features `o` (NULL: the defaults) offers, in the kinds' order and the declarations after them,
  * NULL-terminated, and return the array `instantiate` takes. The options carry param:sampleRate `rate` and the block
  * lengths: `min_frames` and `max_frames` unless the options name others, the nominal the maximum unless they name one.
  * `schedule` serves worker:schedule (the instance's own). NULL, nothing built, when the options do not check, when the
- * worker is offered and `schedule` is NULL, or when the block lengths reported have a minimum above their maximum. */
+ * worker is offered and `schedule` is NULL, or when the block lengths reported have a minimum above their maximum.
+ * PRE: none (a NULL `b` answers NULL; a NULL `o` means the defaults).
+ * POST: the NULL-terminated feature array held in `b`, valid while `b` lives and is not built again, its block
+ * declarations those that hold at `max_frames`; or NULL in the cases above. */
 const LV2_Feature *const *omx_lv2_features_build(struct omx_lv2_feature_block *b, const struct omx_lv2_feature_options *o,
                                                  double rate, uint32_t min_frames, uint32_t max_frames,
                                                  LV2_Worker_Schedule *schedule);

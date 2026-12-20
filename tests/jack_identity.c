@@ -29,7 +29,7 @@
  * the source started in, which the source records: go reaches the two clients'
  * callbacks at different moments of a cycle, and a recorder that started on
  * its own seeing go recorded a quantum early when go landed between the
- * source's callback and its own (omx-clap-core#56). */
+ * source's callback and its own (omx-clap#56). */
 
 #include <math.h>
 #include <stdatomic.h>

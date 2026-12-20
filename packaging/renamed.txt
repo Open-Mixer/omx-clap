@@ -4,10 +4,14 @@
 # The packages this source built under another name, one per line. A host holding the old name upgrades onto the new
 # one in one transaction: the new RPM package carries `Obsoletes: <old rpm> < <since>`, the new DEB package
 # `Breaks: <old deb> (<< <since>~)` and `Replaces: <old deb> (<< <since>~)` (the packaging spec's §2.1 table). No
-# Provides of an old name: nothing is kept working under it. tests/no_backcompat.py holds the spec and debian/control
-# to exactly these rows, and refuses any other Breaks, Replaces, Conflicts or Obsoletes.
+# Provides of an old name, but for a renamed library package, whose row ends in `provides`: its new RPM package also
+# carries `Provides: <old rpm> = %{version}-%{release}` for that one release (omx-contract docs/naming.md, rule 6), and
+# its `since` is the release itself, `%{version}-%{release}`, the relation migrate-names generates, never a typed
+# version. A rename one format does not make has - in its two columns. tests/no_backcompat.py holds the spec and debian/control
+# to exactly these rows, and refuses any other Breaks, Replaces, Conflicts, Obsoletes or Provides of an old name.
 #
-# old rpm               new rpm            old deb                 new deb            since
-omx-clap-core           omx-clap-libs      libomx-clap-core1       libomx-clap1       0.34.0
+# old rpm               new rpm            old deb                 new deb            since   provides
+omx-clap-core           omx-clap           libomx-clap-core1       libomx-clap1       0.34.0
 omx-clap-core-devel     omx-clap-devel     libomx-clap-core-dev    libomx-clap-dev    0.34.0
 omx-clap-core-contract  omx-clap-contract  omx-clap-core-contract  omx-clap-contract  0.34.0
+omx-clap-libs           omx-clap           -                       -                  %{version}-%{release}  provides

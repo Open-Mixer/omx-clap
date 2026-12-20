@@ -22,8 +22,8 @@
  * @brief The MIDI form of CLAP's note events: one conversion for the host's note output and the LV2 adapter. */
 
 /*
- * omx_clap_midi.h: how long a MIDI message is from its status byte, and the MIDI message a CLAP note on, note off or
- * choke is. The host writes a plugin's note output as MIDI with them (clap_stage.h), and the LV2 adapter feeds an LV2
+ * omx-clap/midi.h: how long a MIDI message is from its status byte, and the MIDI message a CLAP note on, note off or
+ * choke is. The host writes a plugin's note output as MIDI with them (omx-clap/stage.h), and the LV2 adapter feeds an LV2
  * MIDI input with them, so a note means the same bytes on both paths.
  *
  * Header only and inline, safe on the audio thread: no allocation, no lock, no call out.

@@ -303,6 +303,24 @@ static void unreadable_checks(const char *scan, const char *fake, char *out)
     CHECK(status == 0 && has(out, "test.passthrough"), "no path given: CLAP_PATH is searched first (%i)", status);
 }
 
+/* the default list is the declared one (plugin-hostd-protocol's domain search-paths): ~/.clap is its first folder, read
+ * under the HOME of whoever runs the scan; a HOME with no .clap finds nothing of the fixture (CSD-02) */
+static void default_list_checks(const char *scan, const char *fake, char *out)
+{
+    char home[] = "/tmp/clap_scan_home.XXXXXX", cmd[PATH_MAX * 2 + 64];
+    int status;
+
+    CHECK(mkdtemp(home) != NULL, "a scratch HOME");
+    status = run(out, "env -u CLAP_PATH HOME=%s %s --json 2>/dev/null", home, scan);
+    CHECK(!has(out, "test.passthrough"), "no path, an empty HOME: the fixture is not found (%i)", status);
+    snprintf(cmd, sizeof(cmd), "mkdir -p %s/.clap && cp %s %s/.clap/", home, fake, home);
+    CHECK(system(cmd) == 0, "the fixture is installed in the scratch HOME's ~/.clap");
+    status = run(out, "env -u CLAP_PATH HOME=%s %s --json 2>/dev/null", home, scan);
+    CHECK(status == 0 && has(out, "test.passthrough"), "no path, no CLAP_PATH: ~/.clap, the declared list's first folder, is searched (%i)", status);
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", home);
+    CHECK(system(cmd) == 0, "the scratch HOME is removed");
+}
+
 static void text_checks(const char *scan, const char *fake, char *out)
 {
     int status = run(out, "%s %s", scan, fake);
@@ -573,7 +591,7 @@ static void panel_checks(const char *scan, const char *fake, const char *panel, 
 
 /* the control layout fake_panel.clap's panel plugin publishes (org.openmixer.control-layout.draft/1, the cut-down shape
  * of proposal clap.control-layout/1), as a host may draw it: the entries kept in the plugin's order, and every entry that
- * breaks a rule of src/omx_clap_ext.h left out with its reason, one per rule; its panel-hostile plugin counts its
+ * breaks a rule of include/omx-clap/ext.h left out with its reason, one per rule; its panel-hostile plugin counts its
  * controls UINT32_MAX, which the scan refuses whole while it still reads the other tables */
 static void layout_checks(const char *scan, const char *fake, const char *panel, char *out)
 {
@@ -646,6 +664,7 @@ int main(int argc, char **argv)
     relative_checks(scan, argv[2], out);
     broken_checks(scan, argv[2], argv[3], argv[5], out);
     unreadable_checks(scan, argv[2], out);
+    default_list_checks(scan, argv[2], out);
     text_checks(scan, argv[2], out);
     if (argc > 4 && strcmp(argv[4], "-") != 0)
         delay_checks(scan, argv[4], out);
