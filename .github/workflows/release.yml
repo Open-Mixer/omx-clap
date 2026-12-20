@@ -87,7 +87,10 @@ jobs:
       staging: ${{ inputs.staging == true }}
       channel-level: ${{ inputs.channel-level }}
       same-pass: ${{ needs.samepass.outputs.list }}
-      package-name: omx-clap-host
+      # the spec's source package is omx-clap (0.41.0, the naming standard): its source RPM is omx-clap-<v>.src.rpm, and the
+      # release stages both the library and the host
+      package-name: omx-clap
+      binary-names: omx-clap omx-clap-host
       publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
     secrets: inherit
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.42.1
+Version:        0.42.2
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -352,6 +352,11 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Sun Dec 20 2026 Pau Aliagas <linuxnow@gmail.com> - 0.42.2-1
+- The release builds the RPMs under the source package's own name, omx-clap:
+  0.42.1 built every package and could not stage them. No change to the
+  libraries, the host or the contract.
+
 * Sat Dec 19 2026 Pau Aliagas <linuxnow@gmail.com> - 0.42.1-1
 - The tree's own checks agree with what it builds and ships: the host verbs
   test reads plugin-hostd-protocol/host_verbs.h, the sabotage copies carry

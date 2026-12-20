@@ -1,3 +1,11 @@
+omx-clap (0.42.2) unstable; urgency=medium
+
+  * The release builds the RPMs under the source package's own name, omx-
+    clap: 0.42.1 built every package and could not stage them. No change to
+    the libraries, the host or the contract.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Sun, 20 Dec 2026 02:59:33 +0100
+
 omx-clap (0.42.1) unstable; urgency=medium
 
   * The tree's own checks agree with what it builds and ships: the host
