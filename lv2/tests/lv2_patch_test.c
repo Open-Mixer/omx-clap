@@ -34,6 +34,7 @@
 #define BLOCK 64u
 #define FX_URI "urn:openmixer:test:patch-fixture"
 #define FX_PREFIX FX_URI "#"
+#define HELD_URI "urn:openmixer:test:held-fixture"
 
 static char g_dir[PATH_MAX], g_build[PATH_MAX];
 
@@ -59,9 +60,9 @@ static int index_of(const struct lv2_plugin *p, const char *symbol)
 }
 
 /* the plugin read and its binary loaded, as the CLAP shim's init does before an instance is made */
-static struct lv2_plugin *open_fx(const char *uri, char why[LV2_CORE_WHY_MAX])
+static struct lv2_plugin *open_fx(const char *dir, const char *uri, char why[LV2_CORE_WHY_MAX])
 {
-    struct lv2_bundle *b = lv2_bundle_ref(g_dir, why);
+    struct lv2_bundle *b = lv2_bundle_ref(dir, why);
     struct lv2_plugin *p = b ? lv2_plugin_open(b, uri, why) : NULL;
 
     lv2_bundle_unref(b);
@@ -96,7 +97,7 @@ static float ramp_in[BLOCK], ramp_out[BLOCK], scratch[BLOCK];
 static void t_structure(void)
 {
     char why[LV2_CORE_WHY_MAX] = "";
-    struct lv2_plugin *p = open_fx(FX_PREFIX "midi", why);
+    struct lv2_plugin *p = open_fx(g_dir, FX_PREFIX "midi", why);
     uint32_t j, k;
     const struct lv2_patch *g;
 
@@ -104,7 +105,7 @@ static void t_structure(void)
           "patch: a port that takes MIDI and patch is one port for both, the MIDI input and the patch input (%s)", why);
     if (p)
         lv2_plugin_close(p);
-    p = open_fx(FX_URI, why);
+    p = open_fx(g_dir, FX_URI, why);
     CHECK(p != NULL, "patch: the fixture opens and loads (%s)", why);
     if (!p)
         return;
@@ -136,7 +137,7 @@ static void t_structure(void)
 static void t_block(void)
 {
     char why[LV2_CORE_WHY_MAX] = "";
-    struct lv2_plugin *p = open_fx(FX_URI, why);
+    struct lv2_plugin *p = open_fx(g_dir, FX_URI, why);
     struct lv2_instance *in = p ? lv2_instance_new(p) : NULL;
     float v = 0.0f;
     uint32_t i;
@@ -218,7 +219,7 @@ static void t_ttl_default_is_not_state(void)
 {
     static const uint8_t note_on[3] = { 0x90, 60, 100 };
     char why[LV2_CORE_WHY_MAX] = "";
-    struct lv2_plugin *p = open_fx(FX_URI "#synth", why);
+    struct lv2_plugin *p = open_fx(g_dir, FX_URI "#synth", why);
     struct lv2_instance *in = p ? lv2_instance_new(p) : NULL;
     const int volume = p ? index_of(p, "volume") : -1;
     double db;
@@ -275,7 +276,7 @@ static void t_ttl_default_is_not_state(void)
 static void t_emitted(void)
 {
     char why[LV2_CORE_WHY_MAX] = "";
-    struct lv2_plugin *p = open_fx(FX_URI, why);
+    struct lv2_plugin *p = open_fx(g_dir, FX_URI, why);
     struct lv2_instance *in = p ? lv2_instance_new(p) : NULL;
     int gain_j = p ? index_of(p, "gain") : -1;
     float v = 0.0f;
@@ -304,35 +305,97 @@ static void t_emitted(void)
     lv2_plugin_close(p);
 }
 
-/* ---- the atom buffer of one event: the rest of a block's events are dropped and counted ---- */
+/* ---- the room of the property messages: the workers of omx-clap-host configure no atom buffer size, so what a port
+ * holds is what the plugin's own properties need ---- */
 
-static void t_drops(void)
+/* one instance of the URN twin, two numeric properties and no text: the values the host wrote, all in one block */
+static void t_room(void)
 {
-    static const struct lv2_core_config small = { lv2_core_provided, 1000u, 4096u, 0u, NULL, NULL };
     char why[LV2_CORE_WHY_MAX] = "";
-    struct lv2_plugin *p;
-    struct lv2_instance *in;
+    struct lv2_plugin *p = open_fx(g_dir, FX_PREFIX "urn", why);
+    struct lv2_instance *in = p ? lv2_instance_new(p) : NULL;
+    const double rates[2] = { 48000.0, 96000.0 };
     struct lv2_counters c;
-    uint32_t j;
-    int echoes = 0;
-    float v;
+    uint32_t i, k;
+    float v = 0.0f;
 
-    CHECK(lv2_core_configure(&small, why) == 0, "patch drop: configured with the smallest atom buffer (%s)", why);
-    p = open_fx(FX_URI, why);
-    in = p ? lv2_instance_new(p) : NULL;
-    CHECK(in != NULL && lv2_instance_activate(in, 48000.0, 1, BLOCK, why) == 0, "patch drop: an instance activates (%s)", why);
+    CHECK(in != NULL && p->n_patches == 2u && p->n_texts == 0, "patch room: a plugin with two numeric properties and no text opens (%s)", why);
     if (!in)
         return;
-    for (j = 0; j < p->n_patches; j++)
-        lv2_instance_patch_write(in, j, p->patches[j].def);
-    run_block(in, ramp_in, ramp_out);
+    lv2_instance_patch_write(in, 0, 0.25f);     // the cutoff, a factor on the audio: its URI sorts first
+    lv2_instance_patch_write(in, 1, 7.0f);
+    // the first block of each handle: the second one, of another rate, is told every value the first one had
+    for (k = 0; k < 2; k++)
+    {
+        CHECK(lv2_instance_activate(in, rates[k], 1, BLOCK, why) == 0, "patch room: activated at %.0f (%s)", rates[k], why);
+        run_block(in, ramp_in, ramp_out);
+        for (i = 0; i < BLOCK; i++)
+            scratch[i] = ramp_in[i] * 0.25f;
+        CHECK(bits_equal(ramp_out, scratch, BLOCK), "patch room %.0f: the first value reached the plugin", rates[k]);
+        CHECK(lv2_instance_patch_changed(in, 1, &v) && v == 7.0f, "patch room %.0f: and the second one in the same block (%g)", rates[k], v);
+    }
     lv2_instance_counters(in, &c);
-    CHECK(c.patch_dropped == p->n_patches - 1u, "patch drop: a block fits one event and drops the other %u, counted (%u)", p->n_patches - 1u, c.patch_dropped);
-    for (j = 0; j < p->n_patches; j++)
-        echoes += echoed(p, in, p->patches[j].symbol, &v);
-    CHECK(echoes == 1, "patch drop: exactly one event reached the plugin (%d)", echoes);
+    CHECK(c.patch_dropped == 0, "patch room: nothing is dropped (%u)", c.patch_dropped);
     lv2_instance_free(in);
     lv2_plugin_close(p);
+}
+
+/* the held fixture answers a patch:Get with one patch:Put that holds its values, as eg-params does: the value read after a
+ * load is the loaded one */
+static void t_answer(void)
+{
+    static const uint8_t control[3] = { 0xb0, 7, 100 };
+    char dir[PATH_MAX + 32], why[LV2_CORE_WHY_MAX] = "", *text;
+    struct lv2_plugin *p;
+    struct lv2_instance *in;
+
+    snprintf(dir, sizeof(dir), "%somx-held-fixture.lv2/", g_build);
+    p = open_fx(dir, HELD_URI, why);
+    in = p ? lv2_instance_new(p) : NULL;
+    CHECK(in != NULL && p->n_patches == 1u && p->n_texts == 0 && lv2_instance_activate(in, 48000.0, 1, BLOCK, why) == 0,
+          "patch answer: a plugin with one numeric property activates (%s)", why);
+    if (!in)
+        return;
+    lv2_instance_patch_write(in, 0, 0.125f);
+    lv2_instance_run(in, BLOCK);
+    text = lv2_instance_state_save(in);
+    lv2_instance_patch_write(in, 0, 0.875f);
+    lv2_instance_run(in, BLOCK);
+    CHECK(text && lv2_instance_patch_get(in, 0) == 0.875f && lv2_instance_state_take(in, text, why) == 0,
+          "patch answer: a state with 0.125 is loaded over 0.875 (%s)", why);
+    lv2_instance_run(in, BLOCK);
+    CHECK(lv2_instance_patch_get(in, 0) == 0.125f, "patch answer: the value read back is the loaded one (%g)", lv2_instance_patch_get(in, 0));
+    // a value no block has taken yet is older than the load: it is not put over what the load brings
+    lv2_instance_patch_write(in, 0, 0.875f);
+    CHECK(lv2_instance_state_take(in, text, why) == 0, "patch waiting: a state is loaded while a value waits for its block (%s)", why);
+    lv2_instance_run(in, BLOCK);
+    CHECK(lv2_instance_patch_get(in, 0) == 0.125f, "patch waiting: the plugin keeps the loaded value (%g)", lv2_instance_patch_get(in, 0));
+    free(text);
+    // its one input takes the notes too: a block with no room left beside them leaves the value to the next one
+    lv2_instance_patch_write(in, 0, 0.25f);
+    while (lv2_instance_midi_in_add(in, 0, control, sizeof(control)) == 0)
+        ;
+    lv2_instance_run(in, BLOCK);
+    text = lv2_instance_state_save(in);
+    CHECK(text && strstr(text, "0.125"), "patch room: a block full of MIDI takes no value beside it");
+    free(text);
+    lv2_instance_run(in, BLOCK);
+    text = lv2_instance_state_save(in);
+    CHECK(text && strstr(text, "0.25"), "patch room: the block after it brings the value");
+    free(text);
+    lv2_instance_free(in);
+    lv2_plugin_close(p);
+}
+
+/* both with the size omx-clap-host configures: none */
+static void t_sizes(void)
+{
+    static const struct lv2_core_config none = { lv2_core_provided, 1000u, 4096u, 0u, NULL, NULL };
+    char why[LV2_CORE_WHY_MAX] = "";
+
+    CHECK(lv2_core_configure(&none, why) == 0, "patch room: configured with no atom buffer size (%s)", why);
+    t_room();
+    t_answer();
 }
 
 int main(int argc, char **argv)
@@ -350,7 +413,7 @@ int main(int argc, char **argv)
         return 1;
     setenv("LV2_PATH", g_build, 1);
 
-    in_child("drops", t_drops);     /* first: it configures the smallest atom buffer, which this process must not */
+    in_child("sizes", t_sizes);     /* first: it configures no atom buffer size, which this process must not */
     CHECK(lv2_core_configure(&config, why) == 0, "configure every provider (%s)", why);
     t_structure();
     t_block();

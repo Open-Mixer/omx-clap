@@ -84,7 +84,7 @@ Package: libomx-clap-dev
 Section: libdevel
 Architecture: any
 Multi-Arch: same
-Depends: libomx-clap1 (= ${binary:Version}), libomx-contract-dev, libomxdsp-dev, libssl-dev, omx-panel-contract, omx-clap-contract (= ${source:Version}), clap-headers, ${misc:Depends}
+Depends: libomx-clap1 (= ${binary:Version}), libomx-contract-dev, libplugin-hostd-protocol-dev, libomxdsp-dev, libssl-dev, omx-panel-contract, omx-clap-contract (= ${source:Version}), clap-headers, ${misc:Depends}
 Breaks: libomx-clap-core-dev (<< 0.34.0~)
 Replaces: libomx-clap-core-dev (<< 0.34.0~)
 Description: build a program that hosts CLAP plugins on libomx-clap

@@ -39,12 +39,14 @@
 ************************************************************************************************************************
 */
 
+#include <assert.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <lilv/lilv.h>
 #include <lv2/atom/atom.h>
@@ -57,6 +59,9 @@
 #include <lv2/time/time.h>
 #include <lv2/units/units.h>
 #include <lv2/urid/urid.h>
+
+#include <omx-contract/check.h>
+#include <plugin-hostd-protocol/numbers.h>
 
 #include <omx-clap/abi_guard.h>
 #include "lv2_core_internal.h"
@@ -89,9 +94,9 @@
     X(lilv_scale_points_is_end) X(lilv_scale_points_get) X(lilv_scale_points_free) X(lilv_scale_point_get_label) \
     X(lilv_scale_point_get_value) X(lilv_nodes_begin) X(lilv_nodes_next) X(lilv_nodes_is_end) X(lilv_nodes_get) \
     X(lilv_nodes_contains) X(lilv_nodes_free) X(lilv_file_uri_parse) X(lilv_free) X(lilv_node_is_blank) X(lilv_nodes_size) \
-    X(lilv_plugin_get_value) X(lilv_world_find_nodes) X(lilv_world_ask) \
+    X(lilv_plugin_get_value) X(lilv_world_find_nodes) X(lilv_world_ask) X(lilv_world_get_symbol) \
     X(lilv_state_new_from_world) X(lilv_state_restore) X(lilv_state_free) X(lilv_state_new_from_instance) \
-    X(lilv_state_to_string) X(lilv_state_new_from_string) X(lilv_world_load_resource) X(lilv_world_unload_resource)
+    X(lilv_state_to_string) X(lilv_state_set_label) X(lilv_state_save) X(lilv_state_new_from_string) X(lilv_world_load_resource) X(lilv_world_unload_resource)
 
 
 /*
@@ -116,7 +121,7 @@ enum
     N_RDF_TYPE, N_RDFS_RANGE, N_RDFS_LABEL, N_SYMBOL, N_MINIMUM, N_MAXIMUM, N_DEFAULT,
     N_ATOM_FLOAT, N_ATOM_DOUBLE, N_ATOM_INT, N_ATOM_LONG, N_ATOM_BOOL, N_ATOM_STRING, N_ATOM_PATH, N_MIDI_EVENT, N_TIME_POSITION,
     N_IS_SIDECHAIN, N_PG_GROUP, N_PG_SIDECHAIN_OF, N_PG_MAIN_INPUT, N_PG_MAIN_OUTPUT, N_NAME, N_LABEL, N_PSET_PRESET, N_APPLIES_TO, N_UNIT,
-    N_RANGE_STEPS, N_STATE_STATE, N_LL_MIDI, N_INSTRUMENT, N_DISPLAY_PRIORITY, N_COUNT
+    N_RANGE_STEPS, N_STATE_STATE, N_LL_MIDI, N_INSTRUMENT, N_DISPLAY_PRIORITY, N_MIDI_MPE, N_COUNT
 };
 
 static const char *const NODE_URIS[N_COUNT] =
@@ -178,16 +183,19 @@ static const char *const NODE_URIS[N_COUNT] =
     [N_STATE_STATE] = LV2_STATE__state,
     [N_LL_MIDI] = OMX_LV2_LL_MIDI_PORT_URI,
     [N_DISPLAY_PRIORITY] = "http://lv2plug.in/ns/lv2core#displayPriority",    // the one Zynthian reads (zynthian_lv2.py), sic: lv2core, not port-props
+    [N_MIDI_MPE] = LV2_CORE_MIDI_MPE,
 };
 
-/* one loaded bundle, reference-counted across the entries and plugins that use it */
+/** One loaded bundle, reference-counted across the entries and plugins that use it.
+ * @invariant `bundle-lists-its-plugins`: a bundle of the world has its name and its node, and each of its `count` plugins
+ * a URI and a place for its name and its class. */
 struct lv2_bundle
 {
     char *dir;
     LilvNode *node;
     unsigned refs;
-    char **uris, **names;
-    unsigned char *instrument;              // per plugin: an lv2:InstrumentPlugin (lv2_bundle_instrument)
+    char **uris, **names;                   // per plugin; its name is NULL until lv2_bundle_describe reads it
+    unsigned char *instrument;              // per plugin: an lv2:InstrumentPlugin (lv2_bundle_instrument), read with it
     uint32_t count;
     struct lv2_bundle *next;
 };
@@ -285,13 +293,26 @@ static void bundle_free(struct lv2_bundle *b)
     free(b);
 }
 
-/* the plugins whose bundle is THIS one: another loaded bundle's are not listed */
+/** The bundle's invariant, for the end of every function that writes one of the world's.
+ * PRE: `b` is a bundle.
+ * POST: none: a bundle that breaks it ends the process. */
+static void bundle_check(const struct lv2_bundle *b)
+{
+    OMXC_PRE(b);
+    OMXC_INVARIANT(b->dir && b->node && b->count > 0 && b->uris && b->names && b->instrument && b->uris[b->count - 1]);
+}
+
+/** The plugins whose bundle is THIS one, by their URIs: another loaded bundle's are not listed. Nothing else of a plugin
+ * is asked, for lilv answers its name or its class by reading the files that describe it, and a bundle can hold hundreds.
+ * PRE: `b` has its node and no list yet, and the world holds its manifest.
+ * POST: 0 with every URI of the bundle's, none described; -1 when it holds no plugin or memory runs out. */
 static int bundle_list(struct lv2_bundle *b)
 {
     const LilvPlugins *all = L.lilv_world_get_all_plugins(g.world);
     uint32_t n = 0;
     LilvIter *it;
 
+    OMXC_PRE(b->node && !b->uris && b->count == 0);
     for (it = L.lilv_plugins_begin(all); !L.lilv_plugins_is_end(all, it); it = L.lilv_plugins_next(all, it))
         n += L.lilv_node_equals(L.lilv_plugin_get_bundle_uri(L.lilv_plugins_get(all, it)), b->node) ? 1u : 0u;
     if (n == 0)
@@ -304,29 +325,45 @@ static int bundle_list(struct lv2_bundle *b)
     for (it = L.lilv_plugins_begin(all); !L.lilv_plugins_is_end(all, it); it = L.lilv_plugins_next(all, it))
     {
         const LilvPlugin *pl = L.lilv_plugins_get(all, it);
-        LilvNode *name;
 
         if (!L.lilv_node_equals(L.lilv_plugin_get_bundle_uri(pl), b->node) || b->count == n)
             continue;
-        name = L.lilv_plugin_get_name(pl);
-        b->uris[b->count] = strdup(L.lilv_node_as_uri(L.lilv_plugin_get_uri(pl)));
-        b->names[b->count] = strdup(name ? L.lilv_node_as_string(name) : "");
-        if (name)
-            L.lilv_node_free(name);
-        // its class, as its data says it (a lv2:InstrumentPlugin, Pianoteq's and sfizz's: a synth, whatever audio
-        // input it also declares), read once here, where the descriptor that names it is made
-        {
-            LilvNodes *types = L.lilv_plugin_get_value(pl, g.node[N_RDF_TYPE]);
-
-            b->instrument[b->count] = types && L.lilv_nodes_contains(types, g.node[N_INSTRUMENT]);
-            if (types)
-                L.lilv_nodes_free(types);
-        }
-        if (!b->uris[b->count] || !b->names[b->count])
+        if (!(b->uris[b->count] = strdup(L.lilv_node_as_uri(L.lilv_plugin_get_uri(pl)))))
             return -1;
         b->count++;
     }
+    OMXC_POST(b->count == n);
     return 0;
+}
+
+/** 1 when two bundle directories are one: a world of links reaches a bundle by another name than its own.
+ * PRE: `a` and `b` are absolute.
+ * POST: the same name, or the same directory on disk. */
+static int same_dir(const char *a, const char *b)
+{
+    struct stat sa, sb;
+    int same;
+
+    OMXC_PRE(a[0] == '/' && b[0] == '/');
+    same = !strcmp(a, b) || (stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino);
+    OMXC_POST(same || strcmp(a, b) != 0);
+    return same;
+}
+
+/** The name `dir` was loaded by as data, its statements in the world already, or NULL when it was not.
+ * PRE: `dir` is absolute.
+ * POST: the string is the world's own, an absolute name with its trailing '/'. */
+static const char *data_held(const char *dir)
+{
+    const char *held = NULL;
+    size_t i;
+
+    OMXC_PRE(dir[0] == '/');
+    for (i = 0; !held && i < g.ndata; i++)
+        if (same_dir(g.data[i], dir))
+            held = g.data[i];
+    OMXC_POST(!held || (held[0] == '/' && held[strlen(held) - 1] == '/'));
+    return held;
 }
 
 struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
@@ -334,6 +371,7 @@ struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
     struct lv2_bundle *b;
     size_t n;
     char *dir;
+    const char *held;
 
     if (!path || path[0] != '/' || lilv_load() != 0)
     {
@@ -359,6 +397,8 @@ struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
         {
             free(dir);
             b->refs++;
+            bundle_check(b);
+            lv2_why_set(why, "");
             return b;
         }
     }
@@ -370,17 +410,22 @@ struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
         return NULL;
     }
     b->dir = dir;
-    b->node = L.lilv_new_file_uri(g.world, NULL, dir);
+    // a bundle a bundle_add brought in as data holds its statements already, under the name it came by: they are not
+    // loaded a second time, for lilv then refuses the plugin as another bundle's
+    held = data_held(dir);
+    b->node = L.lilv_new_file_uri(g.world, NULL, held ? held : dir);
     if (!b->node)
     {
         bundle_free(b);
         lv2_why_set(why, LV2_CODE_NO_REALISATION);
         return NULL;
     }
-    L.lilv_world_load_bundle(g.world, b->node);
+    if (!held)
+        L.lilv_world_load_bundle(g.world, b->node);
     if (bundle_list(b) != 0)
     {
-        L.lilv_world_unload_bundle(g.world, b->node);
+        if (!held)
+            L.lilv_world_unload_bundle(g.world, b->node);
         bundle_free(b);
         lv2_why_set(why, LV2_CODE_NO_REALISATION);
         return NULL;
@@ -389,6 +434,8 @@ struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
     b->next = g.bundles;
     g.bundles = b;
     lv2_why_set(why, "");
+    bundle_check(b);
+    OMXC_POST(b->refs == 1 && b->count > 0);
     return b;
 }
 
@@ -397,7 +444,7 @@ int lv2_world_load_data(const char *path)
     struct lv2_bundle *b;
     LilvNode *node;
     char **grown, *dir;
-    size_t n, i;
+    size_t n;
 
     if (!path || path[0] != '/' || lilv_load() != 0)
         return -1;
@@ -412,17 +459,16 @@ int lv2_world_load_data(const char *path)
     }
     // a bundle loaded already, as a plugin's or as data, is not loaded twice
     for (b = g.bundles; b; b = b->next)
-        if (!strcmp(b->dir, dir))
+        if (same_dir(b->dir, dir))
         {
             free(dir);
             return 0;
         }
-    for (i = 0; i < g.ndata; i++)
-        if (!strcmp(g.data[i], dir))
-        {
-            free(dir);
-            return 0;
-        }
+    if (data_held(dir))
+    {
+        free(dir);
+        return 0;
+    }
     grown = realloc(g.data, (g.ndata + 1) * sizeof(*g.data));
     node = grown ? L.lilv_new_file_uri(g.world, NULL, dir) : NULL;
     if (grown)
@@ -435,6 +481,7 @@ int lv2_world_load_data(const char *path)
     L.lilv_world_load_bundle(g.world, node);
     L.lilv_node_free(node);
     g.data[g.ndata++] = dir;
+    OMXC_POST(data_held(dir) != NULL);
     return 0;
 }
 
@@ -456,6 +503,37 @@ uint32_t lv2_bundle_count(const struct lv2_bundle *b)
 const char *lv2_bundle_uri(const struct lv2_bundle *b, uint32_t index)
 {
     return b && index < b->count ? b->uris[index] : NULL;
+}
+
+int lv2_bundle_describe(struct lv2_bundle *b, uint32_t index)
+{
+    LilvNode *uri, *name = NULL;
+    LilvNodes *types = NULL;
+    const LilvPlugin *pl;
+
+    OMXC_PRE(b && index < b->count);
+    if (b->names[index])
+        return 0;
+    if (!(uri = L.lilv_new_uri(g.world, b->uris[index])))
+        return -1;
+    pl = L.lilv_plugins_get_by_uri(L.lilv_world_get_all_plugins(g.world), uri);
+    if (pl)
+    {
+        name = L.lilv_plugin_get_name(pl);
+        // its class, as its data says it (a lv2:InstrumentPlugin, Pianoteq's and sfizz's: a synth, whatever audio
+        // input it also declares)
+        types = L.lilv_plugin_get_value(pl, g.node[N_RDF_TYPE]);
+        b->instrument[index] = types && L.lilv_nodes_contains(types, g.node[N_INSTRUMENT]);
+    }
+    b->names[index] = strdup(name ? L.lilv_node_as_string(name) : "");
+    if (types)
+        L.lilv_nodes_free(types);
+    if (name)
+        L.lilv_node_free(name);
+    L.lilv_node_free(uri);
+    bundle_check(b);
+    OMXC_POST(b->instrument[index] <= 1);
+    return b->names[index] ? 0 : -1;
 }
 
 const char *lv2_bundle_name(const struct lv2_bundle *b, uint32_t index)
@@ -726,34 +804,25 @@ static const char *atom_port(struct lv2_plugin *p, const LilvPlugin *pl, const L
     return refused;
 }
 
-/* The symbol the URI gives when the property has no lv2:symbol: the text after the last '#', else after the
- * last '/', every character outside [A-Za-z0-9_] as '_', and a leading digit prefixed with '_'. */
-static char *symbol_of_uri(const char *uri)
+/** The symbol of a patch:writable property: its lv2:symbol, else the one lilv derives from its URI
+ * (lilv_world_get_symbol: the fragment, else the query, else the last segment of the path, the scheme and authority
+ * excluded, every character outside [A-Za-z0-9_] as '_' and a leading digit as '_'). jalv and Zynthian name the
+ * property by that same call, so a host reading the plugin through lilv and this adapter give it one symbol: OB-Xf's
+ * <urn:org.surge-synth-team.OB-Xf:AmpEnvAttack> is org_surge_synth_team_OB_Xf_AmpEnvAttack under both.
+ * PRE: none (a NULL `prop`, or no world open, answers NULL).
+ * POST: a malloc'd copy of the symbol lilv gives, or NULL when lilv gives none or memory runs out. */
+static char *property_symbol(const LilvNode *prop)
 {
-    const char *tail = strrchr(uri, '#');
-    const char *slash = strrchr(uri, '/');
-    size_t n, i;
-    char *s;
+    LilvNode *sym;
+    char *s = NULL;
 
-    if (!tail)
-        tail = slash ? slash + 1 : uri;
-    else
-        tail++;
-    n = strlen(tail);
-    s = malloc(n + 2u);
-    if (!s)
+    if (!prop || !g.world)
         return NULL;
-    for (i = 0; i < n; i++)
-    {
-        const char c = tail[i];
-        s[i] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ? c : '_';
-    }
-    s[n] = '\0';
-    if (n == 0 || (s[0] >= '0' && s[0] <= '9'))
-    {
-        memmove(s + 1, s, n + 1u);
-        s[0] = '_';
-    }
+    sym = L.lilv_world_get_symbol(g.world, prop);
+    if (sym && L.lilv_node_as_string(sym))
+        s = strdup(L.lilv_node_as_string(sym));
+    assert(!s || strcmp(s, L.lilv_node_as_string(sym)) == 0);
+    L.lilv_node_free(sym);
     return s;
 }
 
@@ -863,12 +932,15 @@ static void control_group_read(const LilvPlugin *pl, const LilvPort *port, struc
     L.lilv_nodes_free(grp);
 }
 
-/* The numeric patch:writable properties of the plugin, and its text ones, in the order of their URIs: patch:writable is
+/** The numeric patch:writable properties of the plugin, and its text ones, in the order of their URIs: patch:writable is
  * a set, and lilv lists it in no stable order, so the order is the URIs' own. A numeric property's id is the port count
  * plus its index in that order, counting every entry, so a string property does not move the ids of the numeric ones,
  * and the same plugin gets the same ids in every instance and every process. A text property's id is given the same
  * way, so it is no parameter's id either. Versions before this one gave them in
- * lilv's order, so a plugin with two or more such properties may have had other ids there. */
+ * lilv's order, so a plugin with two or more such properties may have had other ids there.
+ * PRE: `p` the plugin being opened, its ports counted, `pl` its lilv plugin.
+ * POST: NULL with at most one numeric or text entry per patch:writable property, or LV2_CODE_NO_REALISATION with the
+ * entries it holds counted, so lv2_plugin_close frees them. */
 static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
 {
     LilvNodes *writable = L.lilv_plugin_get_value(pl, g.node[N_PATCH_WRITABLE]);
@@ -878,6 +950,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
     uint32_t i = 0, k = 0;
     LilvIter *it;
 
+    assert(p && pl);
     p->patches = calloc(n ? n : 1u, sizeof(*p->patches));
     p->texts = calloc(n ? n : 1u, sizeof(*p->texts));
     if (!p->patches || !p->texts || !order)
@@ -907,9 +980,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
             t->is_path = is_path;
             t->id = p->n_ports + i;
             t->readable = readable && L.lilv_nodes_contains(readable, prop) ? 1 : 0;
-            t->symbol = world_string(prop, N_SYMBOL);
-            if (!t->symbol)
-                t->symbol = symbol_of_uri(uri);
+            t->symbol = property_symbol(prop);
             t->name = world_string(prop, N_RDFS_LABEL);
             if (!t->name)
                 t->name = strdup(uri);
@@ -927,9 +998,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
         pp->id = p->n_ports + i;
         pp->uri = strdup(uri);
         pp->type = type;
-        pp->symbol = world_string(prop, N_SYMBOL);
-        if (!pp->symbol)
-            pp->symbol = symbol_of_uri(uri);
+        pp->symbol = property_symbol(prop);
         pp->name = world_string(prop, N_RDFS_LABEL);
         if (!pp->name)
             pp->name = strdup(pp->symbol ? pp->symbol : uri);
@@ -963,6 +1032,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
     L.lilv_nodes_free(writable);
     L.lilv_nodes_free(readable);
     p->n_patches = k;
+    assert(p->n_patches + p->n_texts <= n);
     return NULL;
 }
 
@@ -1355,7 +1425,37 @@ static const char *read_side(struct lv2_plugin *p, const LilvPlugin *pl, int is_
     return refusal;
 }
 
-/* Read every port, or name the refusal, before any binary, with the codes of lv2_core.h. */
+/** @brief The lv2:symbol of the plugin's MIDI input and MIDI output, whatever class of port they are (atom, event or
+ * llext:MidiPort), kept as an audio port's is: the name a host gives its note port (omx_clap_lv2_note_port_symbol).
+ * PRE: read_ports has read every port of `pl` into `p`.
+ * POST: 0, and port_symbol holds the symbol of each of the two that the plugin has, "" for one that states none: the
+ * invariant `midi-ports-named` of the plugin (lv2_core.h); -1 when memory runs out. */
+static int midi_port_symbols(struct lv2_plugin *p, const LilvPlugin *pl)
+{
+    const int32_t in = p->midi_in_port, out = p->midi_out_port, side[2] = { in, out };
+    uint32_t k;
+
+    for (k = 0; k < 2; k++)
+    {
+        const char *symbol;
+
+        if (side[k] < 0)
+            continue;
+        OMXC_PRE((uint32_t)side[k] < p->n_ports && !p->port_symbol[side[k]]);
+        symbol = L.lilv_node_as_string(L.lilv_port_get_symbol(pl, L.lilv_plugin_get_port_by_index(pl, (uint32_t)side[k])));
+        p->port_symbol[side[k]] = strdup(symbol ? symbol : "");
+        if (!p->port_symbol[side[k]])
+            return -1;
+    }
+    OMXC_POST(in == -1 || (in >= 0 && (uint32_t)in < p->n_ports && p->port_symbol[in] != NULL));
+    OMXC_POST(out == -1 || (out != in && out >= 0 && (uint32_t)out < p->n_ports && p->port_symbol[out] != NULL));
+    return 0;
+}
+
+/** @brief Read every port, or name the refusal, before any binary.
+ * PRE: `p` is a plugin whose ports are not read yet.
+ * POST: NULL with every port in `p`, its invariant `midi-ports-named` held; else a code of lv2_core.h, and `p` is only
+ * good to be freed. */
 static const char *read_ports(struct lv2_plugin *p, const LilvPlugin *pl)
 {
     const uint32_t n = L.lilv_plugin_get_num_ports(pl);
@@ -1363,6 +1463,7 @@ static const char *read_ports(struct lv2_plugin *p, const LilvPlugin *pl)
     const char *refusal;
     int has_bypass = 0;
 
+    OMXC_PRE(!p->controls && !p->port_symbol && !p->param_list);
     p->controls = calloc(n ? n : 1u, sizeof(*p->controls));
     p->port_symbol = calloc(n ? n : 1u, sizeof(*p->port_symbol));
     if (!p->controls || !p->port_symbol)
@@ -1599,6 +1700,8 @@ static const char *read_ports(struct lv2_plugin *p, const LilvPlugin *pl)
             return LV2_CODE_NO_REALISATION;
         control_group_read(pl, port, &c->order);
     }
+    if (midi_port_symbols(p, pl) != 0)
+        return LV2_CODE_NO_REALISATION;
     refusal = read_side(p, pl, 1);
     if (!refusal)
         refusal = read_side(p, pl, 0);
@@ -1632,6 +1735,7 @@ static const char *read_ports(struct lv2_plugin *p, const LilvPlugin *pl)
     if (!p->param_list
         || lv2_param_order(p->controls, p->n_controls, p->patches, p->n_patches, p->param_list) != 0)
         return LV2_CODE_NO_REALISATION;
+    OMXC_POST(p->n_ports == n && p->param_list != NULL);
     return NULL;
 }
 
@@ -2021,6 +2125,25 @@ static void resource_hints_read(struct lv2_plugin *p, const LilvPlugin *pl)
         p->hints = h;
 }
 
+/** Whether the plugin's MIDI input, the note path's port, declares the MPE port property (docs/note-dialects.md): the
+ * term read generically, as any port property, on whichever MIDI input read_ports took (an atom MIDI port, an
+ * ev:EventPort or an llext:MidiPort). On another port it says nothing: only the port the notes reach reads them.
+ * PRE: `p` read by read_ports (`midi_in_port` -1 or one of its ports), `pl` its lilv plugin.
+ * POST: 1 when that input has lv2:portProperty omxmidi:mpe, 0 when it has not or there is no MIDI input. */
+static int midi_in_reads_mpe(const struct lv2_plugin *p, const LilvPlugin *pl)
+{
+    const LilvPort *port = NULL;
+    int mpe = 0;
+
+    assert(p && pl && p->midi_in_port >= -1 && (p->midi_in_port < 0 || (uint32_t)p->midi_in_port < p->n_ports));
+    if (p->midi_in_port >= 0)
+        port = L.lilv_plugin_get_port_by_index(pl, (uint32_t)p->midi_in_port);
+    if (port)
+        mpe = L.lilv_port_has_property(pl, port, g.node[N_MIDI_MPE]) ? 1 : 0;
+    assert(mpe == 0 || p->midi_in_port >= 0);
+    return mpe;
+}
+
 struct lv2_plugin *lv2_plugin_open(struct lv2_bundle *bundle, const char *uri, char why[LV2_CORE_WHY_MAX])
 {
     struct lv2_plugin *p;
@@ -2081,7 +2204,9 @@ struct lv2_plugin *lv2_plugin_open(struct lv2_bundle *bundle, const char *uri, c
         return NULL;
     }
     resource_hints_read(p, pl);
+    p->midi_in_mpe = midi_in_reads_mpe(p, pl);
     lv2_why_set(why, "");
+    assert(p->bundle == bundle && (!why || why[0] == '\0'));
     return p;
 }
 
@@ -2313,6 +2438,43 @@ char *lv2_plugin_state_text(struct omx_abi_guard *ag, const struct lv2_plugin *p
     return out;
 }
 
+int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle,
+                           const float *controls, const LV2_Feature *const *features, LV2_URID_Map *map,
+                           LV2_URID_Unmap *unmap, const char *dir, const char *file, const char *label)
+{
+    struct state_save_args save;
+    struct state_io io;
+    LilvInstance instance;
+    LilvState *state;
+    int rc;
+
+    if (!p || !p->lilv_plugin || !g.world || !handle || !map || !unmap || !dir || dir[0] != '/' || !file || !file[0]
+        || strchr(file, '/') || !label || !label[0])
+        return -1;
+    instance.lv2_descriptor = p->desc;
+    instance.lv2_handle = handle;
+    instance.pimpl = NULL;
+    io.p = p;
+    io.controls = (float *)controls;
+    state_io_types(&io, map);
+    save.plugin = p->lilv_plugin;
+    save.instance = &instance;
+    save.map = map;
+    save.scratch_dir = NULL;    // the features' state:mapPath keeps the files
+    save.copy_dir = NULL;
+    save.io = &io;
+    save.features = features;
+    state = OMX_ABI_CALL(ag, "state.save", state_save, &save);
+    if (!state)
+        return -1;
+    L.lilv_state_set_label(state, label);
+    // no URI: the preset is named by its file's, as every LV2 host names a preset a person saved
+    rc = L.lilv_state_save(g.world, map, unmap, state, NULL, dir, file) == 0 ? 0 : -1;
+    L.lilv_state_free(state);
+    OMXC_POST(rc == 0 || rc == -1);
+    return rc;
+}
+
 int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle, float *controls,
                              const char *text, const LV2_Feature *const *features, LV2_URID_Map *map)
 {
@@ -2472,6 +2634,38 @@ int lv2_bundle_presets(const struct lv2_bundle *b, lv2_preset_fn fn, void *ctx)
     return listed;
 }
 
+int lv2_bundle_preset_uris(const struct lv2_bundle *b, lv2_preset_uri_fn fn, void *ctx)
+{
+    int walked = 0, stopped = 0;
+    uint32_t i;
+
+    if (!b || !g.world || !fn)
+        return -1;
+    for (i = 0; i < b->count && !stopped; i++)
+    {
+        LilvNode *plugin = L.lilv_new_uri(g.world, b->uris[i]);
+        LilvNodes *presets = plugin ? L.lilv_world_find_nodes(g.world, NULL, g.node[N_APPLIES_TO], plugin) : NULL;
+        LilvIter *it;
+
+        for (it = presets ? L.lilv_nodes_begin(presets) : NULL; it && !stopped && !L.lilv_nodes_is_end(presets, it);
+             it = L.lilv_nodes_next(presets, it))
+        {
+            const LilvNode *preset = L.lilv_nodes_get(presets, it);
+
+            if (!is_preset(preset))
+                continue;
+            walked++;
+            stopped = fn(ctx, b->uris[i], L.lilv_node_as_uri(preset)) != 0;
+        }
+        if (presets)
+            L.lilv_nodes_free(presets);
+        if (plugin)
+            L.lilv_node_free(plugin);
+    }
+    OMXC_POST(walked >= stopped);
+    return walked;
+}
+
 
 /*
 ************************************************************************************************************************
@@ -2500,10 +2694,14 @@ static char *resource_label(const LilvNode *node)
     return label;
 }
 
-/* a number literal as the dump writes it, %.17g */
+/** A number literal as the dump writes it, %.17g.
+ * PRE: node is a literal, and buf holds size bytes, at least one.
+ * POST: buf is a text of fewer than size bytes. */
 static void number_text(const LilvNode *node, char *buf, size_t size)
 {
-    snprintf(buf, size, "%.17g", strtod(L.lilv_node_as_string(node), NULL));
+    OMXC_PRE(node != NULL && buf != NULL && size > 0);
+    (void)phd_number_print(buf, size, "%.17g", phd_number_read(L.lilv_node_as_string(node), NULL));
+    OMXC_POST(memchr(buf, '\0', size) != NULL);
 }
 
 /* one value of a field, by its kind; a resource that is no URI is passed by its label, and left out when it has none */
@@ -2551,6 +2749,211 @@ static void scale_points(const LilvPlugin *pl, const LilvPort *port, int32_t ind
     L.lilv_scale_points_free(points);
 }
 
+/** [main] The ranges of the parameters plugin `pl` names, each "<parameter> <range>" as ask `k`: the writable ones,
+ * then the readable ones that are not also writable, each range a URI; a parameter that is a blank node, or a range
+ * that is not a URI, is left out.
+ * PRE: `pl` is a plugin of the loaded world and `fn` is set.
+ * POST: the number of pairs handed to `fn`, none for a plugin that names no parameter. */
+static uint32_t parameter_ranges(const LilvPlugin *pl, uint32_t k, lv2_field_fn fn, void *ctx)
+{
+    LilvNodes *writable = L.lilv_plugin_get_value(pl, g.node[N_PATCH_WRITABLE]);
+    LilvNodes *readable = L.lilv_plugin_get_value(pl, g.node[N_PATCH_READABLE]);
+    LilvNodes *named[2] = { writable, readable };
+    uint32_t pairs = 0;
+    int i;
+
+    assert(pl && fn && g.world);
+
+    for (i = 0; i < 2; i++)
+    {
+        LilvIter *it;
+
+        for (it = L.lilv_nodes_begin(named[i]); named[i] && !L.lilv_nodes_is_end(named[i], it);
+             it = L.lilv_nodes_next(named[i], it))
+        {
+            const LilvNode *param = L.lilv_nodes_get(named[i], it);
+            LilvNodes *ranges;
+            LilvIter *r;
+
+            if (!L.lilv_node_is_uri(param) || (i == 1 && writable && L.lilv_nodes_contains(writable, param)))
+                continue;
+            ranges = L.lilv_world_find_nodes(g.world, param, g.node[N_RDFS_RANGE], NULL);
+            for (r = L.lilv_nodes_begin(ranges); ranges && !L.lilv_nodes_is_end(ranges, r); r = L.lilv_nodes_next(ranges, r))
+            {
+                const LilvNode *range = L.lilv_nodes_get(ranges, r);
+                char *text;
+
+                if (!L.lilv_node_is_uri(range) ||
+                    asprintf(&text, "%s %s", L.lilv_node_as_uri(param), L.lilv_node_as_uri(range)) < 0)
+                    continue;
+                fn(ctx, -1, k, LV2_FIELD_URI_PAIR, text);
+                free(text);
+                pairs++;
+            }
+            L.lilv_nodes_free(ranges);
+        }
+    }
+    assert(pairs == 0 || writable || readable);
+    L.lilv_nodes_free(writable);
+    L.lilv_nodes_free(readable);
+    return pairs;
+}
+
+/** The index of the ask whose predicate is `uri`.
+ * PRE: `asks` holds `count` asks (NULL only when `count` is 0), `uri` not NULL.
+ * POST: the first such index, below `count`, or `count` when none asks it. */
+static uint32_t ask_index(const struct lv2_field_ask *asks, uint32_t count, const char *uri)
+{
+    uint32_t k;
+
+    assert(uri && (asks || count == 0));
+    for (k = 0; k < count; k++)
+        if (asks[k].uri && strcmp(asks[k].uri, uri) == 0)
+            break;
+    assert(k <= count);
+    return k;
+}
+
+/** One synthesised record of a patch parameter's scope.
+ * PRE: `asks` holds `count` asks, `predicate` and `fn` not NULL.
+ * POST: `value` passed to `fn` once, under the ask of `predicate`, when that predicate is asked and `value` is not
+ * NULL; nothing passed otherwise. */
+static void patch_record(const struct lv2_field_ask *asks, uint32_t count, int32_t id, const char *predicate,
+                         enum lv2_field_kind kind, const char *value, lv2_field_fn fn, void *ctx)
+{
+    uint32_t k;
+
+    assert(predicate && fn);
+    k = ask_index(asks, count, predicate);
+    assert(k <= count);
+    if (k < count && value)
+        fn(ctx, id, k, kind, value);
+}
+
+/** A property's scale points, each "<value> <label>" as a port's (scale_points): its lv2:scalePoint nodes' rdf:value and
+ * rdfs:label; a point missing either is left out.
+ * PRE: the world open, `prop`, `predicate` and `fn` not NULL.
+ * POST: one text record passed to `fn` under ask `k` per point that states both, so never more than the points it
+ * has; nothing held. */
+static void patch_scale_points(const LilvNode *prop, int32_t id, uint32_t k, const LilvNode *predicate, lv2_field_fn fn, void *ctx)
+{
+    LilvNodes *points;
+    LilvNode *rdf_value;
+    LilvIter *it;
+    uint32_t seen = 0, passed = 0;
+
+    assert(g.world && prop && predicate && fn);
+    points = L.lilv_world_find_nodes(g.world, prop, predicate, NULL);
+    rdf_value = L.lilv_new_uri(g.world, "http://www.w3.org/1999/02/22-rdf-syntax-ns#value");
+
+    for (it = points && rdf_value ? L.lilv_nodes_begin(points) : NULL; points && rdf_value && !L.lilv_nodes_is_end(points, it);
+         it = L.lilv_nodes_next(points, it))
+    {
+        const LilvNode *point = L.lilv_nodes_get(points, it);
+        LilvNodes *values = L.lilv_world_find_nodes(g.world, point, rdf_value, NULL);
+        char *label = world_string(point, N_RDFS_LABEL), number[64], *text;
+        LilvIter *vt = values ? L.lilv_nodes_begin(values) : NULL;
+
+        seen++;
+        if (values && !L.lilv_nodes_is_end(values, vt) && label)
+        {
+            number_text(L.lilv_nodes_get(values, vt), number, sizeof(number));
+            if (asprintf(&text, "%s %s", number, label) >= 0)
+            {
+                fn(ctx, id, k, LV2_FIELD_TEXT, text);
+                passed++;
+                free(text);
+            }
+        }
+        free(label);
+        L.lilv_nodes_free(values);
+    }
+    L.lilv_node_free(rdf_value);
+    L.lilv_nodes_free(points);
+    assert(passed <= seen);
+}
+
+/** The numeric patch:writable properties of `pl`, each as the control the adapter presents it as (lv2-as-clap-adapter
+ * §6.4): under the port scope of its CLAP id, the port count plus its place among the properties in their URIs' order
+ * (read_patches), every value the property itself states for each ask, then the records a control port carries, which a
+ * property states in its own words: rdf:type lv2:InputPort and lv2:ControlPort, its lv2:symbol (lilv's when it states
+ * none, property_symbol), its lv2:name (its rdfs:label, else the symbol) and lv2:integer or lv2:toggled by its range.
+ * A path or a string property is no control and is left out (org.openmixer.properties/1 names those).
+ * PRE: the world open, `pl` and `fn` not NULL, `asks` and `predicates` holding `count` entries each.
+ * POST: every one of the plugin's writable properties judged once, in its URI's order, the numeric ones passed to
+ * `fn` (none when memory runs out); nothing held. */
+static void patch_fields(const LilvPlugin *pl, uint32_t ports, const struct lv2_field_ask *asks, uint32_t count,
+                         LilvNode *const *predicates, lv2_field_fn fn, void *ctx)
+{
+    LilvNodes *writable;
+    uint32_t n, i = 0, k;
+    const LilvNode **order;
+    LilvIter *it;
+
+    assert(g.world && pl && fn && (count == 0 || (asks && predicates)));
+    writable = L.lilv_plugin_get_value(pl, g.node[N_PATCH_WRITABLE]);
+    n = nodes_count(writable);
+    order = calloc(n ? n : 1u, sizeof(*order));
+    if (!order)
+    {
+        L.lilv_nodes_free(writable);
+        return;
+    }
+    for (it = writable ? L.lilv_nodes_begin(writable) : NULL; writable && !L.lilv_nodes_is_end(writable, it); it = L.lilv_nodes_next(writable, it))
+        order[i++] = L.lilv_nodes_get(writable, it);
+    qsort(order, i, sizeof(*order), node_text_cmp);
+    for (i = 0; i < n; i++)
+    {
+        const LilvNode *prop = order[i];
+        const int32_t id = (int32_t)(ports + i);
+        enum lv2_patch_type type = LV2_PATCH_FLOAT;
+        char *symbol, *name;
+        int stated, is_path = 0;
+
+        if (!prop || !L.lilv_node_is_uri(prop) || text_type_of(prop, &is_path) || !patch_type_of(prop, &type))
+            continue;
+        for (k = 0; k < count; k++)
+        {
+            LilvNodes *values;
+
+            if (strcmp(asks[k].uri, NODE_URIS[N_RDFS_RANGE]) == 0)
+                continue;  // asked of the plugin only (parameter_ranges)
+            if (predicates[k] && strcmp(asks[k].uri, LV2_CORE__scalePoint) == 0)
+            {
+                patch_scale_points(prop, id, k, predicates[k], fn, ctx);
+                continue;
+            }
+            values = predicates[k] ? L.lilv_world_find_nodes(g.world, prop, predicates[k], NULL) : NULL;
+
+            for (it = values ? L.lilv_nodes_begin(values) : NULL; values && !L.lilv_nodes_is_end(values, it); it = L.lilv_nodes_next(values, it))
+                field_value(&asks[k], id, k, L.lilv_nodes_get(values, it), fn, ctx);
+            L.lilv_nodes_free(values);
+        }
+        patch_record(asks, count, id, NODE_URIS[N_RDF_TYPE], LV2_FIELD_URI, LV2_CORE__InputPort, fn, ctx);
+        patch_record(asks, count, id, NODE_URIS[N_RDF_TYPE], LV2_FIELD_URI, LV2_CORE__ControlPort, fn, ctx);
+        stated = L.lilv_world_ask(g.world, prop, g.node[N_SYMBOL], NULL);
+        symbol = property_symbol(prop);
+        if (!stated)
+            patch_record(asks, count, id, LV2_CORE__symbol, LV2_FIELD_TEXT, symbol, fn, ctx);
+        name = world_string(prop, N_RDFS_LABEL);
+        if (!L.lilv_world_ask(g.world, prop, g.node[N_NAME], NULL))
+            patch_record(asks, count, id, LV2_CORE__name, LV2_FIELD_TEXT, name ? name : symbol, fn, ctx);
+        if (type == LV2_PATCH_INT || type == LV2_PATCH_LONG)
+            patch_record(asks, count, id, LV2_CORE__portProperty, LV2_FIELD_URI, LV2_CORE__integer, fn, ctx);
+        else if (type == LV2_PATCH_BOOL)
+            patch_record(asks, count, id, LV2_CORE__portProperty, LV2_FIELD_URI, LV2_CORE__toggled, fn, ctx);
+        free(symbol);
+        free(name);
+    }
+    assert(i == n);
+    free(order);
+    L.lilv_nodes_free(writable);
+}
+
+/** Every field the plugin and its ports state (rdfs:range as its parameters' ranges, parameter_ranges), then each numeric patch parameter as the control the adapter presents
+ * (lv2_core.h).
+ * PRE: none (a NULL bundle, URI or fn, or no world loaded, is refused with LV2_CODE_NO_REALISATION).
+ * POST: 0 with every value passed to fn, or -1 with `why` when the bundle holds no such plugin. */
 int lv2_bundle_fields(struct lv2_bundle *bundle, const char *uri, const struct lv2_field_ask *asks, uint32_t count,
                       lv2_field_fn fn, void *ctx, char why[LV2_CORE_WHY_MAX])
 {
@@ -2584,8 +2987,15 @@ int lv2_bundle_fields(struct lv2_bundle *bundle, const char *uri, const struct l
 
     for (k = 0; k < count; k++)
     {
-        LilvNodes *values = predicates[k] ? L.lilv_plugin_get_value(pl, predicates[k]) : NULL;
+        LilvNodes *values;
         LilvIter *it;
+
+        if (strcmp(asks[k].uri, NODE_URIS[N_RDFS_RANGE]) == 0)
+        {
+            (void)parameter_ranges(pl, k, fn, ctx);
+            continue;
+        }
+        values = predicates[k] ? L.lilv_plugin_get_value(pl, predicates[k]) : NULL;
 
         for (it = L.lilv_nodes_begin(values); values && !L.lilv_nodes_is_end(values, it); it = L.lilv_nodes_next(values, it))
             field_value(&asks[k], -1, k, L.lilv_nodes_get(values, it), fn, ctx);
@@ -2606,16 +3016,20 @@ int lv2_bundle_fields(struct lv2_bundle *bundle, const char *uri, const struct l
                 scale_points(pl, port, (int32_t)i, k, fn, ctx);
                 continue;
             }
+            if (strcmp(asks[k].uri, NODE_URIS[N_RDFS_RANGE]) == 0)
+                continue;
             values = predicates[k] ? L.lilv_port_get_value(pl, port, predicates[k]) : NULL;
             for (it = L.lilv_nodes_begin(values); values && !L.lilv_nodes_is_end(values, it); it = L.lilv_nodes_next(values, it))
                 field_value(&asks[k], (int32_t)i, k, L.lilv_nodes_get(values, it), fn, ctx);
             L.lilv_nodes_free(values);
         }
     }
+    patch_fields(pl, ports, asks, count, predicates, fn, ctx);
     for (k = 0; k < count; k++)
         if (predicates[k])
             L.lilv_node_free(predicates[k]);
     free(predicates);
     lv2_why_set(why, "");
+    assert(!why || why[0] == '\0');
     return 0;
 }

@@ -88,8 +88,11 @@ What was built
 
 `src/control_wake.c` (libomx-clap, symbols `OMX_CLAP_CORE_0.40`) is the wake: `omx_clap_host_wake_fd` makes the
 eventfd, the epoll set holding it and every descriptor a plugin registers, the semaphore and the waker thread;
-`omx_clap_host_wake` is the post; `omx_clap_host_wake_take` opens each tick. `effects_next_due_ms` (omx-clap-host) is the
-deadline function, `socket_set_wake` (plugin-hostd-protocol) the loop that waits on both. One change from the table
+`omx_clap_host_wake` is the post; `omx_clap_host_wake_take` opens each tick: it clears the flag, reads the eventfd empty
+and looks at the flag again. The write of a wake that falls between the first two is read away while its flag stays up,
+and with nothing after it every later wake would find the flag up and return; found up again, the flag gets its write
+back. `make test-wake-orders` makes the six orders of a wake and a take by hand. `effects_next_due_ms` (omx-clap-host) is
+the deadline function, `socket_set_wake` (plugin-hostd-protocol) the loop that waits on both. One change from the table
 above: a parameter event wakes on each push, not only on the ring's empty-to-non-empty step. That step is read with the
 reader's index, which the control thread may move between the producer's read and its store, and a wake missed there
 leaves the event in the ring until the next one; the pending flag makes every push after the first a load.

@@ -108,27 +108,3 @@ jobs:
       publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
       arch-matrix: ${{ (github.event_name != 'push' && inputs.arm == false) && '["amd64"]' || '["amd64", "arm64"]' }}
     secrets: inherit
-
-  # the generated C API reference, fetched by the website from the release assets
-  api-docs:
-    if: ${{ github.ref_type == 'tag' }}
-    needs: [rpm, deb]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install doxygen
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends doxygen
-
-      - name: Build the HTML and attach it to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          make docs
-          version=$(tr -d '[:space:]' < VERSION)
-          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-          tar -czf "omx-clap-api-docs-${version}.tar.gz" -C build/docs html
-          [ -f "omx-clap-api-docs-${version}.tar.gz" ]
-          gh release upload "$GITHUB_REF_NAME" omx-clap-api-docs-*.tar.gz --clobber

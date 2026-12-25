@@ -6,7 +6,7 @@
 # Zynthian Pi 5, in a private jackd (-n occ300, dummy, 48 kHz / 256), never the running jack2. Run as root from a
 # built tree (make omx-clap-host tests/jack_synth_probe): each instrument alone in a client of its own, then
 # "chain 9 1 2", both, and each alone with the other bypassed; tests/jack_synth_probe plays one note into the
-# head's midi_in and reads the RMS at velocity 100. proof/levels.tsv keeps the lines.
+# head's MIDI input and reads the RMS at velocity 100. proof/levels.tsv keeps the lines.
 set -u
 cd "$(dirname "$0")/.."
 export JACK_DEFAULT_SERVER=occ300 JACK_NO_START_SERVER=1
@@ -50,6 +50,6 @@ probe "chain: sfizz + pianoteq" "$m1" $o1
 send "bypass 2 1"; sleep 0.5
 probe "chain: sfizz alone (pianoteq bypassed)" "$m1" $o1
 send "bypass 2 0"; send "bypass 1 1"; sleep 0.5
-probe "chain: pianoteq alone (sfizz bypassed), fed sfizz's midi_in" "$m1" $o1
+probe "chain: pianoteq alone (sfizz bypassed), fed sfizz's MIDI input" "$m1" $o1
 send "bypass 1 0"
 grep -E "^chain 9" $out/host.log | tail -2 | tee -a $out/verbs.log

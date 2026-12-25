@@ -38,9 +38,13 @@ static const double RATES[] = { 44100.0, 48000.0, 96000.0, 192000.0 };
 #define N_RATES (sizeof(RATES) / sizeof(RATES[0]))
 
 static int g_failures;
+/* the checks made so far, green or red: what tells a run that checked nothing from a green one */
+static int g_checks __attribute__((unused));
 
+/* one check, one line: "ok   ..." or "FAIL ...". POST: g_checks is one more, and g_failures one more when cond is false */
 #define CHECK(cond, ...) \
     do { \
+        g_checks++; \
         if (cond) { printf("ok   " __VA_ARGS__); printf("\n"); } \
         else { printf("FAIL " __VA_ARGS__); printf(" (%s:%d)\n", __FILE__, __LINE__); g_failures++; } \
     } while (0)

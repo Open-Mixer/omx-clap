@@ -13,6 +13,7 @@
 #
 # OMX_CLAP_HOST:    the binary (default ./omx-clap-host)
 # JACK_E2E_PORT:    the socket port (default 5561)
+# LV2_BUNDLES:      the directory holding omx-held-fixture.lv2, built (default build/lv2)
 
 set -u
 
@@ -28,12 +29,14 @@ port=${JACK_E2E_PORT:-5561}
 synth=$here/fake_synth.clap
 fake=$here/fake.clap
 probe=$here/jack_synth_probe
+bundles=${LV2_BUNDLES:-$root/build/lv2}
+held=urn:openmixer:test:held-fixture
 
 if [ -z "${JACK_E2E_INSIDE:-}" ]; then
-    for f in "$host" "$synth" "$fake" "$probe"; do
+    for f in "$host" "$synth" "$fake" "$probe" "$bundles/omx-held-fixture.lv2/omx-held-fixture.so"; do
         [ -e "$f" ] || { echo "missing $f" >&2; exit 2; }
     done
-    JACK_E2E_INSIDE=1 OMX_CLAP_HOST=$host JACK_E2E_PORT=$port \
+    JACK_E2E_INSIDE=1 OMX_CLAP_HOST=$host JACK_E2E_PORT=$port LV2_BUNDLES=$bundles \
         exec unshare --user --map-root-user --net --pid --fork --mount-proc "$0" "$@"
 fi
 
@@ -79,7 +82,7 @@ for _ in $(seq 50); do [ -S "$runtime/pipewire-0" ] && break; sleep 0.1; done
 [ -S "$runtime/pipewire-0" ] || { echo "pipewire did not come up" >&2; cat "$runtime/pw.log" >&2; exit 2; }
 step 0 "private pipewire on $runtime"
 
-"$host" -n -p "$port" >"$runtime/host.log" 2>&1 &
+LV2_PATH=$bundles "$host" -n -p "$port" >"$runtime/host.log" 2>&1 &
 pids+=($!)
 protocol_wait_ready "$runtime/host.log"
 step $? "omx-clap-host ready on port $port"
@@ -174,6 +177,28 @@ w=$(window); near "${w%% *}" 0 0.000001; step $? "all_notes_off silences the cho
 exec {listen[1]}>&-
 wait "$listen_PID" 2>/dev/null
 
+# ---- a preset and a state loaded under a note that sounds (#78): the note goes on at the new values, none played again ----
+# the fixture's output is constant while a key is down, its gain times its level: 0.5 x 1, the preset's 0.25 x 0.5
+expect "add $held 4" "resp 4"
+coproc listen { timeout 30 "$probe" - effect_4:out 2>"$runtime/listen.log"; }
+sleep 0.6
+expect "note_on 4 0 60 100" "resp 0"
+sleep 0.1
+w=$(window); near "${w%% *}" 0.5 0.000001; step $? "held: a note of the LV2 instrument sounds at 0.5 ($w)"
+expect "preset_save 4 \"$runtime\" \"held\" \"held\"" "resp 0"
+expect "preset_load 4 $held-preset:both" "resp 0"
+sleep 0.1
+w=$(window); near "${w%% *}" 0.125 0.000001; step $? "held: the note goes on through a preset load, at the preset's 0.125 ($w)"
+expect "param_get 4 gain" "resp 0 0.2500"
+expect "preset_load 4 file://$runtime/held.lv2/held.ttl" "resp 0"
+sleep 0.1
+w=$(window); near "${w%% *}" 0.5 0.000001; step $? "held: and through the load of a preset saved with it ($w)"
+expect "note_off 4 0 60 0" "resp 0"
+sleep 0.1
+w=$(window); near "${w%% *}" 0 0.000001; step $? "held: its note off ends it ($w)"
+exec {listen[1]}>&-
+wait "$listen_PID" 2>/dev/null
+expect "remove 4" "resp 0"
 
 expect "add clap:$synth#org.omx-clap-host.test.synth-aux 2" "resp 2"
 expect "remove 2" "resp 0"

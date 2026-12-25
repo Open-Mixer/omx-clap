@@ -83,7 +83,7 @@ the same for both formats, and a mixed chain needs nothing more.
 - **Where the chain can do it:** in place needs a buffer the chain owns as both input and output, so only a member between
   the first and the last can. The first reads the caller's input, which it may not write, and the last writes the caller's
   output. After an in-place member the walk does not change blocks.
-- A mono member keeps its sum and its two copies: it has no other way onto a wider chain. A bypassed member forwards the
+- A mono member keeps its fold and its two copies: it has no other way onto a wider chain. A bypassed member forwards the
   block pointer and costs nothing.
 
 ### The dry block

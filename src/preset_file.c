@@ -23,7 +23,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <omx-contract/check.h>
 #include <omx-contract/json_write.h>
+#include <plugin-hostd-protocol/numbers.h>
 
 #include "preset_file.h"
 
@@ -184,12 +186,18 @@ bad:
 
 static int parse_value(struct pj_in *in, struct pj *v);
 static int number_is_strict(const char *s);
+
+/** One number, by JSON's grammar: its text kept beside its value.
+ * PRE: a byte of the file stands at in->p.
+ * POST: 0: v is a finite number and in->p stands after it; -1: no number. */
 static int parse_number(struct pj_in *in, struct pj *v)
 {
-    const char *s = in->p;
+    const char *s;
     char *end;
     size_t len;
 
+    OMXC_PRE(in != NULL && v != NULL && in->p < in->end);
+    s = in->p;
     if (*s == '-')
         s++;
     if (s >= in->end || *s < '0' || *s > '9' || (*s == '0' && s + 1 < in->end && s[1] >= '0' && s[1] <= '9'))
@@ -202,11 +210,12 @@ static int parse_number(struct pj_in *in, struct pj *v)
         return -1;
     memcpy(v->str, in->p, len);
     v->str[len] = '\0';
-    v->num = strtod(v->str, &end);
+    v->num = phd_number_read(v->str, &end);
     if (!number_is_strict(v->str) || *end != '\0' || !isfinite(v->num))
         return -1;
     v->type = PJ_NUMBER;
     in->p = s;
+    OMXC_POST(v->type == PJ_NUMBER && isfinite(v->num) && in->p <= in->end);
     return 0;
 }
 
@@ -412,17 +421,18 @@ int pj_string(struct pj *v, const char *s)
     return (v->str = strdup(s ? s : "")) ? 0 : -1;
 }
 
-/* the shortest text that reads back to the same double: a value is never widened nor rounded on its way to the file */
+/** The shortest text that reads back to the same double: a value is never widened nor rounded on its way to the file.
+ * PRE: num is finite, and text has room for the longest, 24 characters and the NUL.
+ * POST: text reads back as num. */
 static void number_shortest(char *text, size_t size, double num)
 {
-    int digits;
+    int digits = 0;
 
-    for (digits = 1; digits <= 17; digits++)
-    {
-        snprintf(text, size, "%.*g", digits, num);
-        if (strtod(text, NULL) == num)
-            break;
-    }
+    OMXC_PRE(text != NULL && size >= 25u && isfinite(num));
+    do
+        (void)phd_number_print(text, size, "%.*g", ++digits, num);
+    while (digits < 17 && phd_number_read(text, NULL) != num);
+    OMXC_POST(phd_number_read(text, NULL) == num);
 }
 
 /* whether `s` is one RFC 8259 number, start to end: all pj_parse reads as a number ("1." and "1.e5" are not one,
@@ -618,44 +628,59 @@ char *pj_write(const struct pj *v, int pretty)
 
 /* ---------------------------------------------------------------- base64 and keys */
 
-static const char g_b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static const char BASE64_ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+/** @brief The base64 of some bytes (RFC 4648, padded).
+ * PRE: `data` holds `len` bytes; it is NULL only when `len` is 0.
+ * POST: NULL when memory runs out, else a malloc'd text of four letters for every three bytes, the last ones padded.
+ */
 char *preset_base64_encode(const uint8_t *data, size_t len)
 {
-    char *out = malloc((len + 2) / 3 * 4 + 1), *o = out;
+    char *out, *o;
     size_t i;
 
+    OMXC_PRE(data != NULL || len == 0);
+    out = o = malloc((len + 2) / 3 * 4 + 1);
     if (!out)
         return NULL;
     for (i = 0; i + 2 < len; i += 3)
     {
         const uint32_t w = (uint32_t)data[i] << 16 | (uint32_t)data[i + 1] << 8 | data[i + 2];
 
-        *o++ = g_b64[w >> 18];
-        *o++ = g_b64[(w >> 12) & 63];
-        *o++ = g_b64[(w >> 6) & 63];
-        *o++ = g_b64[w & 63];
+        *o++ = BASE64_ALPHABET[w >> 18];
+        *o++ = BASE64_ALPHABET[(w >> 12) & 63];
+        *o++ = BASE64_ALPHABET[(w >> 6) & 63];
+        *o++ = BASE64_ALPHABET[w & 63];
     }
     if (i < len)
     {
         const uint32_t w = (uint32_t)data[i] << 16 | (i + 1 < len ? (uint32_t)data[i + 1] << 8 : 0);
 
-        *o++ = g_b64[w >> 18];
-        *o++ = g_b64[(w >> 12) & 63];
-        *o++ = i + 1 < len ? g_b64[(w >> 6) & 63] : '=';
+        *o++ = BASE64_ALPHABET[w >> 18];
+        *o++ = BASE64_ALPHABET[(w >> 12) & 63];
+        *o++ = i + 1 < len ? BASE64_ALPHABET[(w >> 6) & 63] : '=';
         *o++ = '=';
     }
     *o = '\0';
+    OMXC_POST((size_t)(o - out) == (len + 2) / 3 * 4);
     return out;
 }
 
+/** @brief The bytes a base64 text spells; whitespace is skipped, and a missing '=' is taken.
+ * PRE: `text` is a NUL-terminated text and `len` a place for the count.
+ * POST: NULL when memory runs out or the text is not base64, with `len` as it was; else a malloc'd buffer that holds
+ * the `*len` bytes, three at most for every four characters begun.
+ */
 uint8_t *preset_base64_decode(const char *text, size_t *len)
 {
-    uint8_t *out = malloc(strlen(text) / 4 * 3 + 3);
+    const char *const start = text;
+    uint8_t *out;
     uint32_t w = 0;
     size_t n = 0;
     int bits = 0, pad = 0;
 
+    OMXC_PRE(text != NULL && len != NULL);
+    out = malloc(strlen(text) / 4 * 3 + 3);
     if (!out)
         return NULL;
     for (; *text; text++)
@@ -670,10 +695,10 @@ uint8_t *preset_base64_decode(const char *text, size_t *len)
                 goto bad;
             continue;
         }
-        at = strchr(g_b64, *text);
+        at = strchr(BASE64_ALPHABET, *text);
         if (!at || pad)
             goto bad;
-        w = w << 6 | (uint32_t)(at - g_b64);
+        w = w << 6 | (uint32_t)(at - BASE64_ALPHABET);
         bits += 6;
         if (bits >= 8)
         {
@@ -684,6 +709,7 @@ uint8_t *preset_base64_decode(const char *text, size_t *len)
     // what is left is the padding's: under a byte, and zero
     if (bits >= 6 || (w & ((1u << bits) - 1)) != 0)
         goto bad;
+    OMXC_POST(n <= (size_t)(text - start) / 4 * 3 + 3);
     *len = n;
     return out;
 bad:

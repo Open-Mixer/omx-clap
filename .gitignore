@@ -30,6 +30,10 @@ tests/fake_pool_tsan.clap
 tests/thread_pool_test
 tests/effects_meter_test
 tests/effects_param_symbol_test
+tests/effects_lv2_add_reads_test
+tests/effects_preset_find_test
+tests/host_words_test
+tests/host_numbers_test
 tests/window_test
 tests/thread_pool_tsan
 tests/thread_pool_bench
@@ -65,6 +69,7 @@ tests/clap_core_test
 tests/msgring_test
 tests/host_transport_test
 tests/quiet_death_test
+tests/control_wake_test
 tests/clap_raw_test
 tests/lv2_locate_test
 tests/param_contract_test

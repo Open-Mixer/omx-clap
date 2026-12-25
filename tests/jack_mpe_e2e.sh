@@ -19,8 +19,13 @@
 #     declared, so the merged channel: both notes on channel 1, both pitches sound (its LV2 ports, audio_out_1 and _2)
 #
 #     The pitches are asserted only with MPE_PIANOTEQ_SOUNDS=1, a build known to play (an unactivated Pro build is silent).
+#   7 the LV2 MIDI echo (lv2_midi_echo.c, through the adapter), no MPE declared: the merged channel, as Pianoteq
+#   8 its #mpe twin, whose MIDI input declares omxmidi:mpe (docs/note-dialects.md): the zone raw, each member its own channel
+#   9 its #mpe-out twin, the term on the MIDI output alone: the merged channel
+#     Rows 7 to 9 read the trace after the remove, which writes what the instance's last cycles were handed.
 #
-# OMX_CLAP_HOST: the binary (default ./omx-clap-host); MPE_RATES (default "48000 96000 192000"); MPE_PERIOD (256)
+# OMX_CLAP_HOST: the binary (default ./omx-clap-host); MPE_RATES (default "48000 96000 192000"); MPE_PERIOD (256);
+# MPE_LV2_FIXTURES: the directory holding omx-midi-echo.lv2 (default build/lv2), on the host's LV2_PATH
 
 set -u
 
@@ -35,8 +40,9 @@ surge_id=${MPE_SURGE_ID:-org.surge-synth-team.surge-xt}
 pianoteq=${MPE_PIANOTEQ_LV2:-}
 rates=${MPE_RATES:-48000 96000 192000}
 period=${MPE_PERIOD:-256}
+fixtures=${MPE_LV2_FIXTURES:-$root/build/lv2}
 
-for f in "$host" "$synth" "$probe"; do
+for f in "$host" "$synth" "$probe" "$fixtures/omx-midi-echo.lv2/manifest.ttl"; do
     [ -e "$f" ] || { echo "missing $f" >&2; exit 2; }
 done
 command -v jackd >/dev/null || { echo "no jackd (JACK2): this test runs on the dummy driver of a private server" >&2; exit 2; }
@@ -86,7 +92,7 @@ for rate in $rates; do
     for _ in $(seq 50); do jack_lsp >/dev/null 2>&1 && break; sleep 0.1; done
     jack_lsp >/dev/null 2>&1; step $? "$rate: a private jackd on the dummy driver ($JACK_DEFAULT_SERVER, period $period)"
     port=$((5590 + ${rate:0:2} % 10))
-    OMX_CLAP_NOTE_TRACE=$trace "$host" -n -p "$port" >"$runtime/host-$rate.log" 2>&1 &
+    LV2_PATH=$fixtures${LV2_PATH:+:$LV2_PATH} OMX_CLAP_NOTE_TRACE=$trace "$host" -n -p "$port" >"$runtime/host-$rate.log" 2>&1 &
     host_pid=$!
     protocol_wait_ready "$runtime/host-$rate.log"; step $? "$rate: omx-clap-host ready, its note trace on"
     exec 3<>"/dev/tcp/127.0.0.1/$port"
@@ -163,6 +169,23 @@ for rate in $rates; do
     else
         echo "skip $rate Surge XT: no $surge"
     fi
+
+    # 7 to 9 the LV2 echo through the adapter: the zone merged unless its MIDI input declares omxmidi:mpe
+    for row in "30||merged" "31|#mpe|raw" "32|#mpe-out|merged"; do
+        IFS='|' read -r n frag want <<<"$row"
+        expect "add lv2:urn:openmixer:test:midi-echo$frag $n" "resp $n"
+        line=$(play "effect_$n:midi_in" "effect_$n:out")
+        expect "remove $n" "resp 0"
+        if [ "$want" = raw ]; then
+            midi_has "$trace" "$n" "91 39 64" && midi_has "$trace" "$n" "92 41 64" && midi_has "$trace" "$n" "e1 55 3e" &&
+                midi_has "$trace" "$n" "e2 2b 41" && ! grep -q -E "^$n [0-9]+ midi (90 (39|41)|e0) " "$trace"
+            step $? "$rate LV2 echo$frag (omxmidi:mpe on its MIDI input): the zone raw, notes and bends on channels 2 and 3"
+        else
+            midi_has "$trace" "$n" "90 39 64" && midi_has "$trace" "$n" "90 41 64" && midi_has "$trace" "$n" "e0 55 3e" &&
+                ! grep -q -E "^$n [0-9]+ midi (9[12]|e[12]) " "$trace"
+            step $? "$rate LV2 echo${frag:- (no MPE declared)}: the zone merged, notes and bends on channel 1, nothing on 2 and 3"
+        fi
+    done
 
     # 6 Pianoteq (LV2, MIDI, no MPE declared): the merged channel
     if [ -n "$pianoteq" ] && [ -d "$pianoteq" ]; then

@@ -12,9 +12,10 @@
 # contract.d/clap/clap.json's. The list holds
 # every CLAP extension, plugin feature and port type TERM by its id and value, and nothing else; every LV2 property
 # TERM as <prefix>:<name> (lv2:port and lv2:index aside: the scopes are those), with rdf:type, rdfs:comment,
-# rdfs:seeAlso, doap:name, doap:license and doap:maintainer, and nothing else. Each dump starts with the version line,
+# rdfs:seeAlso, rdfs:range, doap:name, doap:license and doap:maintainer, and nothing else. Each dump starts with the version line,
 # every record is <scope> TAB <field> TAB <value> with a scope of the format, a CLAP dump names its clap_entry and an
-# LV2 dump its rdfs:seeAlso; the LV2 one is made with the bundle's binary absent. <tables dir> is this tree's
+# LV2 dump its rdfs:seeAlso; the content fixture's dump names the range of each parameter it writes or reads
+# (rdfs:range, `<parameter> <range>`), its file-taking one atom:Path; the LV2 one is made with the bundle's binary absent. <tables dir> is this tree's
 # contract.d/omx-clap, the format tables' domains omx-clap/clap and omx-clap/lv2 (<f>/<f>.json, the map item
 # OMX_CLAP_<F>_MAP, one row per source field, its const the field): every field a dump writes has a row of its table.
 # --self-test is not offered: each check is a set equality whose failure names the difference.
@@ -59,7 +60,7 @@ def curie(uri):
     bad.append(f'no prefix covers the LV2 property {uri}')
 have = {r[2] for r in listed[1:] if r[:2] == ['lv2', 'field']}
 want = {curie(t['uri']) for t in terms('lv2') if t['kind'] == 'property'} - {'lv2:port', 'lv2:index'}
-want |= {'rdf:type', 'rdfs:comment', 'rdfs:seeAlso', 'doap:name', 'doap:license', 'doap:maintainer'}
+want |= {'rdf:type', 'rdfs:comment', 'rdfs:seeAlso', 'rdfs:range', 'doap:name', 'doap:license', 'doap:maintainer'}
 for d in sorted(want - have): bad.append(f'the list lacks the LV2 field {d}')
 for d in sorted(have - want): bad.append(f'the list has the LV2 field {d}, which no TERM or table row names')
 
@@ -98,6 +99,31 @@ for m, u in uris:
     if not any(r[:2] == ['plugin', 'rdfs:seeAlso'] and r[2].startswith(os.path.basename(os.path.dirname(m)) + '/') for r in recs):
         bad.append(f'lv2:{u}: no rdfs:seeAlso record in its bundle')
     dumps.append(('lv2', recs))
+CONTENT = 'urn:openmixer:test:content-fixture'
+if any(u == CONTENT for _, u in uris):
+    have = {tuple(r[2].split(' ')) for r in dump(f'lv2:{CONTENT}', env) if r[:2] == ['plugin', 'rdfs:range']}
+    want = {('urn:openmixer:test:content-fixture#sample', 'atom:Path'), ('urn:openmixer:test:content-fixture#gain', 'atom:Float'),
+            ('urn:openmixer:test:content-fixture#level', 'atom:Float')}
+    for d in sorted(want - have): bad.append(f'lv2:{CONTENT}: no rdfs:range record {d[0]} {d[1]}')
+    for d in sorted(have - want): bad.append(f'lv2:{CONTENT}: the rdfs:range record {" ".join(d)} it does not state')
+else:
+    bad.append(f'no {CONTENT} under {lv2dir}')
+# a numeric patch parameter is dumped as the control the adapter presents it as: under the port number of its CLAP id
+# (the port count plus its place among the properties in their URIs' order), named by the symbol lilv derives from its
+# URN, typed a control port, with its range, lv2:integer for an atom:Int and its scale points as a port's ("<value> <label>",
+# describe refuses a bare label); the patch fixture's URN twin, OB-Xf's shape
+urn = dump('lv2:urn:openmixer:test:patch-fixture#urn', env)
+for want_rec in (['port:4', 'lv2:symbol', 'zz_omx_patch_fixture_Cutoff'], ['port:4', 'rdf:type', 'lv2:ControlPort'],
+                 ['port:4', 'rdf:type', 'lv2:InputPort'], ['port:4', 'rdf:type', 'lv2:Parameter'], ['port:4', 'lv2:name', 'Cutoff'],
+                 ['port:4', 'lv2:minimum', '0'], ['port:4', 'lv2:maximum', '1'], ['port:4', 'lv2:default', '0.5'],
+                 ['port:5', 'lv2:symbol', 'zz_omx_patch_fixture_Voices'], ['port:5', 'lv2:portProperty', 'lv2:integer'],
+                 ['port:5', 'lv2:default', '4'], ['port:5', 'lv2:scalePoint', '1 Mono'], ['port:5', 'lv2:scalePoint', '8 Eight']):
+    if want_rec not in urn: bad.append(f'lv2:urn:openmixer:test:patch-fixture#urn: no record {want_rec}')
+# what is no target, and a plugin that is not there: the exit status, a reason on stderr and nothing on stdout
+for target, code in (('fake.clap', 2), ('clap:' + fake, 2), (f'clap:{fake}#no.such.id', 1), ('lv2:urn:openmixer:test:no-such-plugin', 1)):
+    r = subprocess.run([scan, '--fields', target], capture_output=True, text=True, env=env)
+    if r.returncode != code or r.stdout or not r.stderr.strip():
+        bad.append(f'--fields {target}: exits {r.returncode}, not {code}, with {len(r.stdout)} characters on stdout and {len(r.stderr)} on stderr')
 for fmt in ('clap', 'lv2'):
     doc = json.load(open(os.path.join(tables, fmt, f'{fmt}.json')))
     rows = {r['const'] for r in doc['components']['schemas'][f'OMX_CLAP_{fmt.upper()}_MAP']['oneOf']}

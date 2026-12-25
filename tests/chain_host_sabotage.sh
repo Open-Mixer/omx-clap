@@ -216,7 +216,7 @@ arm note-port src/effects.c 's/^        \/\/ every member.s main output of one c
     'chain: chain 9 15 13 -> '
 
 # 8b. and the member gets its note port again in a client of its own: the client made ready for it registers none
-arm note-port-back src/effects.c 's/\&\& note_port_register(own->client, effect->instance, \&own->midi_in) != 0)/\&\& 0)/' \
+arm note-port-back src/effects.c 's/\&\& note_port_register(effect, own->client, \&own->midi_in) != 0)/\&\& 0)/' \
     '13 has its note port again'
 
 # 9. a member of another chain: taken into this one as well

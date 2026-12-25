@@ -41,9 +41,13 @@
  * FAKE_MOVER_PRESET=1 offers clap.preset-load as a plugin whose preset lands on the audio thread, as Surge XT's does: a
  * PLUGIN location's key that reads as a number 0..1 is answered true with the host's loaded() at once, and trim takes
  * that value only in the next process(); any other key is refused.
+ * FAKE_SETLOCALE=1 gives the whole process the user's language as the plugin opens, setlocale(LC_ALL, ""), as a plugin
+ * does that makes a Qt or a GTK application; at its callback it reads "0,5" with strtod(), as a field of its own window
+ * would, and logs `typed 0,5: 0.5` or what else it read, in tenths.
  * Every environment variable is read at create, never on the audio thread. FAKE_LOG names a file each instance appends
  * "<id> host gesture begin|end <param>" to as the host's gestures arrive, and "<id> mod <param> <amount>". */
 
+#include <locale.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -78,6 +82,7 @@ typedef struct MOVER_T {
     uint32_t n_lines;
     int preset;                     // FAKE_MOVER_PRESET: clap.preset-load offered
     int quiet;                      // FAKE_MOVER_QUIET: no main-thread callback asked after the move
+    int speaks;                     // FAKE_SETLOCALE: it gives the process the user's language as it opens
     _Atomic int preset_pending;     // a loaded preset's trim the next process() takes
     uint64_t moved_ns;              // CLOCK_MONOTONIC when process() pushed the move: logged as `moved_at <ns>`
     double preset_trim;
@@ -105,6 +110,16 @@ static void moved_note(mover_t *m)
     snprintf(line, sizeof(line), "moved_at %llu", (unsigned long long)m->moved_ns);
     note(m, line);
     m->moved_ns = 0;
+}
+
+/* what a field of its own window makes of a typed "0,5", in tenths, so that the log's line has no point of its own */
+static void typed_note(mover_t *m)
+{
+    char line[48];
+    const int tenths = (int)(strtod("0,5", NULL) * 10.0);
+
+    snprintf(line, sizeof(line), "typed 0,5: %d.%d", tenths / 10, tenths % 10);
+    note(m, line);
 }
 
 static void log_flush(mover_t *m)
@@ -330,6 +345,8 @@ static bool plugin_init(const clap_plugin_t *plugin)
     mover_t *m = plugin->plugin_data;
 
     m->host_params = m->host->get_extension(m->host, CLAP_EXT_PARAMS);
+    if (m->speaks)
+        setlocale(LC_ALL, "");
     return true;
 }
 
@@ -458,6 +475,8 @@ static void plugin_on_main_thread(const clap_plugin_t *plugin)
         m->host_params->rescan(m->host, CLAP_PARAM_RESCAN_ALL);
     else if (m->host_params && !strcmp(m->action, "clear"))
         m->host_params->clear(m->host, 0, CLAP_PARAM_CLEAR_ALL);
+    if (m->speaks)
+        typed_note(m);
     moved_note(m);
     log_flush(m);
 }
@@ -479,6 +498,7 @@ static const clap_plugin_t *factory_create_plugin(const clap_plugin_factory_t *f
     const char *at = getenv("FAKE_MOVER_AT"), *action = getenv("FAKE_MOVER"), *flood = getenv("FAKE_MOVER_FLOOD");
     const char *held = getenv("FAKE_MOVER_HELD"), *contract = getenv("FAKE_MOVER_CONTRACT");
     const char *log = getenv("FAKE_LOG"), *preset = getenv("FAKE_MOVER_PRESET"), *quiet = getenv("FAKE_MOVER_QUIET");
+    const char *speaks = getenv("FAKE_SETLOCALE");
     mover_t *m;
 
     (void)factory;
@@ -491,6 +511,7 @@ static const clap_plugin_t *factory_create_plugin(const clap_plugin_factory_t *f
     m->held = held && !strcmp(held, "1");
     m->preset = preset && !strcmp(preset, "1");
     m->quiet = quiet && !strcmp(quiet, "1");
+    m->speaks = speaks && !strcmp(speaks, "1");
     snprintf(m->contract, sizeof(m->contract), "%s", contract ? contract : "");
     snprintf(m->action, sizeof(m->action), "%s", action ? action : "");
     snprintf(m->log_path, sizeof(m->log_path), "%s", log ? log : "");

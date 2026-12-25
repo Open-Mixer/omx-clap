@@ -16,6 +16,7 @@ Verbs
     preset_load <N> <load_key | file>  resp 0
     preset_save <N> <dir> <file> <label>  resp 0
     preset_show <N> <load_key | file>  resp 0 <json>
+    bundle_add <bundle>                resp 0
 
 - `preset_list` counts the plugin's own presets: a CLAP plugin's through its file's `clap.preset-discovery-factory`
   (every provider, every location, as `omx_clap_host_presets` reads them), read by `omx-clap-scan --json <file>` in a
@@ -40,10 +41,18 @@ Verbs
   through the host's `clap.preset-load` `on_error` during the call (Surge XT answers true for a file it cannot open and
   reports it there); either failure answers `-104`. A `%20` or `%25` in a bare path is decoded as in a key.
 - `preset_save` takes mod-host's own four words (`EFFECT_PRESET_SAVE`, the form plugin-hostd-protocol's table declares):
-  it writes the instance into the file `<file>` in the absolute directory `<dir>`, with the display name `<label>`, each
-  one word, quoted when it holds a space. A relative directory and a file name that is empty or holds a `/` are refused.
-  An existing preset file at that path keeps its `id`, `createdAt` and every field this host does not write; anything
-  else at that path is refused.
+  the absolute directory `<dir>`, the name `<file>` and the display name `<label>`, each one word, quoted when it holds
+  a space. A relative directory and a file name that is empty or holds a `/` are refused.
+  - A CLAP plugin's preset is the file `<dir>/<file>` below. An existing preset file at that path keeps its `id`,
+    `createdAt` and every field this host does not write; anything else at that path is refused.
+  - An LV2 plugin's preset is a standard preset bundle, `<dir>/<file>.lv2`, written by lilv: `manifest.ttl` and
+    `<file>.ttl`, a `pset:Preset` any LV2 host reads. A file the plugin made in its own directory (`state:makePath`) is
+    copied into the bundle and named relative to it, so the bundle can be moved; any other path is named whole. A save
+    whose file cannot be copied is refused. The bundle joins the adapter's world at once: `preset_list` counts it and
+    `preset_load` takes its URI without a restart. A save over it replaces the preset.
+- `bundle_add` takes the absolute path of an LV2 bundle written since the host started, by another host or by hand: the
+  presets it holds are listed and load from then on. A bundle held already, by whatever name, is `resp 0` and changes
+  nothing; a path that is no bundle answers `resp -902`. `bundle_remove` is not offered.
 - `preset_show` answers what a load would apply, on one line of JSON: for a file, the document with each state body's
   `bytes` replaced by its decoded `size`; for a listed preset, its `name`, `loadKey` and `location`.
 
@@ -61,7 +70,7 @@ event); the plugin's own output events are flushed first, through `clap.params` 
 The file
 --------
 
-The console's `org.openmixer.preset` format, extended additively. `org.openmixer.preset/1` is params-only and stays
+The console's `org.openmixer.preset` format, extended additively: a CLAP plugin's. `org.openmixer.preset/1` is params-only and stays
 valid; a file with a state body is `org.openmixer.preset/2`. Any other version is refused, never guessed. Its JSON Schema
 is this tree's domain `omx-clap/preset` (`contract.d/omx-clap/preset/preset.json`, the sheet `OMX_CLAP_PRESET_SCHEMA`
 whose `x-value` is the schema), installed by omx-clap-contract at `<contractdir>/omx-clap/preset/preset.json`; a host and
@@ -90,8 +99,8 @@ a plugin's factory presets are checked against it there (owner ruling 2026-12-18
   values and the state body are both read. A `/1` file, or a `/2` that carries `params`, has no `state`.
 - `params`: every parameter row, `symbol` the name `param_set` takes (an LV2 control port's symbol, else the CLAP id
   in decimal), `value` the plain value printed with 17 significant digits, so it reads back to the same double.
-- `state.context` is `preset` for CLAP, `lv2` for an LV2 plugin through the adapter (the body is then its state as
-  Turtle). `state.files` is reserved for LV2 state paths.
+- `state.context` is `preset`. `lv2` is read and no longer written: omx-clap-host 0.43.0 and earlier saved an LV2
+  plugin's preset in this form, the body its state as Turtle, and `preset_load` still takes such a file by its path.
 - Optional fields `alias` (12 characters at most), `bank`, `tags` and `description` are written by the consumer and
   kept on rewrite; so is any field this host does not know.
 
@@ -118,4 +127,6 @@ Tests
 CLAP plugin with state and parameters (`tests/fake_mover.clap`) and real plugins of the worker image when present:
 save then load into a fresh instance reproduces every parameter value exactly, compared as values; a changed version
 and a changed fingerprint refuse; a params-only plugin writes `carries` `params`; a plugin that ships factory presets
-lists a nonzero count, and a listed one loads. Each check has a sabotage arm.
+lists a nonzero count, and a listed one loads. Each of these checks has a sabotage arm. For an LV2 plugin (the host fixture, and the path fixture whose state is a
+file): a save writes the bundle alone, lists at once, loads back and is replaced by the next save; the bundle holds the
+file; a bundle written after the start loads once `bundle_add` names it; a preset file of the earlier form still loads.

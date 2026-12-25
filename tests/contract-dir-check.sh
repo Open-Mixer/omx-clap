@@ -7,8 +7,8 @@
 #
 #   contract-dir-check.sh <omx-contract checkout> <contract dir> <version>
 #
-# <contract dir> holds omx-clap's package as `make install-contract` wrote it. omx-contract's own data/ is
-# installed beside it from the checkout (its npm ci done), the directory is validated with omx-clap required at
+# <contract dir> holds omx-clap's package as `make install-contract` wrote it. omx-contract's own domains
+# are installed beside it from the checkout (its npm ci done), the directory is validated with omx-clap required at
 # <version>, and the package's own renders (`render --package omx-clap`: the headers and modules the `render` word of
 # data/hosting.json and the hosting domain's x-render frame, and the vocabulary of the hosting domain's data/hosting/ items
 # and of the omx-clap domain) are compared with the files this tree commits, byte for byte: a header with src/<header>, a TypeScript module with ts/<module>.js and .d.ts. A committed render the output
@@ -23,9 +23,6 @@ oc=$1 dir=$2 version=$3
 tool="node $oc/bin/omx-contract.mjs"
 work=$(dirname "$dir")
 
-# omx-contract's own package, less its reader's table (codes.json) and its golden vectors (scale-vectors.json), as omx-contract installs itself
-ocv=$(sed -n 's/^  "version": "\([0-9.]*\)",$/\1/p' "$oc/package.json")
-sh "${OMX_CONTRACT_SCRIPT:-$oc/tools/install-contract-dir.sh}" -x codes.json -x scale-vectors.json omx-contract "$ocv" "$oc/data" "$dir" data
 # omx-contract's own domains (the param domain: PARAM_UNITS and PARAM_SCALES, the standard words the mappings name)
 for d in "$oc"/contract.d/*/; do
   [ -d "$d" ] && sh "${OMX_CONTRACT_SCRIPT:-$oc/tools/install-contract-dir.sh}" --domain "${d%/}" "$dir" omx-contract

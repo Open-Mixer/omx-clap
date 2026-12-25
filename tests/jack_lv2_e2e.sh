@@ -150,9 +150,10 @@ expect "add lv2:$fixture#wide 2" "resp 2"
 [ "$(ports effect_2 o)" = "effect_2:out_l effect_2:out_r " ]; step $? "the mono-in stereo-out twin's outputs: $(ports effect_2 o)"
 expect "remove 2" "resp 0"
 expect "add lv2:$fixture#atom 2" "resp -102 hosting.features.atom-in-unfed"
-# a second MIDI input is admitted, fed empty (#199): the client carries one midi_in, the first port's
+# a second MIDI input is admitted, fed empty (#199): the client carries one MIDI input, the first port's, by its symbol
 expect "add lv2:$fixture#midi-two 2" "resp 2"
-[ "$(ports effect_2 i)" = "effect_2:in effect_2:midi_in " ]; step $? "the two-MIDI-input twin's inputs: $(ports effect_2 i)(one midi_in: the first port's)"
+[ "$(ports effect_2 i)" = "effect_2:in effect_2:midi_a " ]; step $? "the two-MIDI-input twin's inputs: $(ports effect_2 i)(one MIDI input: the first port's)"
+expect "note_input 2" "resp 0 midi_a"
 expect "remove 2" "resp 0"
 # bufsz:fixedBlockLength is declared by omx-clap-host (JACK's cycle is the buffer size), so the twin requiring it is admitted;
 # state:mapPath is offered since #94, so the host fixture's #mappath twin passes the feature check and is refused later, no
@@ -227,6 +228,42 @@ near "$(awk -v a="${3:-0}" -v b="${2:-1}" 'BEGIN { printf "%.4f", a / b }')" 0.5
 near "${4:-1}" 0 0.000001; step $? "silence after the note off (${4:-})"
 expect "remove 2" "resp 0"
 [ -z "$(ports effect_2 i)$(ports effect_2 o)" ]; step $? "remove leaves no effect_2 port"
+# ---- a MIDI port has the plugin's own name for it, its lv2:symbol, as jalv and mod-host name it: note_input answers it,
+# every instance has its own, notes reach the plugin through it, and an instance that leaves a chain has it back ----
+expect "add lv2:urn:openmixer:test:midi-echo#control 2" "resp 2"
+expect "add lv2:urn:openmixer:test:midi-echo#control 4" "resp 4"
+[ "$(ports effect_2 i)$(ports effect_4 i)" = "effect_2:control effect_4:control " ]; step $? "two instruments, each with its MIDI input: $(ports effect_2 i)$(ports effect_4 i)"
+expect "note_input 2" "resp 0 control"
+expect "note_input 4" "resp 0 control"
+line=$(timeout 10 "$probe" effect_4:control effect_4:out_l effect_4:out_r 2>"$runtime/probe.log")
+step $? "the probe played the second through control: $line"
+set -- $line
+near "${2:-0}" 0.5567 0.02; step $? "a note on at velocity 100 is 0.5567 RMS (${2:-})"
+expect "chain 1 2 4" "resp 0"
+[ "$(ports effect_2 i)" = "effect_2:control " ] && [ -z "$(ports effect_4 i)" ]; step $? "in one chain the head's port is the one there is: $(ports effect_2 i)$(ports effect_4 i)"
+expect "note_input 4" "resp 0 control"
+expect "chain 1 2" "resp 0"
+[ "$(ports effect_4 i)" = "effect_4:control " ]; step $? "out of the chain the second has its port back, by the same name: $(ports effect_4 i)"
+expect "note_input 4" "resp 0 control"
+expect "remove 4" "resp 0"
+expect "remove 2" "resp 0"
+expect "add lv2:urn:openmixer:test:midi-echo#two-out 2" "resp 2"
+[ "$(ports effect_2 o)" = "effect_2:midi_out_a effect_2:out " ]; step $? "a MIDI output by its symbol, the first of two: $(ports effect_2 o)"
+expect "add lv2:urn:openmixer:test:midi-echo#two-out 4" "resp 4"
+expect "chain 1 2 4" "resp 0"
+[ -z "$(ports effect_4 o)" ]; step $? "in one chain the second has no port of its own"
+expect "chain 1 2" "resp 0"
+[ "$(ports effect_4 o)" = "effect_4:midi_out_a effect_4:out " ]; step $? "out of it the second has its MIDI output back, by the same name: $(ports effect_4 o)"
+expect "remove 4" "resp 0"
+expect "remove 2" "resp 0"
+# a symbol that is the name of one of the host's own ports: the add still makes every port, the MIDI ones by the usual names
+for twin in counted crossed; do
+    expect "add lv2:urn:openmixer:test:midi-echo#$twin 2" "resp 2"
+    [ "$(ports effect_2 i)" = "effect_2:in_1 effect_2:in_2 effect_2:midi_in " ]; step $? "#$twin's inputs: $(ports effect_2 i)"
+    [ "$(ports effect_2 o)" = "effect_2:midi_out effect_2:out_1 effect_2:out_2 " ]; step $? "and its outputs: $(ports effect_2 o)"
+    expect "note_input 2" "resp 0 midi_in"
+    expect "remove 2" "resp 0"
+done
 
 # ---- the signal: 0.5 into effect_0, effect_0 into the probe effect_1, 0.25 into effect_3 ----
 "$source" effect_0:in effect_3:in >"$runtime/source.log" 2>&1 &
@@ -384,6 +421,33 @@ expect "patch_set 6 urn:openmixer:test:none 1" "resp -103 hosting.patch.not-writ
 expect "patch_get 6 urn:openmixer:test:none" "resp -103 hosting.patch.not-writable"
 expect "patch_set 9 ${fxp}file $runtime/take.wav" "resp -3"
 expect "remove 6" "resp 0"
+
+# ---- a numeric patch parameter by its symbol: OB-Xf's shape, a URN with no lv2:symbol, named as lilv names it ----
+# the patch fixture's URN twin keeps a cutoff above 0.75 as 0.75 and reports what it holds, so the value read back is the
+# plugin's; its audio is the input times the cutoff
+urnfix="urn:openmixer:test:patch-fixture#urn"
+cutoff=zz_omx_patch_fixture_Cutoff
+# param_get of a symbol settles on `want` in up to 3 s: the write lands at the next block, the report the block after
+param_reads() {
+    local instance=$1 symbol=$2 want=$3 reply
+    for _ in $(seq 30); do
+        reply=$(send "param_get $instance $symbol")
+        [ "$reply" = "resp 0 $want" ] && break
+        sleep 0.1
+    done
+    [ "$reply" = "resp 0 $want" ]
+    step $? "param_get $instance $symbol reads $want ($reply)"
+}
+expect "add lv2:$urnfix 7" "resp 7"
+pw-link effect_3:out effect_7:in; step $? "effect_3:out -> effect_7:in: the URN twin runs its blocks"
+expect "param_get 7 $cutoff" "resp 0 0.5000"
+expect "param_info 7 $cutoff" "resp 0 none linear 0 1 0.5 0 $cutoff"
+expect "param_set 7 $cutoff 0.9" "resp 0"
+param_reads 7 "$cutoff" "0.7500"
+expect "param_set 7 zz_omx_patch_fixture_Voices 6" "resp 0"
+param_reads 7 zz_omx_patch_fixture_Voices "6.0000"
+expect "param_get 7 urn_zz_omx_patch_fixture_Cutoff" "resp -103"
+expect "remove 7" "resp 0"
 
 # ---- remove ----
 expect "remove 0" "resp 0"

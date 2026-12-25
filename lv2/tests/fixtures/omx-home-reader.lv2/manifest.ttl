@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The HOME reader (lv2_home_reader.c): it aborts at instantiate when HOME is unset or empty (omx-clap#357).
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:openmixer:test:home-reader>
+    a lv2:Plugin ;
+    lv2:binary <omx-home-reader.so> ;
+    rdfs:seeAlso <omx-home-reader.ttl> .

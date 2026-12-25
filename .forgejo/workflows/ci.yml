@@ -9,7 +9,7 @@
 name: forgejo-ci
 on:
   push:
-    branches-ignore: [main, devel, testing, bus]  # bus: the inter-session log, never CI
+    branches-ignore: [main, devel, testing, bus, 'upstream/**']  # the bus log and the upstream series: never CI
 jobs:
   # THE FAST REQUIRED CHECK (a PR waits on one quick check, never on the whole suite): the one job is `fast`, so a
   # push posts `forgejo-ci / fast (push)` and the protection waits on it alone. forgejo-ci.sh picks the tier from the ref

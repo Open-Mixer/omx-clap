@@ -34,3 +34,38 @@
     a lv2:Plugin ;
     lv2:binary <omx-midi-echo.so> ;
     rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#mpe>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#mpe-out>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#control>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#counted>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#long>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#crossed>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .
+
+<urn:openmixer:test:midi-echo#shared>
+    a lv2:Plugin ;
+    lv2:binary <omx-midi-echo.so> ;
+    rdfs:seeAlso <omx-midi-echo.ttl> .

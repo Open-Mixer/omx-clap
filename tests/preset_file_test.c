@@ -150,6 +150,11 @@ int main(void)
         free(text);
     }
     CHECK(ok, "base64 round trip at every length");
+    text = preset_base64_encode(NULL, 0);
+    dec = text ? preset_base64_decode(text, &len) : NULL;
+    CHECK(text && !*text && dec && len == 0, "no bytes are an empty text, and an empty text no bytes");
+    free(dec);
+    free(text);
     text = preset_base64_encode((const uint8_t *)"state", 5);
     CHECK(strcmp(text, "c3RhdGU=") == 0, "base64 of \"state\" is c3RhdGU=");
     free(text);

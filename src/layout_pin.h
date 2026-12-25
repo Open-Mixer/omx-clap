@@ -45,8 +45,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <clap/clap.h>
+#include <omx-contract/check.h>
 #include <plugin-db/pin.h>
+#include <plugin-hostd-protocol/utils.h>
 
 #include <omx-clap/abi_guard.h>
 #include <omx-clap/host_limits.h>
@@ -103,19 +106,32 @@ struct layout_port_text
     const char *const *symbols; /* each channel's symbol, `channels` of them, for layout_port_jack_name; NULL for none */
 };
 
-/* a name in double quotes, a '"' or a backslash escaped with a backslash and a byte below 0x20 or 0x7f printed as a space */
+/** @brief a name as the protocol's quoted word (phd_word_quoted), a byte below 0x20 or 0x7f printed as a space; NULL is ""
+ * PRE: out is a stream.
+ * POST: one whole quoted word is printed: the empty one when memory runs out.
+ */
 static inline void layout_port_quoted(FILE *out, const char *name)
 {
-    const unsigned char *p = (const unsigned char *)(name ? name : "");
+    char *clean = strdup(name ? name : ""), *word = NULL, *p;
+    size_t size, need;
 
-    fputc('"', out);
-    for (; *p; p++)
+    OMXC_PRE(out != NULL);
+    if (clean)
     {
-        if (*p == '"' || *p == '\\')
-            fputc('\\', out);
-        fputc(*p < 0x20 || *p == 0x7f ? ' ' : *p, out);
+        for (p = clean; *p; p++)
+            if ((unsigned char)*p < 0x20 || *p == 0x7f)
+                *p = ' ';
+        size = phd_word_quoted(NULL, 0, clean) + 1;
+        word = malloc(size);
+        if (word)
+        {
+            need = phd_word_quoted(word, size, clean);
+            OMXC_POST(need + 1 == size);
+        }
     }
-    fputc('"', out);
+    fputs(word ? word : "\"\"", out);
+    free(word);
+    free(clean);
 }
 
 /*

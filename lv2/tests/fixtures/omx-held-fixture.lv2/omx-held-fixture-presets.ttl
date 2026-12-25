@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The held-note fixture's presets, for each of its twins: both states the gain and the level, port the gain alone.
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix pset:  <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:openmixer:test:held-fixture-preset:both>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:held-fixture> , <urn:openmixer:test:held-fixture#work> ,
+                  <urn:openmixer:test:held-fixture#through> , <urn:openmixer:test:held-fixture#safe> ;
+    rdfs:label "both" ;
+    lv2:port [
+        lv2:symbol "gain" ; pset:value 0.25
+    ] ;
+    state:state [
+        <urn:openmixer:test:held-fixture#level> "0.5"^^xsd:float
+    ] .
+
+<urn:openmixer:test:held-fixture-preset:port>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:held-fixture> , <urn:openmixer:test:held-fixture#work> ,
+                  <urn:openmixer:test:held-fixture#through> , <urn:openmixer:test:held-fixture#safe> ;
+    rdfs:label "port" ;
+    lv2:port [
+        lv2:symbol "gain" ; pset:value 0.75
+    ] .

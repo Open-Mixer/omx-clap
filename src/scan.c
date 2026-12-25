@@ -32,6 +32,7 @@
 ************************************************************************************************************************
 */
 
+#include <assert.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -46,8 +47,10 @@
 #include <unistd.h>
 
 #include <clap/ext/draft/mini-curve-display.h>
+#include <omx-contract/check.h>
 #include <omx-contract/json_write.h>
 #include <omx-contract/vocabulary.h>
+#include <plugin-hostd-protocol/numbers.h>
 #include <plugin-hostd-protocol/search_paths.h>
 
 #include <omx-clap/host.h>
@@ -185,11 +188,19 @@ static void put_string(FILE *out, const char *s)
         fputc('"', out);
 }
 
-/* JSON has no infinity: a bound the plugin leaves open is null */
+/** A number of a record; JSON has no infinity: a bound the plugin leaves open is null.
+ * PRE: out is open.
+ * POST: none: the stream keeps its own error. */
 static void put_number(FILE *out, double value)
 {
+    char text[32];  // %.17g of any double fits
+
+    OMXC_PRE(out != NULL);
     if (isfinite(value))
-        fprintf(out, "%.17g", value);
+    {
+        (void)phd_number_print(text, sizeof(text), "%.17g", value);
+        fputs(text, out);
+    }
     else
         fputs(g_json ? "null" : "inf", out);
 }
@@ -1675,13 +1686,17 @@ static void remember(list_t *seen, const char *path)
         list_add(seen, strdup(resolved));
 }
 
+/** The usage, on stderr.
+ * PRE: name is the program's name, not NULL.
+ * POST: none: nothing but stderr changes. */
 static void usage(const char *name)
 {
+    assert(name != NULL);
     fprintf(stderr,
             "usage: %s [--json] [<path>...]\n"
             "       %s --fields clap:<path>#<id> | lv2:<uri> | --list\n"
             "  <path> is a .clap file or a directory searched for .clap files;\n"
-            "  none given: CLAP_PATH, then the declared default list (plugin-hostd-protocol search-paths: ~/.clap, /usr/lib/clap, ...)\n"
+            "  none given: CLAP_PATH, then the declared default list (plugin-hostd-protocol's domain search-paths, SEARCH_PATHS_CLAP)\n"
             "  --fields writes one plugin's field dump, a record a line: <scope> TAB <field> TAB <value>\n",
             name, name);
 }

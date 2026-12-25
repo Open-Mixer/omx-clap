@@ -18,9 +18,9 @@
  * Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
  */
 
-/* The hints of omx-contract's RESOURCE_HINTS by index, the one table the core's CLAP face and the LV2 adapter's reading
+/* The hints of plugin-hostd-protocol's RESOURCE_HINTS by index, the one table the core's CLAP face and the LV2 adapter's reading
  * of the omxres properties share: bit 1u << index of `declared`, the hint's word and the word of its unit, as
- * omx_vocabulary.h spells them, and its member of omx_resource_hints_t. omx_resource_hints.h lays the bits and the
+ * <plugin-hostd-protocol/resource_hints.h> spells them, and its member of omx_resource_hints_t. That header lays the bits and the
  * members out in the order of RESOURCE_HINTS. Internal and header-only: never installed. */
 
 #ifndef RESOURCE_HINTS_H
@@ -29,8 +29,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <omx-contract/resource_hints.h>
-#include <omx-contract/vocabulary.h>
+#include <plugin-hostd-protocol/resource_hints.h>
 
 /** Every bit RESOURCE_HINTS has a hint for. */
 #define RESOURCE_HINTS_ALL      ((1u << OMX_RESOURCE_HINT_COUNT) - 1u)

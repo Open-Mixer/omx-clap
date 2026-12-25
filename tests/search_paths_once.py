@@ -1,87 +1,106 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-"""tests/search_paths_once.py: omx-clap-core keeps no list of the default plugin search paths (CSD-02).
+"""tests/search_paths_once.py: omx-clap keeps no list of the default plugin search paths (CSD-02, W6).
 
-The lists are plugin-hostd-protocol's, declared once in its domain search-paths and written to plugin-hostd-protocol/search_paths.h;
-src/scan.c reads PHD_DEFAULT_CLAP_PATH. This holds that no source, document or man page of this tree holds two folders of
-a list (a list written again, whatever its spelling), that the scan includes the header, and that the ratchet can fail:
---self-test plants a list in a copy of the tree and expects red, then green once removed.
+The lists are plugin-hostd-protocol's, declared once in its domain search-paths and written to
+plugin-hostd-protocol/search_paths.h; src/scan.c reads PHD_DEFAULT_CLAP_PATH. The ratchet is the protocol's own,
+installed (pkg-config --variable=searchpathsratchet plugin-hostd-protocol, or SEARCH_PATHS_RATCHET): this file was a
+second copy of it, walking six directories and leaving the ~ folders out, so the scan's usage line "~/.clap,
+/usr/lib/clap" and the Makefile's coverage list passed it. It runs over the whole tree, with the
+skips below, each named for its reason, and holds that the scan includes the header.
 
-  search_paths_once.py <protocol include dir> [<tree>]   exit 1, naming the file
-  search_paths_once.py --self-test <protocol include dir>
+  search_paths_once.py [<tree>]        exit 1, naming the file
+  search_paths_once.py --self-test     the ratchet's own self-test, then a list planted in a copy of src/scan.c is red
+
+Skipped: prose and changelogs (*.md, docs/, debian/changelog, packaging/omx-clap.spec); tests/ (fixtures name folders,
+a test plants one); bench/ (the bench's plugin table names the files it measured on a desk, and the Pi chain script
+sets Zynthian's own LV2_PATH).
 """
 import os
-import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WALK = ("src", "lv2", "docs", "doc", "tools", "include")
-EXT = (".c", ".h", ".md", ".1", ".py", ".sh", ".mjs", ".js", ".ts")
+SKIP = ("/docs/", ".md", "/debian/changelog", "/packaging/omx-clap.spec", "/tests/", "/bench/")
 
 
-def declared(include):
-    text = open(os.path.join(include, "plugin-hostd-protocol", "search_paths.h")).read()
-    out = {}
-    for kind in ("LV2", "CLAP"):
-        m = re.search(r"#define PHD_DEFAULT_%s_PATH((?:\s*\\?\s*\"[^\"]*\")+)" % kind, text)
-        if not m:
-            sys.exit("search_paths_once: %s declares no PHD_DEFAULT_%s_PATH" % (include, kind))
-        out[kind] = [f for f in "".join(re.findall(r'"([^"]*)"', m.group(1))).split(":") if not f.startswith("~")]
-    return out
+def ratchet():
+    """The installed ratchet's path.
+
+    PRE: none.
+    POST: an existing file, or SystemExit naming what to install."""
+    path = os.environ.get("SEARCH_PATHS_RATCHET") or subprocess.run(
+        ["pkg-config", "--variable=searchpathsratchet", "plugin-hostd-protocol"], capture_output=True, text=True).stdout.strip()
+    if not path or not os.path.isfile(path):
+        sys.exit("FAIL search_paths_once: no search-paths ratchet (%r): install a plugin-hostd-protocol-devel that ships it "
+                 "(pc variable searchpathsratchet) or set SEARCH_PATHS_RATCHET" % path)
+    return path
 
 
-def second_lists(tree, lists):
-    bad = []
-    for top in WALK:
-        for root, _dirs, files in os.walk(os.path.join(tree, top)):
-            for name in files:
-                if not name.endswith(EXT):
-                    continue
-                path = os.path.join(root, name)
-                try:
-                    text = open(path, encoding="utf-8").read()
-                except (OSError, UnicodeDecodeError):
-                    continue
-                for kind, folders in lists.items():
-                    if len([f for f in folders if f in text]) >= 2:
-                        bad.append("%s writes a %s search list" % (os.path.relpath(path, tree), kind))
-    return bad
+def run(tool, tree):
+    """The ratchet over `tree` with this tree's skips.
+
+    PRE: tool is the ratchet, tree a directory.
+    POST: the completed process."""
+    assert os.path.isdir(tree), "PRE: tree is a directory"
+    args = [a for s in SKIP for a in ("--skip", s)]
+    return subprocess.run([sys.executable, tool] + args + [tree], capture_output=True, text=True)
+
+
+def self_test(tool):
+    """The ratchet's own self-test, then the old usage line planted in a copy of src/scan.c is red.
+
+    PRE: tool is the ratchet.
+    POST: 0 when both hold, 1 otherwise."""
+    assert os.path.isfile(tool), "PRE: tool is a file"
+    own = subprocess.run([sys.executable, tool, "--self-test"], capture_output=True, text=True)
+    if own.returncode != 0:
+        print("FAIL search_paths_once self-test: the ratchet's own: " + own.stdout + own.stderr)
+        return 1
+    with tempfile.TemporaryDirectory() as t:
+        os.makedirs(os.path.join(t, "src"))
+        scan = open(os.path.join(HERE, "src", "scan.c"), encoding="utf-8").read()
+        open(os.path.join(t, "src", "scan.c"), "w").write(scan)
+        if run(tool, t).returncode != 0:
+            print("FAIL search_paths_once self-test: the copy of src/scan.c as it is is red")
+            return 1
+        planted = scan.replace("SEARCH_PATHS_CLAP)\\n", "SEARCH_PATHS_CLAP: ~/.clap, /usr/lib/clap)\\n", 1)
+        if planted == scan:
+            print("FAIL search_paths_once self-test: the usage line to plant in is gone from src/scan.c")
+            return 1
+        open(os.path.join(t, "src", "scan.c"), "w").write(planted)
+        r = run(tool, t)
+        if r.returncode != 1 or "scan.c writes a clap search path again" not in r.stdout:
+            print("FAIL search_paths_once self-test: the old usage line planted in a copy of src/scan.c was not found: " + r.stdout)
+            return 1
+        shutil.rmtree(os.path.join(t, "src"))
+    print("ok   search_paths_once self-test: the ratchet's own, and the old usage line planted in scan.c red")
+    return 0
 
 
 def main(argv):
-    self_test = argv and argv[0] == "--self-test"
-    args = argv[1:] if self_test else argv
-    if not args:
-        sys.exit(__doc__)
-    lists = declared(args[0])
-    tree = args[1] if len(args) > 1 else HERE
-    if self_test:
-        with tempfile.TemporaryDirectory() as t:
-            copy = os.path.join(t, "tree")
-            os.makedirs(os.path.join(copy, "src"))
-            if second_lists(copy, lists):
-                print("FAIL self-test: an empty tree is red")
-                return 1
-            open(os.path.join(copy, "src", "planted.c"), "w").write('static const char *d[] = { "%s", "%s" };\n' % tuple(lists["CLAP"][:2]))
-            if not second_lists(copy, lists):
-                print("FAIL self-test: a planted second list was not found")
-                return 1
-            os.remove(os.path.join(copy, "src", "planted.c"))
-            if second_lists(copy, lists):
-                print("FAIL self-test: green again once the list is removed")
-                return 1
-        print("ok   search_paths_once self-test: planted list red, removed green")
-        return 0
-    bad = second_lists(tree, lists)
-    if "plugin-hostd-protocol/search_paths.h" not in open(os.path.join(tree, "src", "scan.c")).read():
+    """Run the check or its self-test.
+
+    PRE: argv is the command line without the program name.
+    POST: 0 green, 1 red (each finding on stdout)."""
+    assert isinstance(argv, list), "PRE: argv is a list"
+    tool = ratchet()
+    if argv[:1] == ["--self-test"]:
+        return self_test(tool)
+    tree = argv[0] if argv else HERE
+    r = run(tool, tree)
+    bad = [line for line in r.stdout.splitlines() if "again" in line]
+    if r.returncode != 0 and not bad:
+        bad.append("the ratchet failed: " + r.stdout + r.stderr)
+    if "plugin-hostd-protocol/search_paths.h" not in open(os.path.join(tree, "src", "scan.c"), encoding="utf-8").read():
         bad.append("src/scan.c does not include plugin-hostd-protocol/search_paths.h")
     for b in bad:
         print("FAIL search_paths_once: " + b)
     if not bad:
-        print("ok   search_paths_once: no second list in this tree")
+        print("ok   search_paths_once: no second search list in %s, the scan reads search_paths.h" % tree)
     return 1 if bad else 0
 
 

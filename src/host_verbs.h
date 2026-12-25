@@ -25,7 +25,8 @@
 * and clap-host verbs), over that package's renders: a verb's word and format are the OMX_VERB_ macros of
 * <plugin-hostd-protocol/host_verbs.h>, a strip kind and a feedback event the words of its domain host in
 * <plugin-hostd-protocol/vocabulary.h>. What
-* the declaration states in prose (a string word's bytes, a note's ranges) is checked here, and the refusal numbers the
+* the declaration states in prose of a string word, a colour and a strip kind is checked by phd_track_info_valid of
+* <plugin-hostd-protocol/surface.h>; a note's ranges are checked here, and the refusal numbers the
 * host answers past mod-host's are named here, each the resp of the HOST_REPLY_CODES code its name spells
 * (tests/host-verbs-check.sh holds them to the declaration).
 *
@@ -100,82 +101,6 @@
 *           INLINE FUNCTIONS
 ************************************************************************************************************************
 */
-
-/* whether s is a string word: valid UTF-8, at most HOST_STRING_MAX bytes, no byte below 0x20 */
-static inline int host_string_valid(const char *s)
-{
-    const unsigned char *p = (const unsigned char *)s;
-    int n = 0;
-
-    while (p[n])
-    {
-        unsigned c = p[n], cp;
-        int more, k;
-
-        if (c < 0x20)
-            return 0;
-        if (c < 0x80)
-        {
-            n++;
-            continue;
-        }
-        if (c >= 0xc2 && c <= 0xdf)
-            more = 1, cp = c & 0x1f;
-        else if (c >= 0xe0 && c <= 0xef)
-            more = 2, cp = c & 0x0f;
-        else if (c >= 0xf0 && c <= 0xf4)
-            more = 3, cp = c & 0x07;
-        else
-            return 0;
-        for (k = 1; k <= more; k++)
-        {
-            if ((p[n + k] & 0xc0) != 0x80)
-                return 0;
-            cp = (cp << 6) | (p[n + k] & 0x3f);
-        }
-        if ((more == 2 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) || (more == 3 && (cp < 0x10000 || cp > 0x10ffff)))
-            return 0;
-        n += more + 1;
-    }
-    return n <= HOST_STRING_MAX;
-}
-
-/* whether c is a colour of track_info: #RRGGBB, either case, or HOST_WORD_NONE */
-static inline int host_color_valid(const char *c)
-{
-    int n;
-
-    if (!strcmp(c, HOST_WORD_NONE))
-        return 1;
-    if (c[0] != '#')
-        return 0;
-    for (n = 1; n <= 6; n++)
-        if (!((c[n] >= '0' && c[n] <= '9') || (c[n] >= 'a' && c[n] <= 'f') || (c[n] >= 'A' && c[n] <= 'F')))
-            return 0;
-    return c[7] == '\0';
-}
-
-/* the strip kind a last word of track_info names, 1 for the first word of HOST_TRACK_KINDS; 0 for NULL (an input
- * channel); -1 for a word that is not one */
-static inline int host_track_kind(const char *word)
-{
-    static const char *const kinds[] = OMX_HOST_TRACK_KINDS_INIT;
-    unsigned n;
-
-    if (!word)
-        return 0;
-    for (n = 0; n < OMX_HOST_TRACK_KINDS_COUNT; n++)
-        if (!strcmp(word, kinds[n]))
-            return (int)n + 1;
-    return -1;
-}
-
-/* whether the words of a track_info line, the verb first, are its grammar */
-static inline int host_track_info_valid(char *const *word, int count)
-{
-    return (count == 4 || count == 5) && host_string_valid(word[2]) && host_color_valid(word[3]) &&
-           host_track_kind(count == 5 ? word[4] : NULL) >= 0;
-}
 
 /* whether word is a whole number from lo to hi, in decimal with no sign but a leading '-' ('-0' is not a number: zero
  * has one spelling) */

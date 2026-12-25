@@ -27,6 +27,11 @@
  *            input. BYREF_ROUNDS loads on one instance, a -12 dB and a -6 dB file in turn: every one plays at its
  *            level. A host that writes a later block's input over the bytes a run scheduled work from loads a
  *            clobbered path, and the level stays where it was or falls to 0 dB
+ *   nosize   the #nosize twin, eg-params' way: no rsz:minimumSize, so the host alone sizes the buffer: a path and a label of
+ *            4095 bytes each are taken and reach the plugin whole, the file it names is kept by the state, and one byte
+ *            more is refused
+ *   notes    the #nosize-midi twin, its patch input the MIDI input too: a path of 4095 bytes arrives in a block that
+ *            carries NOTES notes
  *
  * Usage: clap_properties_test <build/lv2 directory>     (PROPERTIES_TEST_DATA=<bundle>: a data bundle loaded first)
  */
@@ -39,6 +44,7 @@
 #include <sys/stat.h>
 
 #include <omx-clap/host.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include <omx-clap/lv2.h>
 
 #define BLOCK 64u
@@ -50,6 +56,10 @@
 #define BYREF_URI FIXTURE_URI "#byref"
 #define BYREF_ROUNDS 50u
 #define BYREF_BUSY_BLOCKS 8u    // the blocks after the set that each carry a label write
+#define NOSIZE_URI FIXTURE_URI "#nosize"
+#define NOSIZE_MIDI_URI FIXTURE_URI "#nosize-midi"
+#define LONGEST 4095u           // the longest text a property takes: LV2_CORE_TEXT_MAX less its NUL
+#define NOTES 40u               // the notes beside a text in one block of the shared port
 #define WAIT_BLOCKS 4000u
 
 static int g_failures;
@@ -79,6 +89,17 @@ static float block(struct omx_clap_instance *in)
     omx_clap_host_run(in, g_l, g_r, BLOCK);
     omx_clap_host_tick(in);
     return fabsf(g_l[BLOCK - 1]);
+}
+
+/* the instance stopped the way a host's audio thread stops it: the stop asked, one cycle runs and answers it, the
+ * unpublish returns at once, and the instance is closed. (Unpublished with no cycle running, every stop waited its whole
+ * timeout: 15 stops a run, and the sabotage target runs this test once per arm.) */
+static void stop_one(struct omx_clap_instance *in)
+{
+    omx_clap_request_stop(&in->stage);
+    block(in);
+    CHECK(omx_clap_host_unpublish(in, 10, 1000000) == 0, "the stop is answered by the cycle, the unpublish returns at once");
+    omx_clap_host_close(in);
 }
 
 /* blocks until the level differs from `from` by more than `by`, or WAIT_BLOCKS ran: the level then */
@@ -158,6 +179,30 @@ static struct omx_clap_instance *open_uri(const clap_plugin_entry_t *entry, cons
     return in;
 }
 
+/* a load is newer than every text set before it: the state's label stays, over a set the plugin was not yet given and at a
+ * new rate, whose handle is told what the host set since */
+static void loaded_over(struct omx_clap_instance *in, clap_id id, const void *state, size_t len, const char *label)
+{
+    char why[OMX_CLAP_WHY_MAX] = "";
+
+    CHECK(omx_clap_host_property_set(in, id, "one", why) == 0 && reads_back(in, id, "one"), "loaded over: another label is set (%s)", why);
+    omx_clap_request_stop(&in->stage);
+    CHECK(omx_clap_host_property_set(in, id, "two", why) == 0, "loaded over: and a third one no block takes (%s)", why);
+    (void)block(in);
+    CHECK(omx_clap_host_state_load(in, state, len) == 0, "loaded over: the state loads");
+    omx_clap_arm(&in->stage);
+    (void)level_steady(in);
+    CHECK(reads_back(in, id, label), "loaded over: the label is the state's, not the one that waited");
+    omx_clap_request_stop(&in->stage);
+    (void)block(in);
+    CHECK(omx_clap_host_unpublish(in, 10, 1000000) == 0, "loaded over: it stops");
+    omx_clap_host_deactivate(in);
+    CHECK(omx_clap_host_activate(in, 2.0 * RATE, BLOCK, why) == 0, "loaded over: it activates at twice the rate (%s)", why);
+    omx_clap_host_publish(in, pthread_self());
+    (void)level_steady(in);
+    CHECK(reads_back(in, id, label), "loaded over: the label is still the state's");
+}
+
 static struct omx_clap_instance *open_one(const clap_plugin_entry_t *entry, const void *state, size_t len)
 {
     return open_uri(entry, FIXTURE_URI, state, len);
@@ -185,12 +230,80 @@ static int asked_reads(struct omx_clap_instance *in, const char *want, char *got
     return strcmp(got, want) == 0;
 }
 
+/* `file` spelled in LONGEST bytes, the '/' before its name repeated: the same file to the plugin that opens it.
+ * PRE: `file` is absolute and shorter than LONGEST; `out` holds LONGEST + 1 bytes. */
+static void path_longest(const char *file, char *out)
+{
+    const char *name = strrchr(file, '/');
+    const size_t head = (size_t)(name - file), tail = strlen(name);
+
+    memset(out, '/', LONGEST);
+    memcpy(out, file, head);
+    memcpy(out + LONGEST - tail, name, tail + 1u);
+}
+
+/* nosize and notes: the longest path and label a plugin that declares no rsz:minimumSize takes, `file` holding -12 dB */
+static void longest_texts(const clap_plugin_entry_t *entry, const char *uri, const char *what, const char *file, uint32_t notes)
+{
+    static char longest[LONGEST + 1u], label[LONGEST + 1u], over[LONGEST + 2u];
+    static unsigned char state[65536];
+    char why[OMX_CLAP_LV2_WHY_MAX] = "";
+    struct omx_clap_instance *a = open_uri(entry, uri, NULL, 0), *b;
+    omx_clap_lv2_text_info_t info;
+    omx_clap_property_info_t path, text;
+    size_t state_len = 0;
+    float unset, set;
+    uint32_t i;
+
+    if (!a)
+        return;
+    path_longest(file, longest);
+    memset(label, 'L', LONGEST);
+    memset(over, 'o', LONGEST + 1u);
+    for (i = 0; i < omx_clap_lv2_patch_text_count(a->plugin); i++)
+        CHECK(omx_clap_lv2_patch_text_info(a->plugin, i, &info) && info.max_bytes == LONGEST, "%s: %s takes %u bytes (%u)", what,
+              info.uri, LONGEST, info.max_bytes);
+    CHECK(find(a, "gainfile", &path) && find(a, "label", &text), "%s: both properties are presented", what);
+    CHECK(a->note_inputs == (notes ? 1u : 0u), "%s: %u note input(s)", what, a->note_inputs);
+    unset = level_steady(a);
+    CHECK(omx_clap_lv2_patch_text_set(a->plugin, GAINFILE_URI, longest, why) == 0, "%s: a path of %zu bytes is taken (%s)", what,
+          strlen(longest), why);
+    for (i = 0; i < notes; i++)
+    {
+        const uint8_t on[3] = { 0x90, (uint8_t)(36u + i), 100 };
+
+        omx_clap_host_note_in(a, 0, on, sizeof(on));
+    }
+    (void)block(a);
+    CHECK(omx_clap_lv2_patch_text_set(a->plugin, GAINFILE_URI, longest, why) == 0, "%s: that block took the path beside its %u notes (%s)",
+          what, notes, why);
+    (void)level_after(a, unset, 1e-6f);
+    set = level_steady(a);
+    CHECK(fabs(20.0 * log10((double)set / (double)unset) + 12.0) < 0.01, "%s: the plugin opens the file it names, -12.00 dB (%.3f)", what,
+          20.0 * log10((double)set / (double)unset));
+    CHECK(reads_back(a, path.id, longest), "%s: and the plugin says the same %u bytes back", what, LONGEST);
+    CHECK(omx_clap_host_state_save(a, state, sizeof(state), &state_len) == 0 && state_len > 0, "%s: the state saves (%zu bytes)", what,
+          state_len);
+    CHECK(omx_clap_lv2_patch_text_set(a->plugin, LABEL_URI, label, why) == 0, "%s: a label of %u bytes is taken (%s)", what, LONGEST, why);
+    CHECK(reads_back(a, text.id, label), "%s: and the plugin says it back", what);
+    CHECK(omx_clap_lv2_patch_text_set(a->plugin, LABEL_URI, over, why) == -1 && !strcmp(why, "hosting.patch.too-large"),
+          "%s: one byte more is refused (%s)", what, why);
+    stop_one(a);
+    if (!(b = open_uri(entry, uri, state, state_len)))
+        return;
+    set = level_steady(b);
+    CHECK(fabs(20.0 * log10((double)set / 0.5) + 12.0) < 0.01, "%s: a fresh instance plays the state at -12.00 dB (%.3f)", what,
+          20.0 * log10((double)set / 0.5));
+    stop_one(b);
+}
+
 int main(int argc, char **argv)
 {
     char why[OMX_CLAP_WHY_MAX] = "", lv2_why[OMX_CLAP_LV2_WHY_MAX] = "";
     char bundle[PATH_MAX], dir[] = "/var/tmp/clap-properties.XXXXXX", root[PATH_MAX], file[PATH_MAX];
     static const char label[] = "Sala gran \xc3\xa0 la llum \xe2\x9c\x93";   // multi-byte UTF-8
-    omx_clap_lv2_config_t config = { omx_clap_lv2_provided, 1000u, 4096u, 0u, 1u, NULL, NULL };
+    struct omx_clap_host_config host;
+    omx_clap_lv2_config_t config = { omx_clap_lv2_provided, 1000u, OMX_HOSTED_STAGE_WORKER_RING_BYTES, 0u, 1u, NULL, NULL };
     const clap_plugin_entry_t *entry;
     struct omx_clap_instance *a, *b;
     omx_clap_property_info_t path, text;
@@ -214,6 +327,10 @@ int main(int argc, char **argv)
         return 2;
     fprintf(f, "-12\n");
     fclose(f);
+    omx_clap_host_config_default(&host);
+    host.note_inputs = 1;   // the #nosize-midi twin takes notes
+    if (omx_clap_host_configure(&host) != 0)
+        return 1;
     if (omx_clap_lv2_configure(&config, lv2_why) != 0)
     {
         fprintf(stderr, "configure: %s\n", lv2_why);
@@ -257,8 +374,7 @@ int main(int argc, char **argv)
     CHECK(omx_clap_host_state_save(a, state, sizeof(state), &state_len) == 0 && state_len > 0, "the state saves (%zu bytes)", state_len);
     if (getenv("PROPERTIES_TEST_DUMP"))
         fwrite(state, 1, state_len, stderr);
-    omx_clap_host_unpublish(a, 10, 1000000);
-    omx_clap_host_close(a);
+    stop_one(a);
     if (!(b = open_one(entry, state, state_len)))
         return 1;
     restored = level_steady(b);
@@ -266,8 +382,8 @@ int main(int argc, char **argv)
           20.0 * log10((double)restored / 0.5));
     CHECK(find(b, "gainfile", &path) && reads_back(b, path.id, file), "and reads the path back");
     CHECK(find(b, "label", &text) && reads_back(b, text.id, label), "and the label");
-    omx_clap_host_unpublish(b, 10, 1000000);
-    omx_clap_host_close(b);
+    loaded_over(b, text.id, state, state_len, label);
+    stop_one(b);
 
     /* portable: the file inside the state's folder is stored relative, and the folder moves */
     {
@@ -299,8 +415,7 @@ int main(int argc, char **argv)
               "portable: the state names the file relative to its folder, never %s", folder1);
         if (getenv("PROPERTIES_TEST_DUMP"))
             fwrite(state, 1, state_len, stderr);
-        omx_clap_host_unpublish(a, 10, 1000000);
-        omx_clap_host_close(a);
+        stop_one(a);
         CHECK(rename(folder1, folder2) == 0, "portable: the folder moves whole to %s", folder2);
         // the load names the folder it reads from; the restore runs at the activate after it, the folder named no more
         omx_clap_lv2_state_folder_set(folder2);
@@ -320,8 +435,7 @@ int main(int argc, char **argv)
         CHECK(fabs(20.0 * log10((double)restored / 0.5) + 12.0) < 0.01, "portable: the moved state plays at -12.00 dB (%.3f)",
               20.0 * log10((double)restored / 0.5));
         CHECK(find(b, "gainfile", &path) && reads_back(b, path.id, moved), "portable: and reads the file at its new place");
-        omx_clap_host_unpublish(b, 10, 1000000);
-        omx_clap_host_close(b);
+        stop_one(b);
     }
 
     /* rooted: a file under a declared data root is stored as the root's token, and the root moves */
@@ -387,8 +501,7 @@ int main(int argc, char **argv)
             CHECK(strstr((const char *)other, file) != NULL && !strstr((const char *)other, "<files:User>"),
                   "rooted: a file under no root stays absolute, %s", file);
         }
-        omx_clap_host_unpublish(a, 10, 1000000);
-        omx_clap_host_close(a);
+        stop_one(a);
         // the device's data tree moves, and the host that loads declares the roots where they are now
         CHECK(rename(user1, user2) == 0, "rooted: the data root moves to %s", user2);
         snprintf(deep, sizeof(deep), "%s/files", user2);
@@ -413,8 +526,7 @@ int main(int argc, char **argv)
         CHECK(fabs(20.0 * log10((double)restored / 0.5) + 12.0) < 0.01, "rooted: the state plays at -12.00 dB under the moved root (%.3f)",
               20.0 * log10((double)restored / 0.5));
         CHECK(find(b, "gainfile", &path) && reads_back(b, path.id, moved), "rooted: and reads the file under the moved root");
-        omx_clap_host_unpublish(b, 10, 1000000);
-        omx_clap_host_close(b);
+        stop_one(b);
         CHECK(omx_clap_lv2_path_roots(0, NULL, NULL, lv2_why) == 0, "rooted: the roots are cleared");
     }
 
@@ -437,16 +549,14 @@ int main(int argc, char **argv)
               20.0 * log10((double)set / (double)unset));
         CHECK(asked_reads(a, file, got, sizeof(got)), "asked: once read, the plugin answers the path (\"%s\")", got);
         CHECK(omx_clap_host_state_save(a, state, sizeof(state), &state_len) == 0 && state_len > 0, "asked: the state saves");
-        omx_clap_host_unpublish(a, 10, 1000000);
-        omx_clap_host_close(a);
+        stop_one(a);
         if (!(b = open_uri(entry, ASKED_URI, state, state_len)))
             return 1;
         restored = level_steady(b);
         CHECK(fabs(20.0 * log10((double)restored / 0.5) + 12.0) < 0.01, "asked: the fresh instance plays at -12.00 dB (%.3f)",
               20.0 * log10((double)restored / 0.5));
         CHECK(asked_reads(b, file, got, sizeof(got)), "asked: and answers the path its restored state holds (\"%s\")", got);
-        omx_clap_host_unpublish(b, 10, 1000000);
-        omx_clap_host_close(b);
+        stop_one(b);
     }
     /* byref: a request that points into the input keeps its bytes until work() has read them, every time */
     {
@@ -489,11 +599,12 @@ int main(int argc, char **argv)
             else
                 clobbered++;
         }
-        omx_clap_host_unpublish(a, 10, 1000000);
-        omx_clap_host_close(a);
+        stop_one(a);
         CHECK(loaded == BYREF_ROUNDS, "byref: %u of %u loads, -12 and -6 dB files in turn, play at their level (%u read a clobbered path)",
               loaded, BYREF_ROUNDS, clobbered);
     }
+    longest_texts(entry, NOSIZE_URI, "nosize", file, 0);
+    longest_texts(entry, NOSIZE_MIDI_URI, "notes", file, NOTES);
     omx_clap_lv2_entry_release(entry);
     printf("clap properties test: %s\n", g_failures ? "FAILED" : "ok");
     return g_failures ? 1 : 0;

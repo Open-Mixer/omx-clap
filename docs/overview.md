@@ -4,9 +4,9 @@ omx-clap-host: overview
 =======================
 
 - Same protocol as mod-host: `add`, `param_set`, `bypass`, `connect`, with mod-host's replies and error codes.
-- Every plugin is a JACK client `effect_<N>` with ports `in_<k>` and `out_<k>`, laid out as mod-host lays out an LV2 plugin.
-- Instruments work too: a note input becomes a MIDI port, `effect_<N>:midi_in`, and a note output another, `effect_<N>:midi_out`.
-- LV2 plugins too: `add lv2:<uri> <N>` (or the URI alone, as mod-host takes it) runs an LV2 plugin from `LV2_PATH` on the same ports, its controls addressed by their LV2 symbols.
+- Every plugin is a JACK client `effect_<N>`. A CLAP plugin has the ports `in_<k>` and `out_<k>`; an LV2 plugin's audio ports have its own names for them, its port symbols, as with mod-host.
+- Instruments work too: a note input becomes a MIDI port, `effect_<N>:midi_in`, and a note output another, `effect_<N>:midi_out`; an LV2 plugin's have its own names for them, its port symbols, as jalv and mod-host name them.
+- LV2 plugins too: `add lv2:<uri> <N>` (or the URI alone, as mod-host takes it) runs an LV2 plugin from `LV2_PATH`, its controls addressed by their LV2 symbols.
 - Tempo-synced plugins get a transport: `set_bpm`, `set_bpb` and `transport` drive the host's own, or `-t` follows the JACK transport.
 - Meters and latency reach your graph: gain-reduction meters come back as `output_set` lines, and the plugin's latency is published on its ports.
 - A plugin's own window, on request: `show_external_ui <N>` puts it on your display, as jalv and mod-host show one, and `hide_external_ui <N>` takes it off. On a Wayland session it is a Wayland window when the plugin has one; X11 otherwise.
@@ -102,8 +102,8 @@ and the plugin offers one; an X11 window embedded in one of the host's, on `DISP
 floating window. The first the plugin offers whose display answers is taken.
 
 An LV2 plugin is added by its URI, from the bundles on `LV2_PATH`, and its controls are its port
-symbols, as with mod-host. Its audio ports are read by the LV2 port groups, so a mono-in
-stereo-out reverb has `in_1` and `out_1`, `out_2`; a plugin the LV2 adapter cannot map answers
+symbols, as with mod-host. Its audio ports are read by the LV2 port groups and keep
+the plugin's own names, `effect_1:lv2_audio_in_1` for the first below; a plugin the LV2 adapter cannot map answers
 `resp -102` and the code that says why:
 
     send "add lv2:urn:zamaudio:ZamComp 1"                                          # resp 1
@@ -115,10 +115,10 @@ More: [every command, meters, bypass, port layout, latency and scanning](../doc/
 manual pages (`man omx-clap-host`, `man omx-clap-scan`) and <https://www.openmixer.org>.
 Building from source: see [BUILDING.md](../BUILDING.md).
 
-How the host was measured and why it is built this way, in the technical notes at <https://openmixer.org/notes>:
-[hosting paths compared](https://openmixer.org/notes/hosting-paths-compared),
-[CPU idle states and plugin hosting](https://openmixer.org/notes/cpu-idle-states-and-plugin-hosting),
-[one JACK client for a chain](https://openmixer.org/notes/one-jack-client-for-a-chain),
-[audio layouts](https://openmixer.org/notes/audio-layouts-and-how-the-host-judges-the-fit),
-[the LV2 adapter against mod-host and jalv](https://openmixer.org/notes/the-lv2-adapter-against-mod-host-and-jalv) and
-[could the host take VST3](https://openmixer.org/notes/could-the-host-take-vst3).
+How the host was measured and why it is built this way, in the technical notes at <https://www.openmixer.org/technical-notes>:
+[hosting paths compared](https://www.openmixer.org/technical-notes/hosting-paths-compared),
+[CPU idle states and plugin hosting](https://www.openmixer.org/technical-notes/cpu-idle-states-and-plugin-hosting),
+[one JACK client for a chain](https://www.openmixer.org/technical-notes/one-jack-client-for-a-chain),
+[audio layouts](https://www.openmixer.org/technical-notes/audio-layouts-and-how-the-host-judges-the-fit),
+[the LV2 adapter against mod-host and jalv](https://www.openmixer.org/technical-notes/the-lv2-adapter-against-mod-host-and-jalv) and
+[could the host take VST3](https://www.openmixer.org/technical-notes/could-the-host-take-vst3).

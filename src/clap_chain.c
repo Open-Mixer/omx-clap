@@ -34,12 +34,14 @@
 ************************************************************************************************************************
 */
 
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include <omx-contract/check.h>
 #include <omx-clap/chain.h>
 
 
@@ -74,7 +76,7 @@ struct chain_step
 
 /* the walk a cycle reads: the non-bypassed members in order, and a bypassed member whose widths are not the walk's
  * where it stands as its width change alone (no instance, no process), since a bypassed plugin routed alone still has
- * its ports: Zynthian sums both channels into a mono input and gives a mono output to both */
+ * its ports: both channels folded into a mono input, a mono output given to both (match_width) */
 struct chain_plan
 {
     uint32_t steps;
@@ -216,16 +218,36 @@ static void unlock_and_tell(struct omx_clap_chain *chain, int tell, uint32_t fra
         chain->latency_changed(chain->ctx, frames);
 }
 
-/* RT: `from`, `n` channels, onto `to`, `m` channels, as a host routes one port to another of another width: the same
- * channel when the widths are equal (nothing copied onto itself), a mono channel to every output, every channel
- * summed into a mono one (L+R, as JACK sums two links into one port), and otherwise channel by channel, an output with
- * no input of its number silent: `n` 0 (a source's input, which has no port) is silence on every output and `from` is
- * not read, `m` 0 (onto a source) writes nothing. No allocation, no lock */
+/** RT: the gain of each channel of a signal of `n` channels folded into one: 1/n, so what every channel carries alike
+ * leaves at its own level. For a stereo signal it is the 1/2 of (L+R)/2. It is for the channels of ONE signal; two
+ * signals that meet at one input are added as they are (run_source).
+ * PRE: `n` is at least 1, checked in a debug build.
+ * POST: a gain above 0 and at most 1, checked in a debug build. */
+static float fold_gain(uint32_t n)
+{
+    float gain;
+
+    OMXC_RT_PRE(n >= 1u);
+    gain = 1.0f / (float)n;
+    OMXC_RT_POST(gain > 0.0f && gain <= 1.0f);
+    return gain;
+}
+
+/** RT: `from`, `n` channels, onto `to`, `m` channels, one signal given the width of the port it goes to: the same
+ * channel when the widths are equal (nothing copied onto itself), a mono channel to every output, every channel folded
+ * into a mono one as their mean (fold_gain: (L+R)/2 for a stereo signal), and otherwise channel by channel, an output
+ * with no input of its number silent: `n` 0 (a source's input, which has no port) is silence on every output and `from`
+ * is not read, `m` 0 (onto a source) writes nothing. No allocation, no lock.
+ * PRE: `from` holds `n` buffers and `to` `m` of `frames` frames, none NULL; `to[0]` is no buffer of `from` but its first.
+ * The lists are checked in a debug build.
+ * POST: the `m` buffers of `to` hold the signal, and a fold of `n` channels alike is any one of them: its gain times `n`
+ * is 1 to a float's rounding, checked in a debug build. */
 static void match_width(const float *const *from, uint32_t n, float *const *to, uint32_t m, uint32_t frames)
 {
     const size_t bytes = (size_t)frames * sizeof(float);
     uint32_t c, k, i;
 
+    OMXC_RT_PRE((n == 0u || from != NULL) && (m == 0u || to != NULL));
     if (n == 1u)
     {
         for (c = 0; c < m; c++)
@@ -235,11 +257,16 @@ static void match_width(const float *const *from, uint32_t n, float *const *to, 
     }
     if (m == 1u && n > 1u)
     {
+        const float gain = fold_gain(n);
+
+        OMXC_RT_POST(fabsf(gain * (float)n - 1.0f) < 1e-6f);
         if (to[0] != from[0])
             memcpy(to[0], from[0], bytes);
         for (k = 1; k < n; k++)
             for (i = 0; i < frames; i++)
                 to[0][i] += from[k][i];
+        for (i = 0; i < frames; i++)
+            to[0][i] *= gain;
         return;
     }
     for (c = 0; c < m; c++)
@@ -317,6 +344,10 @@ void omx_clap_chain_destroy(struct omx_clap_chain *chain)
     free(chain);
 }
 
+/** Add a member (chain.h has the whole of it).
+ * PRE: none: every argument is checked, and a wrong one refused by its code.
+ * POST: the member is the one at `position` and the chain holds no more than its limit, or a code with the chain as it
+ * was. */
 int omx_clap_chain_add(struct omx_clap_chain *chain, const struct omx_clap_chain_member *member, uint32_t position, uint32_t *id)
 {
     struct chain_slot slot;
@@ -337,8 +368,8 @@ int omx_clap_chain_add(struct omx_clap_chain *chain, const struct omx_clap_chain
     slot.out_channels = member->instance ? member->instance->main_out.channels : member->out_channels;
     slot.latency = member->instance ? omx_clap_host_latency(member->instance) : member->latency;
     slot.bypass = member->bypass != 0;
-    // any width from one channel to the chain's joins: a width change between neighbours is matched as a host routes
-    // one port to another (match_width), never refused. A member of no channel in is a source (an instrument, #300):
+    // any width from one channel to the chain's joins: a width change between neighbours is matched (match_width),
+    // never refused. A member of no channel in is a source (an instrument, #300):
     // its output is summed with what reaches it (run_source). A member wider than the chain's blocks, or of no channel
     // out, is refused
     if (slot.in_channels > chain->channels || slot.out_channels == 0 || slot.out_channels > chain->channels)
@@ -361,6 +392,7 @@ int omx_clap_chain_add(struct omx_clap_chain *chain, const struct omx_clap_chain
     memmove(&chain->slot[position + 1], &chain->slot[position], (chain->count - position) * sizeof(chain->slot[0]));
     chain->slot[position] = slot;
     chain->count++;
+    OMXC_POST(chain->count <= OMX_CLAP_CHAIN_MEMBERS_MAX && chain->slot[position].id == slot.id);
     publish(chain);
     if (id)
         *id = slot.id;

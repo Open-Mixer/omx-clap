@@ -48,7 +48,8 @@ a JACK port. A plugin with a note input, an
 instrument, may have no audio input at all. A plugin with one note input
 gets a JACK MIDI input port,
 .BR midi_in ,
-on its client:
+on its client; an LV2 plugin's has the symbol of its MIDI port, the name jalv
+and mod\-host give it:
 note on and note off arrive as CLAP note events with a note id, or as MIDI
 events when the input prefers the MIDI or the MIDI MPE dialect, on the frame
 they arrived on. An id is free again when the plugin ends its voice. In an MPE
@@ -56,7 +57,8 @@ zone a member channel's bend, pressure and controller 74 become per-note
 expressions of the note on that channel. Controllers, program change and
 system messages reach only an input that reads MIDI events. A plugin with a
 note output gets a JACK MIDI output port,
-.BR midi_out :
+.BR midi_out ,
+an LV2 plugin's by its symbol too:
 the notes and MIDI the plugin sends out on its first note output are written
 there in the same cycle, at their frame. A port of no channels or of
 more than 64, more than 64 auxiliary ports on a side, a second main port on a side, a second note input
@@ -188,10 +190,10 @@ Print what a planner may ask of this host, one word a line, and exit:
 (a member joins a chain with no JACK client of its own) and
 .B mono_in_stereo
 (a member of one channel in and out runs inside a stereo chain, its input
-the sum of both channels and its output given to both) and
+the mean of both channels and its output given to both) and
 .B mixed_width
 (members of any widths share a chain: a mono output feeds both channels of
-a stereo input, a stereo output is summed L+R into a mono input, and the
+a stereo input, a stereo output is folded into a mono input as (L+R)/2, and the
 chain's output is as wide as its last member's). A planner reads
 this list, not the version.
 .TP
@@ -304,7 +306,8 @@ crowds out the note off that ends one.
 .BI "note_input " N
 answers
 .B "resp 0 midi_in"
-for an instance that takes notes and
+for an instance that takes notes, the name of its MIDI input port (an LV2
+plugin's symbol, above), and
 .B "resp 0 \-"
 for one that takes none.
 .BI "note_on " "N channel key velocity" ,
@@ -313,8 +316,7 @@ and
 .BI "all_notes_off " N
 play the instance as a MIDI note on, a note off, or all notes off on every
 channel, at the start of its next cycle and ahead of what
-.B midi_in
-carries in it: channel 0 to 15, key 0 to 127, a note on's velocity 1 to 127
+its MIDI input port carries in it: channel 0 to 15, key 0 to 127, a note on's velocity 1 to 127
 and a note off's 0 to 127, else
 .BR "resp \-902" ;
 .B "resp \-513"
@@ -326,8 +328,7 @@ the events instance
 .I N
 sent out that its ring of 256 had no room for, those with no MIDI form (a note
 expression, a sysex, another note output's), and the messages
-.B midi_out
-had no room for, since it was added.
+its MIDI output port had no room for, since it was added.
 .BI "pin_expect " "N scheme" : sha256
 is plugin\-hostd's: the next
 .B add
@@ -468,6 +469,18 @@ made, named by the saved state; they stay.
 .I /tmp/omx\-clap\-host.pid
 The pid of the forked host.
 .SH ENVIRONMENT
+.TP
+.B HOME
+Read before any plugin is loaded. Unset or empty, it is set to the home
+directory of the running user's passwd entry, and one line on standard error
+says so: a plugin that looks up its user directory then finds one, as in any
+desktop session (a host started by a systemd unit with no
+.B User=
+has no
+.BR HOME ).
+When passwd gives no home either, the host does not start: it names
+.B HOME
+on standard error and exits 1.
 .TP
 .B XDG_STATE_HOME
 The state root is

@@ -48,7 +48,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <clap/clap.h>
-#include <omx-contract/resource_hints.h>
+#include <plugin-hostd-protocol/resource_hints.h>
 
 #define ID_EXT              "org.omx-clap-host.test.ext"
 #define FAKE_EXT_TIMER_MS   50u

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# An instrument that plays from a sample: fx:sample takes a file (atom:Path), fx:gain a number; fx:level is readable only.
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix fx:    <urn:openmixer:test:content-fixture#> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
+
+fx:sample
+    a lv2:Parameter ;
+    rdfs:label "Sample" ;
+    rdfs:range atom:Path .
+
+fx:gain
+    a lv2:Parameter ;
+    rdfs:label "Gain" ;
+    rdfs:range atom:Float .
+
+fx:level
+    a lv2:Parameter ;
+    rdfs:label "Level" ;
+    rdfs:range atom:Float .
+
+<urn:openmixer:test:content-fixture>
+    a lv2:Plugin , lv2:InstrumentPlugin ;
+    doap:name "openmixer content fixture" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature urid:map ;
+    patch:writable fx:sample , fx:gain ;
+    patch:readable fx:level ;
+    lv2:port [
+        a lv2:InputPort , atom:AtomPort ;
+        atom:bufferType atom:Sequence ;
+        lv2:designation lv2:control ;
+        lv2:index 0 ;
+        lv2:symbol "control" ;
+        lv2:name "Control"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 1 ;
+        lv2:symbol "out" ;
+        lv2:name "Out"
+    ] .

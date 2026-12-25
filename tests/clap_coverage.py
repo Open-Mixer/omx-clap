@@ -4,7 +4,7 @@
 """CLAP coverage: for every CLAP plugin installed, whether this tree's omx-clap-host hosts it, and which
 extensions it asked for that the host did not offer.
 
-    clap_coverage.py scan     --dirs /usr/lib64/clap,/usr/lib/clap --out <dir> [--omx-clap-scan <path>]
+    clap_coverage.py scan     [--dirs <dir>,<dir>...] --out <dir> [--omx-clap-scan <path>]
     clap_coverage.py host     --out <dir> [--omx-clap-host <path>] [--batch 20] [--timeout 10] [--sandbox]
     clap_coverage.py classify --out <dir> [--clap-include /usr/include/clap]
     clap_coverage.py --self-test
@@ -137,7 +137,7 @@ def clap_files(dirs):
 def cmd_scan(a):
     os.makedirs(a.out, exist_ok=True)
     rows = []
-    files = clap_files([d for d in a.dirs.split(',') if d])
+    files = clap_files([d for d in (a.dirs or ','.join(declared_clap_dirs())).split(',') if d])
     # a plugin that writes a file where it runs writes it here, not in the tree
     cwd = os.path.join(a.out, 'cwd')
     os.makedirs(cwd, exist_ok=True)
@@ -684,6 +684,27 @@ def self_test_with_sabotage():
     return 0 if rc == 0 and red == len(sabotages) else 1
 
 
+# ---------------------------------------------------------------- the declared list
+
+
+def declared_clap_dirs(env=None):
+    """The CLAP folders plugin-hostd-protocol declares (domain search-paths, SEARCH_PATHS_CLAP), in their order, ~ the
+    caller's home: the default of `scan --dirs` (W6).
+
+    PRE: env is None or a mapping; the domain is in the first OMX_CONTRACT_PATH directory that holds it, or installed.
+    POST: a non-empty list of folders, or SystemExit naming the file."""
+    assert env is None or hasattr(env, 'get'), 'PRE: env is a mapping'
+    env = os.environ if env is None else env
+    dirs = [d for d in (env.get('OMX_CONTRACT_PATH') or '').split(':') if d] + ['/usr/share/omx-contract/contract.d']
+    rel = os.path.join('search-paths', 'search-paths.json')
+    place = next((os.path.join(d, rel) for d in dirs if os.path.isfile(os.path.join(d, rel))), os.path.join(dirs[-1], rel))
+    try:
+        found = json.load(open(place))['components']['schemas']['SEARCH_PATHS_CLAP']['x-value']['clap']
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        sys.exit('clap_coverage: no declared CLAP list at %s (%s): install plugin-hostd-protocol-contract or pass --dirs' % (place, e))
+    return [os.path.expanduser(f) for f in found]
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -693,7 +714,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('scan')
-    p.add_argument('--dirs', default='/usr/lib64/clap,/usr/lib/clap')
+    # unset: the declared CLAP list (plugin-hostd-protocol's domain search-paths), never a list of this file's own
+    p.add_argument('--dirs', default=None)
     p.add_argument('--out', required=True)
     p.add_argument('--omx-clap-scan', default=os.path.join(ROOT, 'omx-clap-scan'))
     p.add_argument('--timeout', type=float, default=30)

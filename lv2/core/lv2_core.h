@@ -59,7 +59,7 @@
 #include <lv2/uri-map/uri-map.h>
 #include <lv2/urid/urid.h>
 #include <lv2/worker/worker.h>
-#include <omx-contract/resource_hints.h>
+#include <plugin-hostd-protocol/resource_hints.h>
 
 #include <omx-clap/lv2_features.h>
 #include "lv2_rtmempool.h"
@@ -130,14 +130,19 @@ _Static_assert(OMX_HOSTED_STAGE_AUX_INPUTS == OMX_HOSTED_STAGE_AUX_OUTPUTS, "a s
 #define LV2_CODE_PATCH_TOO_LARGE        OMX_HOSTING_PATCH_TOO_LARGE
 #define LV2_CODE_PATCH_BUSY             OMX_HOSTING_PATCH_BUSY
 
-/* the resource hints' refusals (omx-contract's RESOURCE_HINTS as omxres properties) */
+/* the resource hints' refusals (plugin-hostd-protocol's RESOURCE_HINTS as omxres properties) */
 #define LV2_CODE_HINT_WRONG_UNIT        OMX_HOSTING_RESOURCE_HINTS_WRONG_UNIT
 #define LV2_CODE_HINT_OUT_OF_RANGE      OMX_HOSTING_RESOURCE_HINTS_OUT_OF_RANGE
 
-/* the namespace of the resource hints' LV2 properties, prefix omxres: RESOURCE_HINTS' extension.lv2 (omx-contract 3.1.0,
- * share/omx-contract/omx-resource-hints.ttl); each hint is the property of its word in lower camel case
+/* the namespace of the resource hints' LV2 properties, prefix omxres: RESOURCE_HINTS' x-extension.lv2 (plugin-hostd-protocol's
+ * domain resource, share/plugin-hostd-protocol/omx-resource-hints.ttl); each hint is the property of its word in lower camel case
  * (footprint-at-rest, omxres:footprintAtRest) */
 #define LV2_CORE_RESOURCE_HINTS_NS      "https://www.openmixer.org/ns/resource-hints#"
+
+/* the MPE declaration (docs/note-dialects.md): an lv2:portProperty of the MIDI input saying the plugin reads MIDI
+ * Polyphonic Expression itself, so its note port declares CLAP_NOTE_DIALECT_MIDI_MPE and the host sends a zone raw */
+#define LV2_CORE_MIDI_NS                "https://www.openmixer.org/ns/midi#"
+#define LV2_CORE_MIDI_MPE               LV2_CORE_MIDI_NS "mpe"
 
 /* what a control port declares, as lv2_control.props reads it */
 #define LV2_PROP_INTEGER                (1u << 0)
@@ -273,7 +278,9 @@ struct lv2_port_bind
     uint32_t leg;
 };
 
-/* One plugin read from its bundle: its ports and required features, read before its binary is opened. */
+/** One plugin read from its bundle: its ports and required features, read before its binary is opened.
+ * @invariant `midi-ports-named`: once its ports are read, midi_in_port and midi_out_port are each -1 or below n_ports,
+ * never the same port, and port_symbol holds the symbol of each that is there. */
 struct lv2_plugin
 {
     struct lv2_bundle *bundle;
@@ -303,6 +310,7 @@ struct lv2_plugin
     int midi_in_ll;                 // the MIDI input is an llext:MidiPort (ll-plugins' MIDI port, zynadd's): an LV2_MIDI
                                     // (lv2_ll_midi.h), each event a double timestamp, a size_t size and the bytes
     int midi_out_ll;                // the MIDI output is an llext:MidiPort
+    int midi_in_mpe;                // the MIDI input declares LV2_CORE_MIDI_MPE: it reads an MPE zone itself
     uint32_t n_event_in;            // the ev:EventPort MIDI inputs after the MIDI input: fed an empty buffer
     uint32_t event_in[LV2_CORE_ATOM_IN_PORTS];
     uint32_t n_event_out;           // the ev:EventPort MIDI outputs after the MIDI output: offered a buffer, never read
@@ -332,7 +340,7 @@ struct lv2_plugin
     uint32_t notify_out[LV2_CORE_NOTIFY_PORTS];
     uint32_t notify_min;            // the largest rsz:minimumSize of those outputs, 0: none
     struct lv2_port_bind *roles;    // n_ports, by port index: what the instance connects each to
-    char **port_symbol;             // n_ports, by port index: the lv2:symbol of an audio or a CV port, NULL for any other
+    char **port_symbol;             // n_ports, by port index: the lv2:symbol of an audio, a CV or a MIDI port, NULL for any other
     char **required;                // lv2:requiredFeature, NULL-terminated
     int safe_restore;               // state:threadSafeRestore among its features: restore() may run beside run()
     int hard_rt;                    // lv2:hardRTCapable among its features: connect_port is safe on the audio thread
@@ -395,8 +403,7 @@ struct lv2_counters
     uint32_t map_on_audio;          // urid:map called on the audio role: a thread violation
     uint32_t schedule_off_audio;    // schedule_work called off the audio role: a thread violation
     uint32_t log_on_audio;          // log:log called on the audio role (the sink writes nothing either way)
-    uint32_t patch_dropped;         // patch events of a block that did not fit the atom buffer, and text values the plugin
-                                    // reported past LV2_CORE_TEXT_MAX
+    uint32_t patch_dropped;         // text values the plugin reported past LV2_CORE_TEXT_MAX
     uint32_t midi_in_dropped;       // a MIDI input event with no room left in the input buffer: dropped, never waited for
     uint32_t make_path_refused;     // state:makePath answered NULL: a path outside the instance's directory, a call on the
                                     // audio role, or a directory that could not be made
@@ -455,25 +462,37 @@ int lv2_core_lilv_loaded(void);
 /* Every feature URI a provider here serves, NULL-terminated. */
 extern const char *const lv2_core_provided[];
 
-/* The bundle at `path` (an absolute directory, with or without its trailing '/'), loaded on its first reference and kept
+/** The bundle at `path` (an absolute directory, with or without its trailing '/'), loaded on its first reference and kept
  * loaded for the life of the process (lv2_bundle_unref drops a reference, not the bundle), lilv
- * loaded on the first bundle: all or nothing, and a failed load does not latch. NULL with `why` set when lilv cannot be
- * loaded, the library is not configured, or the bundle holds no plugin. */
+ * loaded on the first bundle: all or nothing, and a failed load does not latch. A bundle lv2_world_load_data holds
+ * already is taken as it is.
+ * PRE: none (a path that is NULL or not absolute is refused).
+ * POST: the bundle with one reference more and `why` empty; or NULL with `why` set when lilv cannot be loaded, the
+ * library is not configured, or the bundle holds no plugin. */
 struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX]);
 void lv2_bundle_unref(struct lv2_bundle *bundle);
 
-/* [main] A bundle of data for the world's plugins (presets in a bundle of their own: the user's, a distribution's) at
+/** [main] A bundle of data for the world's plugins (presets in a bundle of their own: the user's, a distribution's) at
  * `path`, an absolute directory: loaded once and kept for the life of the process, as a plugin's bundle is. Its
- * statements are the world's; no plugin of it is listed or created through it. 0, or -1 when lilv cannot be loaded or
- * memory runs out. */
+ * statements are the world's; no plugin of it is listed or created through it.
+ * PRE: none (a path that is NULL or not absolute is refused).
+ * POST: 0 with the bundle's statements in the world once, under whatever name they came; or -1 when the path is
+ * refused, lilv cannot be loaded or memory runs out. */
 int lv2_world_load_data(const char *path);
 
-/* The plugins the bundle holds (its own, never another bundle's), with their URI and name. */
+/* The plugins the bundle holds (its own, never another bundle's), with their URI. */
 uint32_t lv2_bundle_count(const struct lv2_bundle *bundle);
 const char *lv2_bundle_uri(const struct lv2_bundle *bundle, uint32_t index);
+/** [main] Read the name and the class of the plugin at `index`. It is asked for a plugin that is used or listed, never
+ * for all of a bundle to find one: lilv reads the files that describe the plugin to answer it (Calf: 47 plugins, a file
+ * each). They are read once and kept.
+ * PRE: `index` < lv2_bundle_count(bundle).
+ * POST: 0, and lv2_bundle_name and lv2_bundle_instrument answer for it; -1 when memory runs out. */
+int lv2_bundle_describe(struct lv2_bundle *bundle, uint32_t index);
+/* its name, "" when its data has none; NULL before lv2_bundle_describe */
 const char *lv2_bundle_name(const struct lv2_bundle *bundle, uint32_t index);
 /* whether the plugin at `index` is an lv2:InstrumentPlugin by its data (rdf:type): its descriptor's CLAP feature is then
- * "instrument", not "audio-effect"; 0 for an index past the bundle's plugins */
+ * "instrument", not "audio-effect"; 0 for an index past the bundle's plugins and before lv2_bundle_describe */
 int lv2_bundle_instrument(const struct lv2_bundle *bundle, uint32_t index);
 
 /* one preset of a bundle: the plugin it applies to, its URI (the load key clap.preset-load takes) and its label; return
@@ -488,6 +507,17 @@ typedef int (*lv2_preset_fn)(void *ctx, const char *plugin_uri, const char *pres
  * presets' statements afterwards. */
 int lv2_bundle_presets(const struct lv2_bundle *bundle, lv2_preset_fn fn, void *ctx);
 
+/* one preset of a bundle by what the manifests state: the plugin it applies to and its URI; return nonzero to stop the walk */
+typedef int (*lv2_preset_uri_fn)(void *ctx, const char *plugin_uri, const char *preset_uri);
+
+/** [main] The presets lv2_bundle_presets lists, by their URIs and without their labels: what is asked to find ONE preset.
+ * A label may stand in the preset's own file, so the listing reads them all; the kind, the plugin and the URI are the
+ * manifest's, so this walk reads none.
+ * PRE: none (a NULL bundle, no `fn`, or no world loaded, answers -1).
+ * POST: `fn` was called once per preset, in no promised order, until it returned nonzero; the count of presets
+ * walked, or -1; no file was read and the world is unchanged. */
+int lv2_bundle_preset_uris(const struct lv2_bundle *bundle, lv2_preset_uri_fn fn, void *ctx);
+
 /* The field dump (omx-clap-scan --fields): one predicate the dump asks a plugin and its ports about, by its absolute URI;
  * by_label: a resource it names is passed by its label, not its URI (a port group) */
 struct lv2_field_ask
@@ -496,12 +526,14 @@ struct lv2_field_ask
     int by_label;
 };
 
-/* how a value is passed: a URI, a number literal in %.17g, any other text (a literal, a label, a scale point) */
+/* how a value is passed: a URI, a number literal in %.17g, any other text (a literal, a label, a scale point), two URIs
+ * joined by one space (a parameter and its range) */
 enum lv2_field_kind
 {
     LV2_FIELD_URI,
     LV2_FIELD_NUMBER,
     LV2_FIELD_TEXT,
+    LV2_FIELD_URI_PAIR,
 };
 
 /* one value: port -1 for the plugin, else the port's lv2:index; ask the index into the asks */
@@ -510,7 +542,14 @@ typedef void (*lv2_field_fn)(void *ctx, int32_t port, uint32_t ask, enum lv2_fie
 /* [main] Every value the plugin `uri` of `bundle` states for each ask, then every value each of its ports states, in
  * index order: read from the world alone, no binary opened and nothing instantiated, whatever the adapter would refuse.
  * A resource that is no URI (a blank node) is passed by its label (lv2:name, rdfs:label or foaf:name) and left out when
- * it has none; lv2:scalePoint as "<value> <label>". 0, or -1 with `why` when the bundle holds no such plugin. */
+ * it has none; lv2:scalePoint as "<value> <label>"; rdfs:range, asked of the plugin only, as "<parameter> <range>" for
+ * each range of each parameter the plugin names in patch:writable, then in patch:readable and not writable (a
+ * LV2_FIELD_URI_PAIR). Then each numeric patch:writable property, as the control the
+ * adapter presents it as: under the port number of its CLAP id (above the ports), what it states, then rdf:type
+ * lv2:InputPort and lv2:ControlPort, its lv2:symbol (lilv's derivation when it states none), its lv2:name (its
+ * rdfs:label) and lv2:integer or lv2:toggled by its range.
+ * PRE: none (a NULL bundle, URI or fn, or no world loaded, is refused).
+ * POST: 0, every value passed to fn; or -1 with `why` when the bundle holds no such plugin. */
 int lv2_bundle_fields(struct lv2_bundle *bundle, const char *uri, const struct lv2_field_ask *asks, uint32_t count,
                       lv2_field_fn fn, void *ctx, char why[LV2_CORE_WHY_MAX]);
 
@@ -568,10 +607,13 @@ int lv2_instance_keep(const struct lv2_instance *in, double rate, uint32_t min_f
 /* Stop and join the worker, then LV2 deactivate. The instance is kept for the next activate. */
 void lv2_instance_deactivate(struct lv2_instance *in);
 
-/* [control] The re-engage after a steady bypass, called by the host's bypass-off verb holding the audio role, never
+/** [control] The re-engage after a steady bypass, called by the host's bypass-off verb holding the audio role, never
  * from process(): the worker stopped and joined, LV2 deactivate, both worker rings emptied, LV2 activate, the worker
- * started again. 0, or -1 when the worker cannot start again: the instance is then LV2 deactivated, as a failed
- * activate leaves it, until the next activate. */
+ * started again. A state that another thread is giving the plugin is waited for. 0, or -1 when the worker cannot start
+ * again: the instance is then LV2 deactivated, as a failed activate leaves it, until the next activate.
+ * PRE: the caller holds the audio role, outside lv2_instance_block_enter and lv2_instance_block_leave; a NULL or
+ * inactive instance answers 0, untouched.
+ * POST: 0 with the instance LV2-active and its worker running; or -1 with it LV2-deactivated. */
 int lv2_instance_reset(struct lv2_instance *in);
 
 /** Deactivate when active, LV2 cleanup, free.
@@ -604,8 +646,23 @@ void lv2_instance_port_bind(struct lv2_instance *in, uint32_t port, float *at);
 /* [audio] The memory audio port `port` is connected to. */
 const float *lv2_instance_port_bound(const struct lv2_instance *in, uint32_t port);
 
-/* [audio] Write the input control `k` (the index in plugin->controls); the bypass and the outputs are not writable. */
+/** [audio] Write the input control `k` (the index in plugin->controls); the bypass and the outputs are not writable. After
+ * a state or a preset was applied, the first value for each control reaches the plugin even when its port already holds
+ * it: the port is beside the value for one run, by an amount the control reads the same, and holds the value from the
+ * next (lv2_instance.c, "A value stated after a restore"). A value written between a load and the moment it is applied
+ * is applied after it. Called with the plugin the caller's: in a block that was let in (lv2_instance_block_enter), or
+ * where no block runs; a held-out block uses lv2_instance_control_hold.
+ * PRE: in != NULL.
+ * POST: lv2_instance_control_get(in, k) reads `value`, whatever the port holds meanwhile; nothing changed for a `k` that
+ * is no input control. */
 void lv2_instance_control_set(struct lv2_instance *in, uint32_t k, float value);
+
+/** [audio] The same write from a block lv2_instance_block_enter held out: the value waits, untouched by the restore under
+ * way, and the next block that is let in writes it; a load that comes before that block is the newer word.
+ * PRE: in != NULL, and lv2_instance_block_enter answered 0 to this caller.
+ * POST: lv2_instance_control_get(in, k) reads `value` until the restore has published its own, and again from the next
+ * block that is let in; nothing changed for a `k` that is no input control. */
+void lv2_instance_control_hold(struct lv2_instance *in, uint32_t k, float value);
 
 /** The range and the default of control `k` in the port's own domain, as this instance's plugin reads it: the declared
  * ones, times the instance's scale rate for an lv2:sampleRate port (the LV2 spec: such bounds are multiples of the
@@ -657,6 +714,21 @@ struct lv2_time
  * from the last block's (its frame aside). Does nothing for a plugin with neither. */
 void lv2_instance_time(struct lv2_instance *in, const struct lv2_time *t);
 
+/** [audio] Around everything a block does with the plugin, the ports it connects included: LV2 lets no other function of an
+ * instance run beside its restore(), so a block that comes while a state is applied to the running instance, or while it
+ * is activated on another thread, is held out. Wait-free: the control thread is the one that waits. Such a block hands
+ * silence to its outputs and keeps what it brought: MIDI through lv2_instance_midi_in_add, a patch value through
+ * lv2_instance_patch_write and a control through lv2_instance_control_hold, all for the next block that is let in.
+ * PRE: in != NULL, and no block is under way.
+ * POST: 1 with the plugin the caller's until lv2_instance_block_leave, the controls held-out blocks brought written; or
+ * 0, and the caller calls no function that reaches the plugin. */
+int lv2_instance_block_enter(struct lv2_instance *in);
+
+/** [audio] The end of what lv2_instance_block_enter let in.
+ * PRE: lv2_instance_block_enter answered 1, and this is the first leave since.
+ * POST: the plugin is no longer the caller's: a state or an activate that waited goes on. */
+void lv2_instance_block_leave(struct lv2_instance *in);
+
 /* [audio] The plugin's half of a block, in two steps the caller's control writes go between, so that no function pointer
  * is on the audio path:
  *
@@ -665,7 +737,8 @@ void lv2_instance_time(struct lv2_instance *in, const struct lv2_time *t);
  *     lv2_instance_run_end(in, n);    // the patch:Set events forged, run, end_run, the flush-to-zero bits re-asserted,
  *                                     // the latency port and the outputs read
  *
- * lv2_instance_run is the two with nothing between. */
+ * lv2_instance_run is the two with nothing between. Without lv2_instance_block_enter around them they hold the control
+ * thread out themselves, and skip the block when it has the instance. */
 void lv2_instance_run_begin(struct lv2_instance *in);
 void lv2_instance_run_end(struct lv2_instance *in, uint32_t n);
 void lv2_instance_run(struct lv2_instance *in, uint32_t n);
@@ -701,7 +774,8 @@ void lv2_instance_counters(const struct lv2_instance *in, struct lv2_counters *o
 void lv2_instance_set_role(struct lv2_instance *in, lv2_audio_role_fn is_audio, void *ctx);
 
 /* [audio] The value of patch parameter `j` (the index in plugin->patches) for the next block's patch:Set. The forged
- * event is written before the block's run; the last value written before a block is the one it carries. */
+ * event is written before the block's run; the last value written before a block is the one it carries. A state loaded
+ * after it is newer and drops it. */
 void lv2_instance_patch_write(struct lv2_instance *in, uint32_t j, float value);
 
 /* [thread-safe] The value of patch parameter `j`: as last written, or as the last run's output set it. */
@@ -721,13 +795,15 @@ const char *lv2_instance_saved_dir(const struct lv2_instance *in);
  * or -1 with `why` (LV2_CODE_NOT_A_COPY) for any other path, a symbolic link, or no state root. */
 int lv2_saved_drop(const char *saved_dir, char why[LV2_CORE_WHY_MAX]);
 
-/* The longest value text property values may have, without the NUL: LV2_CORE_TEXT_MAX - 1, or less when the patch
- * input's buffer cannot carry it beside its message; 0 for a plugin with no patch input. */
+/** The longest value text property values may have, without the NUL. The patch input's buffer is made to hold it, whatever
+ * rsz:minimumSize the port declares.
+ * PRE: none (NULL answers 0).
+ * POST: LV2_CORE_TEXT_MAX - 1 for a plugin with text properties and a patch input; 0 for one with no patch input. */
 uint32_t lv2_plugin_text_limit(const struct lv2_plugin *p);
 
 /* [main] Write text property `j` (the index in plugin->texts): carried to the plugin as a patch:Set at frame 0 of the
- * next block that runs, and again to a handle made by a later activate. 0, or -1 with `why`: LV2_CODE_PATCH_NOT_WRITABLE
- * for no such property, LV2_CODE_PATCH_TOO_LARGE for a value past lv2_plugin_text_limit, LV2_CODE_PATCH_BUSY while the
+ * next block that runs, and again to a handle made by a later activate; a state loaded after it is newer and drops it.
+ * 0, or -1 with `why`: LV2_CODE_PATCH_NOT_WRITABLE for no such property, LV2_CODE_PATCH_TOO_LARGE for a value past lv2_plugin_text_limit, LV2_CODE_PATCH_BUSY while the
  * previous write waits for its block. */
 int lv2_instance_text_set(struct lv2_instance *in, uint32_t j, const char *value, char why[LV2_CORE_WHY_MAX]);
 
@@ -776,10 +852,16 @@ int lv2_core_path_roots_set(uint32_t n, const char *const *names, const char *co
  * POST: a NUL-terminated text the caller frees, or NULL; the instance's held state is unchanged. */
 char *lv2_instance_state_save(struct lv2_instance *in);
 
+/** [main] The instance's state as a standard LV2 preset: the file `file` of the bundle `dir`, labelled `label`, and the
+ * bundle's manifest.ttl naming it (its other presets kept).
+ * PRE: none (a NULL `in`, a `dir` not absolute, a `file` that is empty or holds a '/', an empty `label` answer -1).
+ * POST: 0 and the bundle holds the preset; or -1, before the first activate too. The held state is unchanged. */
+int lv2_instance_preset_save(struct lv2_instance *in, const char *dir, const char *file, const char *label);
+
 /** [main] Hold a state, as lv2_instance_state_save wrote it, for the instance: restored after the default state each time
  * the instance is instantiated and at each activate that follows a load, before LV2 activate. The state is held, not
- * applied, so a load while active takes effect at the activate the host's restart brings. -1 with `why` when the text
- * does not parse; the held state is then unchanged.
+ * applied: lv2_instance_state_take is the call that gives it to an instance that runs. -1 with `why` when the text does
+ * not parse; the held state is then unchanged.
  * PRE: none (a NULL `in` or `text` is refused with -1; a NULL `why` is not written).
  * POST: 0 with `why` "": a copy of `text` held with the current state folder, to restore at the next instantiation or
  * activate; -1 with `why` hosting.state.unreadable: the held state unchanged. */
@@ -795,12 +877,27 @@ int lv2_instance_state_load(struct lv2_instance *in, const char *text, char why[
  * hosting.state.unreadable: the held state unchanged. */
 int lv2_instance_state_restore_live(struct lv2_instance *in, const char *text, char why[LV2_CORE_WHY_MAX]);
 
+/** [main] A state for the plugin, in the least disturbing way it allows. An instance that runs takes it now, and is neither
+ * deactivated nor activated, so a note that sounds goes on: beside run() when the plugin declares
+ * state:threadSafeRestore (lv2_instance_state_restore_live), else between two blocks, with every block that comes
+ * meanwhile held out (lv2_instance_block_enter) and the worker stopped, for LV2 lets no other function of the instance
+ * run beside restore(). The next block then asks the plugin for its properties' values. An instance that does not run
+ * holds it for its activate, as lv2_instance_state_load does.
+ * PRE: none (a NULL `in` or `text` is refused with -1; a NULL `why` is not written).
+ * POST: 0 with `why` "": the state applied, or held for the activate of an instance that does not run; 1 with `why` "":
+ * the state held, and the running instance needs an activate to take it (its worker could not start again, or the text
+ * did not restore); -1 with `why` hosting.state.unreadable: the held state unchanged. */
+int lv2_instance_state_take(struct lv2_instance *in, const char *text, char why[LV2_CORE_WHY_MAX]);
+
 /* The block lengths told to the running plugin through its options:interface since it was made: a shorter block that
  * fits its buffers is told that way instead of a new instantiation. */
 uint32_t lv2_instance_options_told(const struct lv2_instance *in);
 
-/* [main] Hold the state of the preset `uri` (a pset:Preset that lv2:appliesTo this plugin) as a load does: 0, or -1 with
- * `why` (hosting.preset.not-found) when the bundle holds no such preset for this plugin. */
+/** [main] The state of the preset `uri` (a pset:Preset that lv2:appliesTo this plugin), as lv2_instance_state_take gives a
+ * state to the plugin.
+ * PRE: none (a NULL `in` or `uri` is refused with -1; a NULL `why` is not written).
+ * POST: 0 or 1 as lv2_instance_state_take answers; -1 with `why`: hosting.preset.not-found when the bundle holds no such
+ * preset for this plugin, the held state then unchanged. */
 int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[LV2_CORE_WHY_MAX]);
 
 

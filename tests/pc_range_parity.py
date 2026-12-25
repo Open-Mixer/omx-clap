@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
-# The installed omx-clap.pc names the libraries whose headers omx-clap's take in Requires.private (omx-contract and
-# omx-dsp), by name and with no version: no hand-kept floor and no ceiling (owner ruling 2026-11-24). A consumer that builds through
+# The installed omx-clap.pc names the libraries whose headers omx-clap's take in Requires.private (omx-contract,
+# omx-dsp and plugin-hostd-protocol), by name and with no version: no hand-kept floor and no ceiling (owner ruling 2026-11-24). A consumer that builds through
 # pkg-config takes whatever its build installed of the lower level. The .pc checked is the one `make install-lib`
 # writes, not its template.
 #
@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 # the pkg-config names the installed .pc must carry in Requires.private
-LIBRARIES = ["omx-contract", "omx-dsp"]
+LIBRARIES = ["omx-contract", "omx-dsp", "plugin-hostd-protocol"]
 
 
 def requires_private(pc_text):
@@ -60,7 +60,7 @@ def self_test():
         for line in found:
             print("     " + line)
         return 1
-    print("ok   the tree's installed omx-clap.pc names omx-contract and omx-dsp with no version")
+    print("ok   the tree's installed omx-clap.pc names omx-contract, omx-dsp and plugin-hostd-protocol with no version")
     failed = 0
     for label, planted in (("a floor", "omx-contract >= 3.0.0"), ("a ceiling", "omx-contract < 4")):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,7 +94,7 @@ def main():
         print("FAIL " + line)
     if found:
         sys.exit(1)
-    print("ok   the installed omx-clap.pc names omx-contract and omx-dsp with no version")
+    print("ok   the installed omx-clap.pc names omx-contract, omx-dsp and plugin-hostd-protocol with no version")
 
 
 if __name__ == "__main__":

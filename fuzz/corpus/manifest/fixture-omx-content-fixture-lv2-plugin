@@ -1,0 +1,10 @@
+#http://lv2plug.in/ns/lv2core#Plugin# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# A sampler's shape, data only: a writable parameter that takes a file and one that does not (the field dump's rdfs:range).
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:openmixer:test:content-fixture>
+    a lv2:Plugin ;
+    lv2:binary <omx-content-fixture.so> ;
+    rdfs:seeAlso <omx-content-fixture.ttl> .

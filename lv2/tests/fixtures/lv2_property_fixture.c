@@ -44,6 +44,12 @@
  *                                         opens the file). A host that writes the next blocks' inputs over the bytes
  *                                         that run() was handed loads a clobbered path, and the gain stays at 0 dB.
  *
+ *   urn:openmixer:test:property-fixture#nosize   the same as the first, with no rsz:minimumSize on its patch ports, as
+ *                                         eg-params declares them: the host alone decides how long a text they carry.
+ *
+ *   urn:openmixer:test:property-fixture#nosize-midi   the same as #nosize, its patch input the MIDI input too: a text and
+ *                                         a block's notes share one buffer. The notes are ignored.
+ *
  * Nothing is allocated or locked in run().
  */
 
@@ -68,6 +74,8 @@
 #define FX_LABEL FX_URI "#label"
 #define FX_ASKED_URI FX_URI "#asked"
 #define FX_BYREF_URI FX_URI "#byref"
+#define FX_NOSIZE_URI FX_URI "#nosize"
+#define FX_NOSIZE_MIDI_URI FX_URI "#nosize-midi"
 #define FX_BYREF_WAIT_RUNS 2u           // #byref: the blocks work() waits for before it reads through the pointer
 #define FX_BYREF_WAIT_US 500000u        // and the longest it waits for them
 #define FX_NOTIFY FX_URI "#Notify"
@@ -420,8 +428,12 @@ static void cleanup(LV2_Handle h) { free(h); }
 static const LV2_Descriptor g_descriptor = { FX_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
 static const LV2_Descriptor g_asked = { FX_ASKED_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
 static const LV2_Descriptor g_byref = { FX_BYREF_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
+static const LV2_Descriptor g_nosize = { FX_NOSIZE_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
+static const LV2_Descriptor g_nosize_midi = { FX_NOSIZE_MIDI_URI, instantiate, connect_port, NULL, run, NULL, cleanup, extension_data };
 
 LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index)
 {
-    return index == 0 ? &g_descriptor : index == 1 ? &g_asked : index == 2 ? &g_byref : NULL;
+    static const LV2_Descriptor *const all[] = { &g_descriptor, &g_asked, &g_byref, &g_nosize, &g_nosize_midi };
+
+    return index < sizeof(all) / sizeof(all[0]) ? all[index] : NULL;
 }

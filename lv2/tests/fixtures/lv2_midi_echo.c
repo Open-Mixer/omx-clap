@@ -402,9 +402,23 @@ static const LV2_Descriptor SOURCE = { ECHO_URI "#source", tool_instantiate, sou
 static const LV2_Descriptor TWO_IN = { ECHO_URI "#two-in", two_instantiate, two_in_connect, NULL, two_in_run, NULL, echo_cleanup, NULL };
 static const LV2_Descriptor TWO_OUT = { ECHO_URI "#two-out", two_instantiate, two_out_connect, NULL, two_out_run, NULL, echo_cleanup, NULL };
 
+/* the echo twins of docs/note-dialects.md: the same ports and code, the MPE term on the input (#mpe) or the output (#mpe-out) */
+static const LV2_Descriptor MPE = { ECHO_URI "#mpe", echo_instantiate, echo_connect, NULL, echo_run, NULL, echo_cleanup, NULL };
+static const LV2_Descriptor MPE_OUT = { ECHO_URI "#mpe-out", echo_instantiate, echo_connect, NULL, echo_run, NULL, echo_cleanup, NULL };
+
+/* the twins whose MIDI ports have other symbols (omx-midi-echo.ttl): the code is the instrument's, the tool's and the echo's */
+static const LV2_Descriptor CONTROL = { ECHO_URI "#control", synth_instantiate, synth_connect, NULL, synth_run, NULL, echo_cleanup, NULL };
+static const LV2_Descriptor COUNTED = { ECHO_URI "#counted", tool_instantiate, tool_connect, NULL, tool_run, NULL, echo_cleanup, NULL };
+static const LV2_Descriptor LONG = { ECHO_URI "#long", tool_instantiate, tool_connect, NULL, tool_run, NULL, echo_cleanup, NULL };
+static const LV2_Descriptor CROSSED = { ECHO_URI "#crossed", tool_instantiate, tool_connect, NULL, tool_run, NULL, echo_cleanup, NULL };
+static const LV2_Descriptor SHARED = { ECHO_URI "#shared", echo_instantiate, echo_connect, NULL, echo_run, NULL, echo_cleanup, NULL };
+
 EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index)
 {
-    return index == 0 ? &DESCRIPTOR : index == 1 ? &SYNTH : index == 2 ? &TWO_IN : index == 3 ? &TWO_OUT : index == 4 ? &TOOL : index == 5 ? &SOURCE : NULL;
+    static const LV2_Descriptor *const all[] = { &DESCRIPTOR, &SYNTH, &TWO_IN, &TWO_OUT, &TOOL, &SOURCE, &MPE, &MPE_OUT, &CONTROL, &COUNTED,
+                                                 &LONG, &CROSSED, &SHARED };
+
+    return index < sizeof(all) / sizeof(all[0]) ? all[index] : NULL;
 }
 
 /* the last run's input: how many events it had, and the one at `i`, with its frame, size and first bytes */

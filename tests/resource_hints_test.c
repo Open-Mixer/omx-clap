@@ -20,13 +20,13 @@
 
 
 /*
- * The resource hints a plugin declares about itself (omx-contract's RESOURCE_HINTS), through libomx-clap against
+ * The resource hints a plugin declares about itself (plugin-hostd-protocol's RESOURCE_HINTS), through libomx-clap against
  * tests/fake_ext.clap. Before any instance, its entry's org.openmixer.resource-hints-factory.draft/0 states them by
  * plugin id and create_plugin is never called; at create the factory answers, and the instance's
  * org.openmixer.resource-hints.draft/0 only where the entry offers no factory. It states two of them and leaves five clear
  * with garbage in their members: the two read back, the five read as unknown and never as zero; one bit flipped and
  * restored; a bit RESOURCE_HINTS has no hint for, and a flag that is neither 0 nor 1, refused with their codes; no
- * extension, and a get that answers false, read as none. The words are omx-contract's, in its order.
+ * extension, and a get that answers false, read as none. The words are plugin-hostd-protocol's, in its order.
  *   resource_hints_test <fake_ext.clap>
  */
 
@@ -34,7 +34,6 @@
 #include <stdlib.h>
 
 #include <omx-clap/host.h>
-#include <omx-contract/vocabulary.h>
 #include "test_util.h"
 
 #define EXT_ID          "org.omx-clap-host.test.ext"
@@ -105,7 +104,7 @@ int main(int argc, char **argv)
         return report("resource hints test");
     saved = *fx;
 
-    /* the words and units: omx-contract's, one per bit, in the order of RESOURCE_HINTS */
+    /* the words and units: plugin-hostd-protocol's, one per bit, in the order of RESOURCE_HINTS */
     CHECK(OMX_RESOURCE_HINT_COUNT == 7u && sizeof(words) / sizeof(words[0]) == OMX_RESOURCE_HINT_COUNT, "seven hints");
     for (i = 0; i < OMX_RESOURCE_HINT_COUNT; i++)
         CHECK(omx_clap_resource_hint_word(i) && !strcmp(omx_clap_resource_hint_word(i), words[i]),

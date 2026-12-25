@@ -79,11 +79,14 @@
 #include <omx-clap/msgring.h>
 #include "preset_file.h"
 #include <omx-clap/lv2.h>
+#include <omx-contract/check.h>
 #include <plugin-hostd-protocol/dispatch.h>
 /* a remote page on the wire has the protocol's slots, and a CLAP page has as many */
 _Static_assert(HOST_REMOTE_PAGE_SLOTS == CLAP_REMOTE_CONTROLS_COUNT, "a remote page has CLAP's slots");
+#include <plugin-hostd-protocol/numbers.h>
 #include <plugin-hostd-protocol/socket.h>
 #include <plugin-hostd-protocol/surface.h>
+#include <plugin-hostd-protocol/utils.h>
 
 
 /*
@@ -96,7 +99,9 @@ _Static_assert(HOST_REMOTE_PAGE_SLOTS == CLAP_REMOTE_CONTROLS_COUNT, "a remote p
 #define URI_SCHEME              "clap:"
 #define LV2_URI_SCHEME          "lv2:"
 #define BYPASS_PORT_SYMBOL      ":bypass"
+/* the JACK names of the note ports of a plugin whose format names none (note_port_name) */
 #define MIDI_PORT_NAME          "midi_in"
+#define MIDI_OUT_PORT_NAME      "midi_out"
 /* the bytes of the ring the note verbs fill for the audio thread: 512 messages of up to three bytes, a header each */
 #define NOTE_RING_BYTES         4096u
 /* THE NOTE TRACE (#322, the engine instrument hosting stage 2): with OMX_CLAP_NOTE_TRACE naming a file, every
@@ -106,7 +111,6 @@ _Static_assert(HOST_REMOTE_PAGE_SLOTS == CLAP_REMOTE_CONTROLS_COUNT, "a remote p
  * (note_trace_dropped) and never waits. Off when the variable is unset: no ring, no copy, no file. */
 #define NOTE_TRACE_ENV          "OMX_CLAP_NOTE_TRACE"
 #define NOTE_TRACE_RING_BYTES   65536u
-#define MIDI_OUT_PORT_NAME      "midi_out"
 // the note output events one take reads off the library's ring on the audio thread
 #define NOTES_OUT_CHUNK         64u
 #define STATE_FILE_SUFFIX       ".clapstate"
@@ -793,26 +797,32 @@ static const char *note_trace_expression(int32_t id)
     return id >= 0 && id < (int32_t)(sizeof(names) / sizeof(names[0])) ? names[id] : "?";
 }
 
-/* control thread, the instance's tick: every record the audio thread left, one line each to the trace file, then the
- * file flushed. Lines: "<instance> <frame> on|off|choke id <id> ch <c> key <k> vel <v>", "<instance> <frame> expr
+/** Every record the audio thread left, one line each to the trace file, then the file flushed: control thread, the
+ * instance's tick. Lines: "<instance> <frame> on|off|choke id <id> ch <c> key <k> vel <v>", "<instance> <frame> expr
  * <name> id <id> ch <c> key <k> value <v>", "<instance> <frame> midi <b0> <b1> <b2>" (hex), "<instance> <frame> midi2
- * <w0> .. <w3>" (hex); "<instance> dropped <n>" when the ring was full since the last tick */
+ * <w0> .. <w3>" (hex); "<instance> dropped <n>" when the ring was full since the last tick.
+ * PRE: the instance has its trace ring, and the trace file is open.
+ * POST: none: the audio thread may leave another record meanwhile. */
 static void note_trace_drain(effect_t *effect)
 {
     const struct note_trace_rec *r;
-    uint32_t size, dropped = atomic_exchange_explicit(&effect->trace_dropped, 0u, memory_order_relaxed);
+    char number[320];   // %.6f of any double fits
+    uint32_t size, dropped;
 
+    OMXC_PRE(effect != NULL && effect->trace_ring_buf != NULL && g_note_trace != NULL);
+    dropped = atomic_exchange_explicit(&effect->trace_dropped, 0u, memory_order_relaxed);
     while ((r = omx_msgring_peek(&effect->trace_ring, &size)) != NULL)
     {
         const unsigned long long f = (unsigned long long)r->frame;
 
+        (void)phd_number_print(number, sizeof(number), "%.6f", r->value);
         if (r->type == CLAP_EVENT_NOTE_ON || r->type == CLAP_EVENT_NOTE_OFF || r->type == CLAP_EVENT_NOTE_CHOKE)
-            fprintf(g_note_trace, "%d %llu %s id %d ch %d key %d vel %.6f\n", effect->instance, f,
+            fprintf(g_note_trace, "%d %llu %s id %d ch %d key %d vel %s\n", effect->instance, f,
                     r->type == CLAP_EVENT_NOTE_ON ? "on" : r->type == CLAP_EVENT_NOTE_OFF ? "off" : "choke", r->note_id,
-                    r->channel, r->key, r->value);
+                    r->channel, r->key, number);
         else if (r->type == CLAP_EVENT_NOTE_EXPRESSION)
-            fprintf(g_note_trace, "%d %llu expr %s id %d ch %d key %d value %.6f\n", effect->instance, f,
-                    note_trace_expression(r->expression), r->note_id, r->channel, r->key, r->value);
+            fprintf(g_note_trace, "%d %llu expr %s id %d ch %d key %d value %s\n", effect->instance, f,
+                    note_trace_expression(r->expression), r->note_id, r->channel, r->key, number);
         else if (r->type == CLAP_EVENT_MIDI)
             fprintf(g_note_trace, "%d %llu midi %02x %02x %02x\n", effect->instance, f, r->words[0], r->words[1], r->words[2]);
         else if (r->type == CLAP_EVENT_MIDI2)
@@ -1176,6 +1186,22 @@ static void port_jack_name(const effect_t *effect, char buf[LAYOUT_PORT_NAME_SIZ
     layout_port_jack_name(buf, port_symbol(effect, is_input, aux, k), is_input, aux, k);
 }
 
+/** @brief The JACK name of the instance's note port of a side: the lv2:symbol of an LV2 plugin's MIDI port, the name jalv and
+ * mod-host give it (omx_clap_lv2_note_port_symbol), and midi_in or midi_out for any other plugin and for a symbol that
+ * would meet another port's name. The same name at every registration and in note_input's answer. Control thread.
+ * PRE: the instance has its plugin.
+ * POST: a name of at least one byte, good until the plugin is destroyed. */
+static const char *note_port_name(const effect_t *effect, bool is_input)
+{
+    const char *symbol, *name;
+
+    OMXC_PRE(effect->clap != NULL && effect->clap->plugin != NULL);
+    symbol = omx_clap_lv2_note_port_symbol(effect->clap->plugin, is_input);
+    name = symbol ? symbol : is_input ? MIDI_PORT_NAME : MIDI_OUT_PORT_NAME;
+    OMXC_POST(name[0] != '\0');
+    return name;
+}
+
 /* one side's auxiliary ports as aux_register kept them registered on the instance's client, a JACK port per channel
  * named by port_jack_name: SUCCESS or ERR_JACK_PORT_REGISTER. Before jack_activate: no cycle runs. */
 static int aux_ports_register(effect_t *effect, bool is_input)
@@ -1500,36 +1526,23 @@ struct lv2_search {
     char why[OMX_CLAP_LV2_WHY_MAX];
 };
 
-/* a candidate bundle: its entry, kept when its factory lists the URI and released otherwise */
+/** A candidate bundle: its entry when it holds the plugin that is searched, whose description alone is read.
+ * PRE: `ctx` is a struct lv2_search with its URI.
+ * POST: 1 with the entry in the search, or 0; a bundle that could not be read leaves its code in the search. */
 static int lv2_candidate(const char *bundle, void *ctx)
 {
     struct lv2_search *search = ctx;
-    const clap_plugin_factory_t *factory;
-    const clap_plugin_entry_t *entry;
     char why[OMX_CLAP_LV2_WHY_MAX];
-    uint32_t i, count;
 
-    entry = omx_clap_lv2_entry(bundle, why);
-    if (!entry)
+    OMXC_PRE(search->uri && !search->entry);
+    search->entry = omx_clap_lv2_entry_of_plugin(bundle, search->uri, why);
+    if (!search->entry && why[0])
     {
         fprintf(stderr, "%s: %s\n", bundle, why);
         snprintf(search->why, sizeof(search->why), "%s", why);
-        return 0;
     }
-    factory = OMX_ABI_CALL(NULL, "entry.get_factory", entry->get_factory, CLAP_PLUGIN_FACTORY_ID);
-    count = factory ? OMX_ABI_CALL(NULL, "factory.get_plugin_count", factory->get_plugin_count, factory) : 0;
-    for (i = 0; i < count; i++)
-    {
-        const clap_plugin_descriptor_t *desc = OMX_ABI_CALL(NULL, "factory.get_plugin_descriptor", factory->get_plugin_descriptor, factory, i);
-
-        if (desc && desc->id && strcmp(desc->id, search->uri) == 0)
-        {
-            search->entry = entry;
-            return 1;
-        }
-    }
-    omx_clap_lv2_entry_release(entry);
-    return 0;
+    OMXC_POST(search->entry || !why[0] || search->why[0]);
+    return search->entry != NULL;
 }
 
 /* the reason a refusal of the core names, or the adapter's own when the core saw only the plugin fail, with what the
@@ -1616,7 +1629,8 @@ static int open_lv2(const char *uri, effect_t *effect)
     return SUCCESS;
 }
 
-/* an LV2 plugin's control ports by their symbols, read once at the add */
+/* an LV2 plugin's parameters by their symbols, read once at the add: its control ports and its numeric patch:writable
+ * properties (omx_clap_lv2_param_symbol), so param_set, param_get and param_info name either by its symbol */
 static int lv2_params_build(effect_t *effect)
 {
     struct omx_clap_instance *clap = effect->clap;
@@ -2144,11 +2158,15 @@ static const char *param_name(const effect_t *effect, clap_id id, char *buf, siz
     return buf;
 }
 
+/** Tell the controllers on the feedback port a value that moved.
+ * PRE: effect is not NULL.
+ * POST: none: there may be no controller. */
 static void param_set_feedback(const effect_t *effect, clap_id id, double value)
 {
     char line[128], name[16];
 
-    snprintf(line, sizeof(line), PARAM_SET_FEEDBACK, effect->instance, param_name(effect, id, name, sizeof(name)), value);
+    OMXC_PRE(effect != NULL);
+    (void)phd_number_print(line, sizeof(line), PARAM_SET_FEEDBACK, effect->instance, param_name(effect, id, name, sizeof(name)), value);
     socket_send_feedback(line);
 }
 
@@ -2406,44 +2424,52 @@ static void callbacks_set(effect_t *effect)
     jack_set_xrun_callback(effect->jack_client, xrun_cb, effect->jack_client);
 }
 
-/* the instance's note input on `client`: midi_in, of MIDI 1.0 bytes or with --ump-input=jack of PipeWire's raw UMP
- * type; with --ump-input=alsa none, the instance's notes come from its sequencer port. 0, or -1 when JACK will not make it
- * (a server without the UMP type among them: jack2 has none) */
-static int note_port_register(jack_client_t *client, int instance, jack_port_t **port)
+/** @brief The instance's note input on `client`, named by note_port_name: of MIDI 1.0 bytes or with --ump-input=jack of
+ * PipeWire's raw UMP type; with --ump-input=alsa none, the instance's notes come from its sequencer port.
+ * PRE: the instance's plugin has a note input; the client is not activated yet, or is the instance's.
+ * POST: 0 with *port the port, or NULL with --ump-input=alsa; -1 with *port NULL when JACK will not make it (a server
+ * without the UMP type among them: jack2 has none). */
+static int note_port_register(const effect_t *effect, jack_client_t *client, jack_port_t **port)
 {
+    OMXC_PRE(effect->clap->note_inputs > 0 && client != NULL);
     *port = NULL;
     if (g_ump_input == UMP_INPUT_ALSA)
         return 0;
-    *port = jack_port_register(client, MIDI_PORT_NAME, g_ump_input == UMP_INPUT_JACK ? UMP_JACK_PORT_TYPE : JACK_DEFAULT_MIDI_TYPE,
-                               JackPortIsInput, 0);
+    *port = jack_port_register(client, note_port_name(effect, true),
+                               g_ump_input == UMP_INPUT_JACK ? UMP_JACK_PORT_TYPE : JACK_DEFAULT_MIDI_TYPE, JackPortIsInput, 0);
     if (!*port && g_ump_input == UMP_INPUT_JACK)
         fprintf(stderr, "effect_%d: the JACK server makes no port of type \"%s\" (--ump-input=jack needs PipeWire's JACK)\n",
-                instance, UMP_JACK_PORT_TYPE);
+                effect->instance, UMP_JACK_PORT_TYPE);
+    OMXC_POST(!*port || jack_port_name(*port) != NULL);
     return *port ? 0 : -1;
 }
 
-/* a client of its own made ready for a chain's member, under the name the instance had: opened and its main and note
- * ports registered, but neither activated nor the instance's yet, so the head's cycle may still run the member
- * meanwhile: its auxiliary ports, which that cycle reads, come over in client_take. SUCCESS, or the error with nothing left open. */
+/** @brief A client of its own made ready for a chain's member, under the name the instance had.
+ * PRE: the instance has its plugin.
+ * POST: SUCCESS with own->client open and its main and note ports registered, but neither activated nor the instance's
+ * yet, so the head's cycle may still run the member meanwhile: its auxiliary ports, which that cycle reads, come over in
+ * client_take. Else the error, with own->client NULL and nothing left open. */
 static int client_ready(const effect_t *effect, own_client_t *own)
 {
     int error;
 
+    OMXC_PRE(effect->clap != NULL && own != NULL);
     memset(own, 0, sizeof(*own));
     own->client = open_jack_client(effect->instance, effect->client_name, NULL, 0);
     if (!own->client)
         return ERR_JACK_CLIENT_CREATION;
     error = main_ports_register_on(effect, own->client, own->inputs, own->outputs);
-    if (error == SUCCESS && effect->clap->note_inputs && note_port_register(own->client, effect->instance, &own->midi_in) != 0)
+    if (error == SUCCESS && effect->clap->note_inputs && note_port_register(effect, own->client, &own->midi_in) != 0)
         error = ERR_JACK_PORT_REGISTER;
     if (error == SUCCESS && effect->clap->note_outputs
-        && !(own->midi_out = jack_port_register(own->client, MIDI_OUT_PORT_NAME, JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0)))
+        && !(own->midi_out = jack_port_register(own->client, note_port_name(effect, false), JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0)))
         error = ERR_JACK_PORT_REGISTER;
     if (error != SUCCESS)
     {
         jack_client_close(own->client);
         own->client = NULL;
     }
+    OMXC_POST((error == SUCCESS) == (own->client != NULL));
     return error;
 }
 
@@ -2522,9 +2548,9 @@ static uint32_t walk_width(const effect_t *head)
  * wider than the walk. A source (chain_source: no main input, or an instrument with a note input) (#300): at the head
  * the walk starts at its output,
  * after it its output is summed with what reaches it (a layer, two synths in one chain), and it hears the chain's notes,
- * the head's midi_in. Its widths need not be its neighbours': the library matches each width change as a host routes
- * one port to another, a mono output to both channels of a stereo input and a stereo output summed L+R into a mono
- * one (clap_chain.c, docs/chain.md). A change of width is never a refusal.
+ * the head's midi_in. Its widths need not be its neighbours': the library matches each width change, a mono output to
+ * both channels of a stereo input and a stereo output folded into a mono one, (L+R)/2 (clap_chain.c, docs/chain.md). A
+ * change of width is never a refusal.
  * Pre: `effect` and `head` are instances this host holds. Post: nothing changed; nonzero when it fits, and when it does
  * not, `why` (CHAIN_WHY_MAX) names the reason */
 static int member_fits(const effect_t *effect, const effect_t *head, char *why)
@@ -3229,16 +3255,18 @@ static int configure_lv2_with(const char *root, char why[OMX_CLAP_LV2_WHY_MAX])
     }
 }
 
-/* the data roots whoever started the host declared (lv2-as-clap-adapter spec §6.5, owner 2026-12-10): OMX_CLAP_PATH_ROOTS,
+/** the data roots whoever started the host declared (lv2-as-clap-adapter spec §6.5, owner 2026-12-10): OMX_CLAP_PATH_ROOTS,
  * one root a line, `<name>=<absolute directory>` (the name up to the first '='), handed to the LV2 adapter so a state
  * stores a sample under a root as `<name>/relative/path`. A Zynthian declares its own (zynthian_portable_path.py's
  * table); plugin-hostd's workers inherit the daemon's environment. A list that does not read is said once and no root
- * is declared: every path then stays as the plugin gave it, as before */
+ * is declared: every path then stays as the plugin gave it, as before.
+ * PRE: none.
+ * POST: the adapter holds the declared roots, at most PATH_ROOTS_MAX, or none and one line said on stderr. */
 static void configure_path_roots(void)
 {
     const char *env = getenv(PATH_ROOTS_ENV);
     char *copy, *line, *save = NULL, why[OMX_CLAP_LV2_WHY_MAX] = "";
-    const char *names[64], *dirs[64];
+    const char *names[PATH_ROOTS_MAX], *dirs[PATH_ROOTS_MAX];
     uint32_t n = 0;
     int bad = 0;
 
@@ -3262,6 +3290,7 @@ static void configure_path_roots(void)
         names[n] = line;
         dirs[n++] = eq + 1;
     }
+    assert(n <= PATH_ROOTS_MAX);
     if (bad || omx_clap_lv2_path_roots(n, names, dirs, why) != 0)
         fprintf(stderr, PATH_ROOTS_ENV " does not read as lines of <name>=<absolute directory> (at most %zu): no data root "
                         "is declared, and a state keeps its paths as the plugin gives them%s%s\n",
@@ -3676,7 +3705,7 @@ int effects_add(const char *uri, int instance, const char *client_name)
     // a member has no note port: its note verbs reach it through the ring, as they do a member that joined by a line
     if (effect->clap->note_inputs)
     {
-        if (!chain && note_port_register(effect->jack_client, instance, &effect->midi_port) != 0)
+        if (!chain && note_port_register(effect, effect->jack_client, &effect->midi_port) != 0)
         {
             error = ERR_JACK_PORT_REGISTER;
             goto error;
@@ -3723,7 +3752,7 @@ int effects_add(const char *uri, int instance, const char *client_name)
 
     if (effect->clap->note_outputs && !chain)
     {
-        effect->midi_out_port = jack_port_register(effect->jack_client, MIDI_OUT_PORT_NAME, JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
+        effect->midi_out_port = jack_port_register(effect->jack_client, note_port_name(effect, false), JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0);
         if (!effect->midi_out_port)
         {
             error = ERR_JACK_PORT_REGISTER;
@@ -3791,6 +3820,7 @@ int effects_add(const char *uri, int instance, const char *client_name)
             fprintf(stderr, "effect_%d: no window: %s\n", instance, code);
     }
 
+    OMXC_POST(instance_exist(instance) && effect->clap != NULL);
     return instance;
 
 error:
@@ -4062,9 +4092,10 @@ static int clap_param_by_symbol(const effect_t *effect, const char *symbol, clap
 }
 
 /* the parameter a param_set, param_get or param_info names (and a curve_bind term, whose values the curve verbs read
- * through param_get): its CLAP id in decimal; for an LV2 plugin, a control port's lv2:symbol; for a CLAP plugin, the
+ * through param_get): its CLAP id in decimal; for an LV2 plugin, a control port's lv2:symbol or a numeric patch
+ * parameter's symbol; for a CLAP plugin, the
  * symbol its parameter contract keeps, the one a panel description serves the parameter by (omx-panel's describe,
- * servedSymbolOf); `*lv2` the LV2 control port it is, NULL for a CLAP plugin's parameter or a patch parameter */
+ * servedSymbolOf); `*lv2` the LV2 control port or patch parameter it is, NULL for a CLAP plugin's parameter */
 static int param_of(const effect_t *effect, const char *control_symbol, clap_id *id, const lv2_param_t **lv2)
 {
     const lv2_param_t *param = NULL;
@@ -4158,6 +4189,10 @@ static int patch_is_text(const clap_plugin_t *plugin, const char *uri)
  * in its next block, a few ms at any rate and quantum; the wait ends at the answer */
 #define PATCH_GET_WAIT_MS 200
 
+/** patch_set: one patch property of an LV2 plugin, a number through its parameter, a path or a string through the
+ * plugin's own patch port (effects.h has the answers).
+ * PRE: uri and value are not NULL.
+ * POST: a path or a string the plugin did not take has its hosting code in g_patch_why. */
 int effects_patch_set(int effect_id, const char *uri, const char *value)
 {
     const struct timespec ms = { 0, 1000000L };
@@ -4167,6 +4202,7 @@ int effects_patch_set(int effect_id, const char *uri, const char *value)
     char *end;
     double v;
 
+    OMXC_PRE(uri != NULL && value != NULL);
     g_patch_why[0] = '\0';
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
@@ -4178,7 +4214,7 @@ int effects_patch_set(int effect_id, const char *uri, const char *value)
     if (omx_clap_lv2_patch_param_id(plugin, uri, &id))
     {
         errno = 0;
-        v = strtod(value, &end);
+        v = phd_number_read(value, &end);
         if (end == value || *end != '\0' || errno == ERANGE || v != v)
             return ERR_INVALID_OPERATION;
         return clap_param_set(g_effects[effect_id].clap, id, v);
@@ -4193,9 +4229,13 @@ int effects_patch_set(int effect_id, const char *uri, const char *value)
             break;
         nanosleep(&ms, NULL);
     }
+    OMXC_POST(g_patch_why[0] != '\0');
     return strcmp(g_patch_why, OMX_HOSTING_PATCH_NOT_WRITABLE) == 0 ? ERR_HOST_INVALID_PARAM_SYMBOL : ERR_INVALID_OPERATION;
 }
 
+/** patch_get: the value of one patch property of an LV2 plugin (effects.h has the answers).
+ * PRE: uri is not NULL, and buf holds size bytes.
+ * POST: buf is a text of fewer than size bytes, unless size is 0. */
 int effects_patch_get(int effect_id, const char *uri, char *buf, size_t size)
 {
     const struct timespec ms = { 0, 1000000L };
@@ -4206,6 +4246,7 @@ int effects_patch_get(int effect_id, const char *uri, char *buf, size_t size)
     double v;
     int ret;
 
+    OMXC_PRE(uri != NULL && (buf != NULL || size == 0));
     g_patch_why[0] = '\0';
     if (size)
         buf[0] = '\0';
@@ -4218,7 +4259,8 @@ int effects_patch_get(int effect_id, const char *uri, char *buf, size_t size)
     {
         ret = clap_param_get(g_effects[effect_id].clap, id, &v);
         if (ret == SUCCESS)
-            snprintf(buf, size, "%.4f", v);
+            (void)phd_number_print(buf, size, "%.4f", v);
+        OMXC_POST(size == 0 || memchr(buf, '\0', size) != NULL);
         return ret;
     }
     if (!patch_is_text(plugin, uri))
@@ -4332,17 +4374,23 @@ struct lv2_preset_match
     char found[2 * PATH_MAX + 16];
 };
 
-static int lv2_preset_match(void *ctx, const struct omx_clap_preset *preset)
+/** One preset of the walk (omx_clap_lv2_entry_preset_uris) judged by its resolved URI.
+ * PRE: `ctx` is a struct lv2_preset_match with `want` set.
+ * POST: 1, which stops the walk, with the world's URI of the preset in `found`; else 0, `found` as it was. */
+static int lv2_preset_match(void *ctx, const char *plugin_uri, const char *preset_uri)
 {
     struct lv2_preset_match *m = ctx;
     char canonical[sizeof(m->found)];
 
-    if (preset->location_kind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || !preset->load_key)
+    OMXC_PRE(m != NULL && m->want != NULL);
+    (void)plugin_uri;
+    if (!preset_uri)
         return 0;
-    lv2_uri_canonical(preset->load_key, canonical, sizeof(canonical));
+    lv2_uri_canonical(preset_uri, canonical, sizeof(canonical));
     if (strcmp(canonical, m->want))
         return 0;
-    snprintf(m->found, sizeof(m->found), "%s", preset->load_key);
+    snprintf(m->found, sizeof(m->found), "%s", preset_uri);
+    OMXC_POST(!strncmp(m->found, preset_uri, sizeof(m->found) - 1));
     return 1;
 }
 
@@ -4661,13 +4709,37 @@ static int preset_loaded(int r)
     return r == OMX_CLAP_HOST_NOT_APPLIED ? OMX_REPLY_PLUGIN_HOSTD_PRESET_NOT_APPLIED_RESP : ERR_HOST_INVALID_PRESET_URI;
 }
 
+/** An LV2 preset is named by its URI, as mod-host takes it, a file: URI too (a preset of the user's, or the bundle's own
+ * <default-preset>): the world's URI of the preset that key resolves to, else the key as it is. The presets are matched
+ * by their URIs alone (omx_clap_lv2_entry_preset_uris), so the one file read is the loaded preset's.
+ * PRE: `effect` is an LV2 plugin's instance; `key` is decoded.
+ * POST: what preset_loaded answers: SUCCESS, PRESET_NOT_APPLIED or ERR_HOST_INVALID_PRESET_URI. */
+static int preset_load_lv2(const effect_t *effect, const char *key)
+{
+    struct lv2_preset_match m;
+    char want[sizeof(m.found)];
+    int ret;
+
+    OMXC_PRE(effect->lv2_entry != NULL && effect->clap != NULL && key != NULL);
+    memset(&m, 0, sizeof(m));
+    lv2_uri_canonical(key, want, sizeof(want));
+    m.want = want;
+    omx_clap_lv2_entry_preset_uris(effect->lv2_entry, lv2_preset_match, &m);
+    ret = preset_loaded(omx_clap_host_preset_load_key(effect->clap, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL,
+                                                      m.found[0] ? m.found : key));
+    OMXC_POST(ret == SUCCESS || ret == OMX_REPLY_PLUGIN_HOSTD_PRESET_NOT_APPLIED_RESP || ret == ERR_HOST_INVALID_PRESET_URI);
+    return ret;
+}
+
 int effects_preset_load(int effect_id, const char *location)
 {
     struct omx_clap_instance *clap;
     char key[2 * PATH_MAX + 16];
     struct stat st;
     char *mark;
+    int ret;
 
+    OMXC_PRE(location != NULL);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     clap = g_effects[effect_id].clap;
@@ -4676,24 +4748,14 @@ int effects_preset_load(int effect_id, const char *location)
     if (snprintf(key, sizeof(key), "%s", location) >= (int)sizeof(key))
         return ERR_HOST_INVALID_PRESET_URI;
     preset_key_decode(key);
-    // an LV2 preset is named by its URI, as mod-host takes it, a file: URI too (a preset of the user's, or the bundle's
-    // own <default-preset>): the world's URI of the preset that key resolves to, else the key as it is
+    // a key of preset_get: an LV2 preset's URI, else plugin:<key>, file:<path> or file:<path>#<key> (a path that exists
+    // whole is a file)
     if (g_effects[effect_id].lv2_entry)
-    {
-        struct lv2_preset_match m;
-        char want[sizeof(m.found)];
-
-        memset(&m, 0, sizeof(m));
-        lv2_uri_canonical(key, want, sizeof(want));
-        m.want = want;
-        omx_clap_host_entry_presets(g_effects[effect_id].lv2_entry, lv2_preset_match, &m);
-        return preset_loaded(omx_clap_host_preset_load_key(clap, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, m.found[0] ? m.found : key));
-    }
-    // a key of preset_get: plugin:<key>, file:<path> or file:<path>#<key> (a path that exists whole is a file)
-    if (!strncmp(key, HOST_PRESET_KEY_PLUGIN, strlen(HOST_PRESET_KEY_PLUGIN)))
-        return preset_loaded(omx_clap_host_preset_load_key(clap, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL,
-                                                           key + strlen(HOST_PRESET_KEY_PLUGIN)));
-    if (!strncmp(key, HOST_PRESET_KEY_FILE, strlen(HOST_PRESET_KEY_FILE)))
+        ret = preset_load_lv2(&g_effects[effect_id], key);
+    else if (!strncmp(key, HOST_PRESET_KEY_PLUGIN, strlen(HOST_PRESET_KEY_PLUGIN)))
+        ret = preset_loaded(omx_clap_host_preset_load_key(clap, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL,
+                                                          key + strlen(HOST_PRESET_KEY_PLUGIN)));
+    else if (!strncmp(key, HOST_PRESET_KEY_FILE, strlen(HOST_PRESET_KEY_FILE)))
     {
         char *path = key + strlen(HOST_PRESET_KEY_FILE);
         const char *inner = NULL;
@@ -4703,9 +4765,12 @@ int effects_preset_load(int effect_id, const char *location)
             *mark = '\0';
             inner = mark + 1;
         }
-        return preset_loaded(omx_clap_host_preset_load_key(clap, CLAP_PRESET_DISCOVERY_LOCATION_FILE, path, inner));
+        ret = preset_loaded(omx_clap_host_preset_load_key(clap, CLAP_PRESET_DISCOVERY_LOCATION_FILE, path, inner));
     }
-    return preset_loaded(omx_clap_host_preset_load(clap, key));
+    else
+        ret = preset_loaded(omx_clap_host_preset_load(clap, key));
+    OMXC_POST(ret == SUCCESS || ret == OMX_REPLY_PLUGIN_HOSTD_PRESET_NOT_APPLIED_RESP || ret == ERR_HOST_INVALID_PRESET_URI);
+    return ret;
 }
 
 /* a preset verb's refusal: "resp -104 <code>", the code one of plugin-hostd's preset refusals (docs/presets.md) */
@@ -4763,7 +4828,52 @@ static const char *preset_symbol(const effect_t *effect, clap_id id, char *buf, 
     return buf;
 }
 
-/* preset_save: the instance into an org.openmixer.preset/2 file at `path` named `name`. An existing preset file at the
+int effects_bundle_add(const char *bundle)
+{
+    char real[PATH_MAX], manifest[PATH_MAX + 16];
+    int resp = ERR_INVALID_OPERATION;
+
+    OMXC_PRE(bundle != NULL);
+    if (bundle[0] == '/' && realpath(bundle, real))
+    {
+        snprintf(manifest, sizeof(manifest), "%s/manifest.ttl", real);
+        if (access(manifest, R_OK) == 0 && omx_clap_lv2_load_data(real) == 0)
+            resp = SUCCESS;
+    }
+    OMXC_POST(resp == ERR_INVALID_OPERATION || bundle[0] == '/');
+    return resp;
+}
+
+/** preset_save of an LV2 plugin: the bundle `path`.lv2 (LV2's own preset format, never org.openmixer.preset), its preset
+ * file named as the bundle is, and the bundle added to the adapter's world, so the preset lists and loads at once.
+ * PRE: the instance is an LV2 plugin's, `path` is absolute and names a file, `name` is not empty.
+ * POST: SUCCESS and "resp 0" in `reply`; or the refusal's code and line. */
+static int preset_save_lv2(const effect_t *effect, const char *path, const char *name, char *reply, size_t size)
+{
+    char bundle[PATH_MAX], file[PATH_MAX];
+    int n;
+
+    OMXC_PRE(effect->lv2_entry != NULL && path[0] == '/' && name[0] != '\0');
+    n = snprintf(bundle, sizeof(bundle), "%s.lv2", path);
+    if (n < 0 || (size_t)n >= sizeof(bundle))
+        return preset_refuse(reply, size, PRESET_CODE_INVALID);
+    snprintf(file, sizeof(file), "%s.ttl", strrchr(path, '/') + 1);
+    if (mkdir(bundle, 0777) != 0 && errno != EEXIST)
+        return preset_refuse(reply, size, PRESET_CODE_INVALID);
+    omx_clap_host_settle(effect->clap, QUEUE_SETTLE_US);
+    if (omx_clap_lv2_preset_save(effect->clap->plugin, bundle, file, name) != 0)
+    {
+        rmdir(bundle);      // only a bundle left empty goes
+        return preset_refuse(reply, size, PRESET_CODE_LOAD_REFUSED);
+    }
+    if (effects_bundle_add(bundle) != SUCCESS)
+        return preset_refuse(reply, size, PRESET_CODE_INVALID);
+    snprintf(reply, size, "resp 0");
+    OMXC_POST(memchr(reply, '\0', size) != NULL);
+    return SUCCESS;
+}
+
+/* preset_save: a CLAP instance into an org.openmixer.preset/2 file at `path` named `name`. An existing preset file at the
  * path keeps its id, createdAt and every member this host does not write; anything else at the path is refused. */
 int effects_preset_save(int effect_id, const char *path, const char *name, char *reply, size_t size)
 {
@@ -4781,11 +4891,14 @@ int effects_preset_save(int effect_id, const char *path, const char *name, char 
     int count, i, ret;
     FILE *f;
 
+    OMXC_PRE(reply != NULL && size > 0u);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     effect = &g_effects[effect_id];
     if (!path || path[0] != '/' || !name || !name[0])
         return preset_refuse(reply, size, PRESET_CODE_INVALID);
+    if (effect->lv2_entry)
+        return preset_save_lv2(effect, path, name, reply, size);
     memset(&doc, 0, sizeof(doc));
     if (stat(path, &st) == 0)
     {
@@ -4850,7 +4963,7 @@ int effects_preset_save(int effect_id, const char *path, const char *name, char 
             goto out;
         pj_object(&state);
         ret = pj_set_string(&state, "encoding", PRESET_ENCODING_BASE64) ||
-              pj_set_string(&state, "context", effect->lv2_entry ? PRESET_CONTEXT_LV2 : PRESET_CONTEXT_PRESET) ||
+              pj_set_string(&state, "context", PRESET_CONTEXT_PRESET) ||
               pj_set_string(&state, "bytes", b64);
         free(b64);
         if (ret)
@@ -4909,11 +5022,11 @@ out:
     pj_free(&state);
     pj_free(&doc);
     if (ret == 0)
-    {
         snprintf(reply, size, "resp 0");
-        return SUCCESS;
-    }
-    return preset_refuse(reply, size, ret == -2 ? PRESET_CODE_LOAD_REFUSED : PRESET_CODE_INVALID);
+    else
+        preset_refuse(reply, size, ret == -2 ? PRESET_CODE_LOAD_REFUSED : PRESET_CODE_INVALID);
+    OMXC_POST(memchr(reply, '\0', size) != NULL);
+    return ret == 0 ? SUCCESS : ERR_HOST_INVALID_PRESET_URI;
 }
 
 /* preset_load of a file: an org.openmixer.preset/1 or /2 file for the instance's plugin, its state body loaded first
@@ -5312,21 +5425,26 @@ int effects_note_drops(int effect_id, char *reply, size_t size)
     return SUCCESS;
 }
 
-/* note_input: where an instance that takes notes reads them, its one note input: "resp 0 midi_in" (its JACK port, of
- * MIDI 1.0 bytes, or of raw UMP with --ump-input=jack) or, with --ump-input=alsa, "resp 0 alsa-seq:<client>:<port>",
- * its port on the host's sequencer client, which aconnect takes as it is; "resp 0 -" for one that takes none */
+/** @brief note_input: where an instance that takes notes reads them, its one note input; effects.h
+ * PRE: reply is not NULL and size is not 0.
+ * POST: SUCCESS and in reply "resp 0 <port>": the name of its JACK port (note_port_name: midi_in, or an LV2 plugin's own
+ * symbol for it), of MIDI 1.0 bytes, or of raw UMP with --ump-input=jack; with --ump-input=alsa "resp 0
+ * alsa-seq:<client>:<port>", its port on the host's sequencer client, which aconnect takes as it is; "resp 0 -" for an
+ * instance that takes none. ERR_INSTANCE_NON_EXISTS, and reply as it was, for no such instance. */
 int effects_note_input(int effect_id, char *reply, size_t size)
 {
     char seq[48];
     const effect_t *effect;
 
+    OMXC_PRE(reply != NULL && size > 0);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     effect = &g_effects[effect_id];
     if (effect->ump_ring_buf)
         snprintf(seq, sizeof(seq), UMP_SEQ_WORD_PREFIX "%d:%d", ump_input_client(), effect->ump_port);
     snprintf(reply, size, HOST_FIELDS_FMT(HOST_FIELDS_NOTE_INPUT),
-             effect->ump_ring_buf ? seq : effect->note_ring_buf ? MIDI_PORT_NAME : HOST_WORD_NONE);
+             effect->ump_ring_buf ? seq : effect->note_ring_buf ? note_port_name(effect, true) : HOST_WORD_NONE);
+    OMXC_POST(reply[0] != '\0');
     return SUCCESS;
 }
 
@@ -5628,19 +5746,24 @@ int effects_hide_ui(int effect_id)
     return window_hide(g_effects[effect_id].clap) == 0 ? SUCCESS : ERR_EXTERNAL_UI_UNAVAILABLE;
 }
 
-/* the CLAP flag of a strip kind, in the order of HOST_TRACK_KINDS; 0 for an input channel */
+/** @brief the CLAP flag of a strip kind, in the order of HOST_TRACK_KINDS; 0 for an input channel
+ * PRE: kind is a word of HOST_TRACK_KINDS, or NULL.
+ * POST: 0 for NULL only.
+ */
 static uint64_t track_kind_flag(const char *kind)
 {
     static const uint64_t flags[OMX_HOST_TRACK_KINDS_COUNT] = {
         CLAP_TRACK_INFO_IS_FOR_BUS, CLAP_TRACK_INFO_IS_FOR_RETURN_TRACK, CLAP_TRACK_INFO_IS_FOR_MASTER,
     };
-    const int n = host_track_kind(kind);
+    const int n = phd_track_kind(kind);
 
     _Static_assert(OMX_HOST_TRACK_KINDS_COUNT == 3, "a CLAP flag for each word of HOST_TRACK_KINDS");
+    OMXC_PRE(n >= 0);
+    OMXC_POST(!kind == (n == 0));
     return n > 0 ? flags[n - 1] : 0;
 }
 
-/* track_info: the words already checked against the grammar (host_track_info_valid) */
+/* track_info: the words already checked against the grammar (phd_track_info_valid) */
 int effects_track_info(int effect_id, const char *name, const char *color, const char *kind)
 {
     clap_color_t rgb;
@@ -5676,74 +5799,25 @@ int effects_remote_pages(int effect_id)
     return g_effects[effect_id].lv2_entry ? 0 : (int)omx_clap_host_standard_pages(clap);
 }
 
-/* a name a plugin reports as one quoted word: a byte below 0x20 a space, cut at the last whole UTF-8 character within
- * HOST_STRING_MAX bytes, '"' written \" and a backslash \\ */
+/** @brief a name a plugin reports as the protocol's quoted word (phd_word_quoted): a byte below 0x20 a space, cut at the
+ * last whole UTF-8 character within HOST_STRING_MAX bytes
+ * PRE: out has room for a name of HOST_STRING_MAX bytes, every one escaped; name is not NULL.
+ * POST: out is one quoted word, whole.
+ */
 static void quoted(char *out, size_t size, const char *name)
 {
     char clean[HOST_STRING_MAX + 1];
-    size_t n = 0, o = 0;
+    size_t n = 0, need;
 
+    OMXC_PRE(out != NULL && size >= 2 * HOST_STRING_MAX + 3 && name != NULL);
     for (; name[n] && n < HOST_STRING_MAX; n++)
         clean[n] = (unsigned char)name[n] < 0x20 ? ' ' : name[n];
     if (name[n])
         while (n > 0 && ((unsigned char)name[n] & 0xc0) == 0x80)
             n--;
     clean[n] = '\0';
-    out[o++] = '"';
-    for (n = 0; clean[n] && o + 3 < size; n++)
-    {
-        if (clean[n] == '"' || clean[n] == '\\')
-            out[o++] = '\\';
-        out[o++] = clean[n];
-    }
-    out[o++] = '"';
-    out[o] = '\0';
-}
-
-/* a property's value as one quoted-escaped word (\" a quote, \\ a backslash, every other byte as it is): 0, or -1 when
- * it does not fit in `size` */
-static int quoted_value(char *out, size_t size, const char *value)
-{
-    size_t o = 0;
-
-    if (size < 3)
-        return -1;
-    out[o++] = '"';
-    for (; *value; value++)
-    {
-        if (o + 3 >= size)
-            return -1;
-        if (*value == '"' || *value == '\\')
-            out[o++] = '\\';
-        out[o++] = *value;
-    }
-    out[o++] = '"';
-    out[o] = '\0';
-    return 0;
-}
-
-/* whether `text` is UTF-8 */
-static int utf8_ok(const char *text)
-{
-    const unsigned char *u = (const unsigned char *)text;
-    unsigned more, k;
-
-    while (*u)
-    {
-        if (*u < 0x80u)
-        {
-            u++;
-            continue;
-        }
-        more = (*u & 0xE0u) == 0xC0u ? 1u : (*u & 0xF0u) == 0xE0u ? 2u : (*u & 0xF8u) == 0xF0u ? 3u : 0u;
-        if (!more || (more == 1u && *u < 0xC2u))
-            return 0;
-        for (k = 1; k <= more; k++)
-            if ((u[k] & 0xC0u) != 0x80u)
-                return 0;
-        u += more + 1u;
-    }
-    return 1;
+    need = phd_word_quoted(out, size, clean);
+    OMXC_POST(need < size);
 }
 
 /* the property of `symbol` into `info`: 0, or OMX_REPLY_HOST_PROPERTY_SYMBOL_INVALID_RESP */
@@ -5764,12 +5838,17 @@ int effects_property_list(int effect_id)
     return (int)omx_clap_host_property_count(g_effects[effect_id].clap);
 }
 
+/** @brief property_info: the reply of a property by its place; effects.h
+ * PRE: reply is not NULL and size is not 0.
+ * POST: SUCCESS with reply written, or the refusal's number.
+ */
 int effects_property_info(int effect_id, int index, char *reply, size_t size)
 {
     omx_clap_property_info_t info;
     char name[2 * HOST_STRING_MAX + 3];
     const uint32_t rw = OMX_CLAP_PROPERTY_IS_WRITABLE | OMX_CLAP_PROPERTY_IS_READABLE;
 
+    OMXC_PRE(reply != NULL && size > 0);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     if (index < 0 || omx_clap_host_property_info(g_effects[effect_id].clap, (uint32_t)index, &info) != 0)
@@ -5779,9 +5858,14 @@ int effects_property_info(int effect_id, int index, char *reply, size_t size)
     snprintf(reply, size, HOST_FIELDS_FMT(HOST_FIELDS_PROPERTY_INFO), info.symbol,
              info.kind == OMX_CLAP_PROPERTY_PATH ? "path" : "string",
              (info.flags & rw) == rw ? "rw" : (info.flags & OMX_CLAP_PROPERTY_IS_WRITABLE) ? "w" : "r", name);
+    OMXC_POST(reply[0] != '\0');
     return SUCCESS;
 }
 
+/** @brief property_get: a property's value as one quoted word, whole or refused; effects.h
+ * PRE: symbol and reply are not NULL.
+ * POST: SUCCESS with the whole word in reply, or the refusal's number.
+ */
 int effects_property_get(int effect_id, const char *symbol, char *reply, size_t size)
 {
     struct omx_clap_instance *clap;
@@ -5789,8 +5873,9 @@ int effects_property_get(int effect_id, const char *symbol, char *reply, size_t 
     char value[OMX_CLAP_PROPERTY_VALUE_MAX];
     char word[2 * OMX_CLAP_PROPERTY_VALUE_MAX + 3];
     int32_t len;
-    int rc;
+    int rc, used;
 
+    OMXC_PRE(symbol != NULL && reply != NULL);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     clap = g_effects[effect_id].clap;
@@ -5805,12 +5890,17 @@ int effects_property_get(int effect_id, const char *symbol, char *reply, size_t 
         return OMX_REPLY_HOST_PROPERTY_VALUE_INVALID_RESP;
     // the reply is one line of the protocol: a value whose escaped word does not fit beside "resp 0 " is answered as too
     // large
-    if (size < 8 || quoted_value(word, size - 7 < sizeof(word) ? size - 7 : sizeof(word), value) != 0)
+    if (sizeof("resp 0 ") - 1 + phd_word_quoted(word, sizeof(word), value) >= size)
         return OMX_REPLY_HOST_PROPERTY_VALUE_INVALID_RESP;
-    snprintf(reply, size, HOST_FIELDS_FMT(HOST_FIELDS_PROPERTY_GET), word);
+    used = snprintf(reply, size, HOST_FIELDS_FMT(HOST_FIELDS_PROPERTY_GET), word);
+    OMXC_POST(used > 0 && (size_t)used < size);
     return SUCCESS;
 }
 
+/** @brief property_set: a value the property takes, sent to the plugin; effects.h
+ * PRE: symbol and value are not NULL.
+ * POST: SUCCESS only for UTF-8 that fits OMX_CLAP_PROPERTY_VALUE_MAX.
+ */
 int effects_property_set(int effect_id, const char *symbol, const char *value)
 {
     struct omx_clap_instance *clap;
@@ -5818,6 +5908,7 @@ int effects_property_set(int effect_id, const char *symbol, const char *value)
     char why[OMX_CLAP_WHY_MAX];
     int rc;
 
+    OMXC_PRE(symbol != NULL && value != NULL);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     clap = g_effects[effect_id].clap;
@@ -5825,11 +5916,12 @@ int effects_property_set(int effect_id, const char *symbol, const char *value)
         return rc;
     if (!(info.flags & OMX_CLAP_PROPERTY_IS_WRITABLE))
         return OMX_REPLY_HOST_PROPERTY_ACCESS_RESP;
-    if (strlen(value) + 1u > OMX_CLAP_PROPERTY_VALUE_MAX || !utf8_ok(value) || (info.kind == OMX_CLAP_PROPERTY_PATH && value[0] != '/'))
+    if (strlen(value) + 1u > OMX_CLAP_PROPERTY_VALUE_MAX || !phd_utf8_valid(value) || (info.kind == OMX_CLAP_PROPERTY_PATH && value[0] != '/'))
         return OMX_REPLY_HOST_PROPERTY_VALUE_INVALID_RESP;
     // past its checks a set fails only on the instance's ring: full, answered so the line may be sent again
     if (omx_clap_host_property_set(clap, info.id, value, why) != 0)
         return OMX_REPLY_HOST_PROPERTY_QUEUE_FULL_RESP;
+    OMXC_POST(strlen(value) < OMX_CLAP_PROPERTY_VALUE_MAX);
     return SUCCESS;
 }
 
@@ -6030,17 +6122,21 @@ int effects_monitor_output(int effect_id, const char *symbol)
  * @param label the label, its words joined by one space, or "" for none
  * @return SUCCESS; ERR_INSTANCE_NON_EXISTS for an instance with no node; OMX_REPLY_PLUGIN_HOSTD_LABEL_INVALID_RESP for
  *         a label over PHD_NODE_LABEL_MAX bytes or not UTF-8
+ * PRE: label is not NULL.
+ * POST: SUCCESS with the instance's label the one given.
  */
 int effects_node_label(int effect_id, const char *label)
 {
     effect_t *effect;
 
+    OMXC_PRE(label != NULL);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
-    if (strlen(label) > PHD_NODE_LABEL_MAX || !phd_string_valid(label))
+    if (strlen(label) > PHD_NODE_LABEL_MAX || !phd_utf8_valid(label))
         return OMX_REPLY_PLUGIN_HOSTD_LABEL_INVALID_RESP;
     effect = &g_effects[effect_id];
     snprintf(effect->node_label, sizeof(effect->node_label), "%s", label);
+    OMXC_POST(!strcmp(effect->node_label, label));
     if (effect->jack_client)
         client_name_node(effect->jack_client, effect);
     return SUCCESS;

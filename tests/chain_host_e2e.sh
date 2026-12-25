@@ -26,8 +26,9 @@
 #     that cannot join is refused
 #   10 members of different widths, never refused (#232, the mono tuner at the head of stereo effects): a
 #     mono LV2 head then a stereo member is one node with out and out_2, both outputs bit for bit the same instances in
-#     series with the mono output linked to both inputs, at the tuner's gain; a stereo head then the mono member is the
-#     series with both outputs linked into the one input, at twice that level (L+R)
+#     series with the mono output linked to both inputs, at the tuner's gain; a stereo head then the mono member folds
+#     the two into the one input, (L+R)/2, at the tuner's gain; the series, both outputs linked into the one input, is
+#     summed by JACK, L+R, and is exactly twice the chain
 #
 # and every refusal (a member it does not hold, one named twice, a word that is no number, a member of another chain)
 # answers its code and changes no node. A member's auxiliary ports go to the head's client under its name, and come
@@ -674,7 +675,8 @@ expect chain "remove 13" "resp 0"
 # 10. members of different widths share a chain (#232): the fixture's mono gain (1 in, 1 out, -26 dB, as
 # x42's tuner is mono; its ports are in and out, its lv2:symbols) at the head of the stereo pass, then the pass at
 # the head of the mono gain. The series is the same instances one client each, linked as a host links ports of two
-# widths: a mono output to both inputs, both outputs into the one input (JACK sums them)
+# widths: a mono output to both inputs, both outputs into the one input. There the two part: the chain folds a
+# stereo signal, (L+R)/2, and JACK adds the two links at unity, so the series is twice the chain
 mono="lv2:urn:openmixer:test:host-fixture"
 expect chain "add $mono 18" "resp 18"
 expect chain "add $pass 19" "resp 19"
@@ -699,10 +701,20 @@ step $? "chain 10 19 18, stereo head and mono member, forms: $(readback 10)"
 link effect_29:out_1 effect_28:in
 link effect_29:out_2 effect_28:in
 play p11 chain=19,19 series=29,28
-same "p11 left: stereo -> mono, the chain against the series" "$runtime/p11.chain.l" "$runtime/p11.series.l"
-same "p11 right: the chain's mono output on both of the head's outputs" "$runtime/p11.chain.r" "$runtime/p11.series.r"
+# the series' mono output is recorded on both channels (play), JACK's L+R: its half is what the chain's fold gives,
+# and the chain gives it to both of the head's outputs
+python3 -I - "$runtime/p11.series.l" "$runtime/p11.half.l" "$runtime/p11.series.r" "$runtime/p11.half.r" <<'PY'
+import sys
+import numpy as np
+for src, dst in zip(sys.argv[1::2], sys.argv[2::2]):
+    (np.fromfile(src, dtype=np.float32) * np.float32(0.5)).tofile(dst)
+PY
+same "p11 left: stereo -> mono, the chain against the half of the series JACK summed" "$runtime/p11.chain.l" "$runtime/p11.half.l"
+same "p11 right: the chain's mono output on the head's second output, the half of the series JACK summed" "$runtime/p11.chain.r" "$runtime/p11.half.r"
+same "p11: the mono output reaches both of the chain's outputs" "$runtime/p11.chain.l" "$runtime/p11.chain.r"
 unlink_all
-# the levels against the source, the lag found: p10 at the gain alone, p11 at twice it, L+R of the same signal
+# the levels against the source, the lag found: both channels carry one signal, so p10 and p11's chain are at the gain
+# alone and p11's series at twice it
 levels=$(python3 -I - "$runtime" <<'PY'
 import sys
 import numpy as np
@@ -719,11 +731,12 @@ def gain(name):
             best = (lag, g, err)
     return best
 want = 10 ** (-26 / 20)
-p10l, p10r, p11l = gain("p10.chain.l"), gain("p10.chain.r"), gain("p11.chain.l")
-ok = abs(p10l[1] / want - 1) < 1e-4 and abs(p10r[1] / want - 1) < 1e-4 and abs(p11l[1] / (2 * want) - 1) < 1e-4
-print("%d p10 left %.6f right %.6f (lag %d), p11 %.6f (lag %d), the gain %.6f, the ratio %.4f (%.2f dB)" % (
+p10l, p10r, p11l, p11s = gain("p10.chain.l"), gain("p10.chain.r"), gain("p11.chain.l"), gain("p11.series.l")
+ok = abs(p10l[1] / want - 1) < 1e-4 and abs(p10r[1] / want - 1) < 1e-4 and abs(p11l[1] / want - 1) < 1e-4
+ok = ok and abs(p11s[1] / (2 * want) - 1) < 1e-4
+print("%d p10 left %.6f right %.6f (lag %d), p11 %.6f (lag %d), the gain %.6f, the ratio %.4f (%.2f dB), p11 summed by JACK %.6f (%.2f dB)" % (
     0 if ok else 1, p10l[1], p10r[1], p10l[0], p11l[1], p11l[0], want, p11l[1] / p10l[1],
-    20 * np.log10(p11l[1] / p10l[1])))
+    20 * np.log10(p11l[1] / p10l[1]), p11s[1], 20 * np.log10(p11s[1] / p10l[1])))
 PY
 )
 step "${levels%% *}" "the levels: ${levels#* }"

@@ -21,6 +21,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include <omx-contract/check.h>
 #include <omx-clap/host.h>
 #include "control_wake.h"
 
@@ -108,16 +109,28 @@ void omx_clap_host_wake(void)
     }
 }
 
+/** The pending wake taken: the flag cleared, then the eventfd read empty. Cleared first, so that a wake made from here on
+ * posts again. The write of a wake that falls between the two steps is read away here while its flag stays up, and every
+ * later wake would then return at once: the flag is looked at once more, and a wake found there gets its write back. At
+ * worst the loop runs once more with nothing to do.
+ * PRE: none (nothing happens before omx_clap_host_wake_fd armed the wake).
+ * POST: a flag that is up has a write the control thread has not read, made here or still to come from the waker. */
 void omx_clap_host_wake_take(void)
 {
+    const uint64_t one = 1;
     uint64_t n;
 
     if (!atomic_load_explicit(&g_armed, memory_order_acquire))
         return;
-    // cleared before the eventfd is read: a wake made from here on posts again, and at worst the loop runs once more
     atomic_store_explicit(&g_pending, 0u, memory_order_seq_cst);
     while (read(g_eventfd, &n, sizeof(n)) == (ssize_t)sizeof(n))
         ;
+    if (atomic_load_explicit(&g_pending, memory_order_acquire))
+    {
+        const ssize_t w = write(g_eventfd, &one, sizeof(one));
+
+        OMXC_POST(w == (ssize_t)sizeof(one) || errno == EAGAIN);
+    }
 }
 
 uint64_t omx_clap_host_wake_posts(void)

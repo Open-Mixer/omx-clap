@@ -31,6 +31,16 @@
  *             of blocks, then ONE request_restart, and the restart's activate takes it; a reading that moves and comes
  *             back inside the hold asks for nothing. The restart keeps the LV2 instance active, no LV2 deactivate or
  *             activate between; a deactivate no restart asked for is LV2's as well.
+ *   restate   after a preset or a state, a value stated equal to what its port already holds reaches a plugin that takes a
+ *             port only when it moves, as the JUCE wrapper does (the restate fixture): in the first block after the
+ *             load, blocks later, between the load and the activate that applies it, before the first activate and after a
+ *             restore beside run(); the port holds the value itself from the next block, clap.params reads it at once, a
+ *             value that moves its port is written as it is, and one stated before a load does not outlive it. The same
+ *             through the CLAP body for a value still in its queue at a load or at a restart.
+ *   held      a preset or a state loaded into an instrument that runs (the held fixture): the note that sounds goes on, at
+ *             the loaded values, with no LV2 deactivate or activate and no restart asked for; nothing of the plugin runs
+ *             beside its restore(), its worker included, and a block, a flush or a reset that comes meanwhile waits or is
+ *             held out: silent, or the audio passed by a plugin that has none, its notes and values brought by the next.
  *   pad       the pad read through process(): exactly 0.1 x, the inPlaceBroken twin identical with the
  *             host's input and output the same buffer, MXCSR re-asserted.
  *   worker    the worker gain's -20 dB reaches the block after the one that carried the event, with the worker pinned
@@ -74,6 +84,7 @@
  *
  *   lv2_clap_test <build/lv2 directory>
  */
+#include <assert.h>
 #include <dirent.h>
 #include <ftw.h>
 #include <errno.h>
@@ -104,6 +115,8 @@
 #include "fixtures/lv2_direct_fixture.h"
 #include "fixtures/lv2_patch_fixture.h"
 #include "fixtures/lv2_hints_fixture.h"
+#include "fixtures/lv2_restate_fixture.h"
+#include "fixtures/lv2_held_fixture.h"
 struct lv2_midi_echo_two { unsigned runs, a, b, in; };
 #include "lv2_test_util.h"
 
@@ -118,7 +131,8 @@ struct lv2_midi_echo_two { unsigned runs, a, b, in; };
 #define MIDI_URI "urn:openmixer:test:midi-echo"
 
 /* ---- RT allocation witness ---- */
-static volatile int in_rt = 0, rt_allocs = 0;
+static __thread volatile int in_rt;          // this thread is inside process(): a load may run on another beside it
+static volatile int rt_allocs = 0;
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
 void *__real_realloc(void *, size_t);
@@ -144,6 +158,8 @@ static char g_midi[PATH_MAX], g_midi_so[PATH_MAX + 32];
 static char g_direct[PATH_MAX], g_direct_so[PATH_MAX + 32];
 static char g_time[PATH_MAX], g_time_so[PATH_MAX + 32];
 static char g_sc[PATH_MAX];
+static char g_restate[PATH_MAX], g_restate_so[PATH_MAX + 32];
+static char g_held[PATH_MAX], g_held_so[PATH_MAX + 32];
 static char g_layout[PATH_MAX];
 static char g_hints[PATH_MAX], g_hints_refused[PATH_MAX];
 static char g_path[PATH_MAX], g_path_so[PATH_MAX + 32], g_root[PATH_MAX + 64], g_build[PATH_MAX], g_fixture_so[PATH_MAX + 32];
@@ -161,7 +177,7 @@ struct th
     int restarts, callbacks;
 };
 
-static volatile int g_audio;    // this thread holds the audio role while it calls process()
+static __thread volatile int g_audio;   // this thread holds the audio role while it calls process()
 
 static void th_log(const clap_host_t *host, clap_log_severity severity, const char *msg)
 {
@@ -823,7 +839,7 @@ static const clap_plugin_state_t *state_of(struct rig *g)
 }
 
 /* the state a rig is saved to, loaded before its activate, and loaded while active: the same blocks, the same bits; and
- * loaded while a latency restart is pending: applied by it */
+ * loaded while a latency restart is pending: applied before it */
 static void t_state(double rate)
 {
     static float in[N_BLOCKS * BLOCK], a[N_BLOCKS * BLOCK], b[N_BLOCKS * BLOCK], c[N_BLOCKS * BLOCK];
@@ -862,22 +878,21 @@ static void t_state(double rate)
         rig_down(&rb);
     }
 
-    // C: the same state loaded while active: held, a restart asked for, applied by the restart's activate
+    // C: the same state loaded while active: applied by the call, with no restart
     if (rig_up(&rc, g_fixture, FIXTURE_URI, rate, BLOCK) == 0)
     {
         mi_init(&given, saved.buf, saved.n);
         CHECK(state_of(&rc)->load(rc.plugin, &given.stream), "state %.0f: C loads while active", rate);
-        CHECK(rc.host.restarts == 1, "state %.0f: C asks the host for one restart (%d)", rate, rc.host.restarts);
-        restart(&rc, rate);
+        CHECK(rc.host.restarts == 0, "state %.0f: C asks the host for no restart (%d)", rate, rc.host.restarts);
         for (blk = 0; blk < N_BLOCKS; blk++)
             process(&rc, in + blk * BLOCK, NULL, c + blk * BLOCK, NULL, BLOCK, NULL);
-        CHECK(bits_equal(a, c, N_BLOCKS * BLOCK), "state %.0f: C's blocks after the restart are A's, bit for bit", rate);
-        CHECK(param(&rc, 3) == -10.0, "state %.0f: C reads the gain back at -10 after the restart (%.4f)", rate, param(&rc, 3));
+        CHECK(bits_equal(a, c, N_BLOCKS * BLOCK), "state %.0f: C's blocks after the load are A's, bit for bit", rate);
+        CHECK(param(&rc, 3) == -10.0, "state %.0f: C reads the gain back at -10 after the load (%.4f)", rate, param(&rc, 3));
 
         // D: a text that is not a state is refused, and the held state stays C's
         mi_init(&given, "this is not a turtle state {", strlen("this is not a turtle state {"));
         CHECK(!state_of(&rc)->load(rc.plugin, &given.stream), "state %.0f: a text that does not parse is refused", rate);
-        CHECK(rc.host.restarts == 1, "state %.0f: a refused load asks for no restart (%d)", rate, rc.host.restarts);
+        CHECK(rc.host.restarts == 0, "state %.0f: a refused load asks for no restart (%d)", rate, rc.host.restarts);
 
         // E: a state that runs past the largest the core loads is refused, though it parses, and so is a stream that never ends
         {
@@ -893,8 +908,8 @@ static void t_state(double rate)
         rig_down(&rc);
     }
 
-    // F: the same state loaded while the fixture's latency restart is already asked for: that restart's activate is the
-    // full one, the LV2 instance activated again rather than kept, and it applies the state
+    // F: the same state loaded while the fixture's latency restart is already asked for: applied by the call, and the
+    // restart keeps it
     if (rig_up(&rf, g_fixture, FIXTURE_URI, rate, BLOCK) == 0)
     {
         const uint32_t hold_blocks = (uint32_t)(((uint64_t)(rate * HOLD_MS / 1000.0) + BLOCK - 1) / BLOCK);
@@ -903,12 +918,14 @@ static void t_state(double rate)
             process(&rf, in, NULL, c, NULL, BLOCK, NULL);
         CHECK(rf.host.restarts == 1, "state %.0f: F's latency asks for a restart (%d)", rate, rf.host.restarts);
         mi_init(&given, saved.buf, saved.n);
-        CHECK(state_of(&rf)->load(rf.plugin, &given.stream), "state %.0f: F loads with that restart pending", rate);
+        CHECK(state_of(&rf)->load(rf.plugin, &given.stream) && rf.host.restarts == 1 && param(&rf, 3) == -10.0,
+              "state %.0f: F loads with that restart pending, and reads its gain at -10 before it (%d, %.4f)", rate, rf.host.restarts,
+              param(&rf, 3));
         restart(&rf, rate);
         for (blk = 0; blk < N_BLOCKS; blk++)
             process(&rf, in + blk * BLOCK, NULL, c + blk * BLOCK, NULL, BLOCK, NULL);
         CHECK(fabs(gain_db(in, c, 0, N_BLOCKS) - -16.0) < 0.01 && param(&rf, 3) == -10.0,
-              "state %.0f: F runs at -16 dB after the restart, the state applied (%.3f, the gain at %.4f)", rate,
+              "state %.0f: F runs at -16 dB after the restart, the state kept (%.3f, the gain at %.4f)", rate,
               gain_db(in, c, 0, N_BLOCKS), param(&rf, 3));
         rig_down(&rf);
     }
@@ -926,7 +943,7 @@ static const clap_plugin_preset_load_t *preset_of(struct rig *g)
     return g->plugin->get_extension(g->plugin, CLAP_EXT_PRESET_LOAD);
 }
 
-/* the preset loaded while active (a restart), and before the first activate: the row's -20 with the preset's -3 */
+/* the preset loaded while active (no restart), and before the first activate: the row's -20 with the preset's -3 */
 static void t_preset(double rate)
 {
     static float in[N_BLOCKS * BLOCK], out[N_BLOCKS * BLOCK];
@@ -944,12 +961,11 @@ static void t_preset(double rate)
               "preset %.0f: a preset that applies to another plugin is refused, and asks for no restart", rate);
         CHECK(pl && !pl->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, PRESET_NONE),
               "preset %.0f: a preset the bundle does not hold is refused", rate);
-        CHECK(pl && pl->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, PRESET_QUIET) && g.host.restarts == 1,
-              "preset %.0f: quiet loads while active, and asks for one restart (%d)", rate, g.host.restarts);
-        restart(&g, rate);
+        CHECK(pl && pl->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, PRESET_QUIET) && g.host.restarts == 0,
+              "preset %.0f: quiet loads while active, and asks for no restart (%d)", rate, g.host.restarts);
         for (blk = 0; blk < N_BLOCKS; blk++)
             process(&g, in + blk * BLOCK, NULL, out + blk * BLOCK, NULL, BLOCK, NULL);
-        CHECK(fabs(gain_db(in, out, 2, N_BLOCKS) - -23.0) < 0.01, "preset %.0f: after the restart the gain reads %.3f dB: -20 plus the preset's -3",
+        CHECK(fabs(gain_db(in, out, 2, N_BLOCKS) - -23.0) < 0.01, "preset %.0f: after the load the gain reads %.3f dB: -20 plus the preset's -3",
               rate, gain_db(in, out, 2, N_BLOCKS));
         rig_down(&g);
     }
@@ -965,6 +981,200 @@ static void t_preset(double rate)
         CHECK(fabs(gain_db(in, out, 2, N_BLOCKS) - -23.0) < 0.01, "preset %.0f: the first activate applies it: %.3f dB", rate, gain_db(in, out, 2, N_BLOCKS));
         rig_down(&g);
     }
+}
+
+/* ---- a value stated equal to what its port holds, after a preset or a state ---- */
+
+#define RESTATE_BOTH LV2_RESTATE_FIXTURE_URI "-preset:both"         /* the gain at 0.4: its port and the plugin's state */
+#define RESTATE_CHUNK LV2_RESTATE_FIXTURE_URI "-preset:chunk"       /* the gain at 0.2: the plugin's state alone */
+
+/* the ratio of one block of ones to its input */
+static float restate_block(struct rig *g, struct evlist *ev)
+{
+    static float in[BLOCK], out[BLOCK];
+    uint32_t i;
+
+    for (i = 0; i < BLOCK; i++)
+        in[i] = 1.0f;
+    process(g, in, NULL, out, NULL, BLOCK, ev);
+    return out[BLOCK - 1];
+}
+
+static int restate_loads(struct rig *g, const char *uri)
+{
+    const clap_plugin_preset_load_t *pl = preset_of(g);
+
+    return pl && pl->from_location(g->plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, uri);
+}
+
+static int near_to(float a, float b)
+{
+    return fabsf(a - b) < 1e-5f;
+}
+
+/* the plugin's restate rig with its gain moved to 0.15 and run there: the value every arm states again */
+static int restate_up(struct rig *g, const char *uri, double rate, struct lv2_restate_fixture **seen)
+{
+    struct evlist ev;
+
+    if (rig_up(g, g_restate, uri, rate, BLOCK) != 0)
+        return -1;
+    *seen = loaded_symbol(g_restate_so, "lv2_restate_fixture");
+    ev_init(&ev);
+    ev_param(&ev, LV2_RESTATE_GAIN, 0.15);
+    restate_block(g, &ev);
+    CHECK(*seen && near_to(restate_block(g, NULL), 0.15f), "restate %.0f: %s runs at 0.15", rate, uri);
+    return *seen ? 0 : -1;
+}
+
+/* the gain stated at `value` in this block, then what the plugin makes of it: at `value` from this block on, its port at
+ * `value` exactly from the next, clap.params reading it at once */
+static void restate_lands(struct rig *g, const struct lv2_restate_fixture *seen, double rate, const char *arm, double value)
+{
+    struct evlist ev;
+    float first, second;
+
+    ev_init(&ev);
+    ev_param(&ev, LV2_RESTATE_GAIN, value);
+    first = restate_block(g, &ev);
+    CHECK(near_to(first, (float)value), "restate %.0f: %s: %g stated again reaches the plugin in its block (%.6f)", rate, arm, value, first);
+    CHECK(param(g, LV2_RESTATE_GAIN) == (double)(float)value, "restate %.0f: %s: clap.params reads %g itself (%.9g)", rate, arm, value,
+          param(g, LV2_RESTATE_GAIN));
+    second = restate_block(g, NULL);
+    CHECK(second == (float)value && seen->port[LV2_RESTATE_GAIN] == (float)value,
+          "restate %.0f: %s: from the next block the port holds %g itself (%.9g, the port at %.9g)", rate, arm, value, second,
+          seen->port[LV2_RESTATE_GAIN]);
+}
+
+static void t_restate_core(double rate);
+
+static void t_restate(double rate)
+{
+    struct lv2_restate_fixture *seen;
+    struct mem_out saved;
+    struct mem_in given;
+    struct evlist ev;
+    struct rig g;
+    unsigned taken;
+    float v;
+    int k;
+
+    // the value every block read before the load, stated in the first block after it: the restored port was never read by
+    // a run()
+    if (restate_up(&g, LV2_RESTATE_FIXTURE_URI, rate, &seen) == 0)
+    {
+        CHECK(restate_loads(&g, RESTATE_BOTH), "restate %.0f: the preset loads", rate);
+        restate_lands(&g, seen, rate, "first block after a preset", 0.15);
+
+        // a value that moves its port needs nothing: written as it is
+        CHECK(restate_loads(&g, RESTATE_BOTH), "restate %.0f: the preset loads again", rate);
+        ev_init(&ev);
+        ev_param(&ev, LV2_RESTATE_GAIN, 0.3);
+        restate_block(&g, &ev);
+        CHECK(seen->port[LV2_RESTATE_GAIN] == 0.3f, "restate %.0f: a value that moves the port is on it as it is (%.9g)", rate,
+              seen->port[LV2_RESTATE_GAIN]);
+        // and once it was, the same value again leaves the port alone
+        taken = seen->taken[LV2_RESTATE_GAIN];
+        restate_block(&g, &ev);
+        restate_block(&g, NULL);
+        CHECK(seen->taken[LV2_RESTATE_GAIN] == taken, "restate %.0f: with no load since, a value stated again moves nothing (%u, %u)",
+              rate, taken, seen->taken[LV2_RESTATE_GAIN]);
+
+        // the last value of a block is the one that stands
+        CHECK(restate_loads(&g, RESTATE_CHUNK), "restate %.0f: the chunk preset loads", rate);
+        ev_init(&ev);
+        ev_param(&ev, LV2_RESTATE_GAIN, 0.7);
+        ev_param(&ev, LV2_RESTATE_GAIN, 0.3);
+        v = restate_block(&g, &ev);
+        CHECK(near_to(v, 0.3f) && restate_block(&g, NULL) == 0.3f, "restate %.0f: two values in one block: the last one lands (%.6f)", rate, v);
+        rig_down(&g);
+    }
+
+    // a preset no port follows, the value of the port stated again blocks later
+    if (restate_up(&g, LV2_RESTATE_FIXTURE_URI, rate, &seen) == 0)
+    {
+        CHECK(restate_loads(&g, RESTATE_CHUNK), "restate %.0f: the chunk preset loads", rate);
+        for (k = 0; k < 4; k++)
+            v = restate_block(&g, NULL);
+        CHECK(near_to(v, 0.2f), "restate %.0f: the chunk preset sounds at 0.2 (%.6f)", rate, v);
+        restate_lands(&g, seen, rate, "blocks after a chunk preset", 0.15);
+
+        // a switch and a step stay on their own side of the value, whatever the plugin rounds with
+        CHECK(restate_loads(&g, RESTATE_CHUNK), "restate %.0f: the chunk preset loads again", rate);
+        ev_init(&ev);
+        ev_param(&ev, LV2_RESTATE_SWITCH, 0.0);
+        ev_param(&ev, LV2_RESTATE_STEPS, 4.0);
+        restate_block(&g, &ev);
+        CHECK(seen->port[LV2_RESTATE_SWITCH] != 0.0f && seen->port[LV2_RESTATE_SWITCH] <= 0.0f,
+              "restate %.0f: a switch stated off again reads off (%.9g)", rate, seen->port[LV2_RESTATE_SWITCH]);
+        CHECK(seen->port[LV2_RESTATE_STEPS] != 4.0f && (int)seen->port[LV2_RESTATE_STEPS] == 4 && lrintf(seen->port[LV2_RESTATE_STEPS]) == 4,
+              "restate %.0f: a step stated again reads the same step (%.9g)", rate, seen->port[LV2_RESTATE_STEPS]);
+        restate_block(&g, NULL);
+        CHECK(seen->port[LV2_RESTATE_SWITCH] == 0.0f && seen->port[LV2_RESTATE_STEPS] == 4.0f, "restate %.0f: and both hold it from the next block",
+              rate);
+        rig_down(&g);
+    }
+
+    // the plugin is out of activation: the load waits for the activate that applies it, and a value is stated before that
+    if (restate_up(&g, LV2_RESTATE_FIXTURE_URI, rate, &seen) == 0)
+    {
+        g.plugin->stop_processing(g.plugin);
+        g.plugin->deactivate(g.plugin);
+        CHECK(restate_loads(&g, RESTATE_BOTH), "restate %.0f: the preset loads into a plugin out of activation", rate);
+        ev_init(&ev);
+        ev_param(&ev, LV2_RESTATE_GAIN, 0.15);
+        g.params->flush(g.plugin, &ev.list, &OUT_EVENTS);
+        CHECK(g.plugin->activate(g.plugin, rate, 1, BLOCK) && g.plugin->start_processing(g.plugin), "restate %.0f: activates", rate);
+        v = restate_block(&g, NULL);
+        CHECK(near_to(v, 0.15f), "restate %.0f: a value stated between the load and its activate outlives the activate (%.6f)", rate, v);
+        CHECK(restate_block(&g, NULL) == 0.15f && param(&g, LV2_RESTATE_GAIN) == (double)0.15f, "restate %.0f: and reads back as stated (%.9g)", rate,
+              param(&g, LV2_RESTATE_GAIN));
+
+        // the next load is the newer word: nothing stated before it comes back
+        g.plugin->stop_processing(g.plugin);
+        g.plugin->deactivate(g.plugin);
+        CHECK(restate_loads(&g, RESTATE_BOTH), "restate %.0f: the preset loads again", rate);
+        g.params->flush(g.plugin, &ev.list, &OUT_EVENTS);
+        CHECK(restate_loads(&g, RESTATE_BOTH), "restate %.0f: and once more before the activate", rate);
+        CHECK(g.plugin->activate(g.plugin, rate, 1, BLOCK) && g.plugin->start_processing(g.plugin), "restate %.0f: activates again", rate);
+        restate_block(&g, NULL);
+        v = restate_block(&g, NULL);
+        CHECK(v == 0.4f && param(&g, LV2_RESTATE_GAIN) == (double)0.4f, "restate %.0f: a value stated before a load does not outlive it (%.6f)", rate, v);
+        rig_down(&g);
+    }
+
+    // a state loaded before the first activate, the plugin's own default stated in the first block
+    if (restate_up(&g, LV2_RESTATE_FIXTURE_URI, rate, &seen) == 0)
+    {
+        mo_init(&saved);
+        CHECK(state_of(&g)->save(g.plugin, &saved.stream), "restate %.0f: saves", rate);
+        rig_down(&g);
+        if (rig_up(&g, g_restate, LV2_RESTATE_FIXTURE_URI, 0.0, BLOCK) == 0)
+        {
+            mi_init(&given, saved.buf, saved.n);
+            CHECK(state_of(&g)->load(g.plugin, &given.stream) && g.plugin->activate(g.plugin, rate, 1, BLOCK)
+                  && g.plugin->start_processing(g.plugin), "restate %.0f: the state loads before the first activate", rate);
+            restate_lands(&g, seen, rate, "first block of a new instance", (double)0.8f);
+            rig_down(&g);
+        }
+    }
+
+    // the twin that states threadSafeRestore: restored beside run()
+    if (restate_up(&g, LV2_RESTATE_FIXTURE_URI "#live", rate, &seen) == 0)
+    {
+        mo_init(&saved);
+        CHECK(state_of(&g)->save(g.plugin, &saved.stream), "restate %.0f: the live twin saves", rate);
+        ev_init(&ev);
+        ev_param(&ev, LV2_RESTATE_GAIN, 0.6);
+        restate_block(&g, &ev);
+        mi_init(&given, saved.buf, saved.n);
+        CHECK(state_of(&g)->load(g.plugin, &given.stream) && g.host.restarts == 0, "restate %.0f: the live twin restores beside run() (%d restarts)",
+              rate, g.host.restarts);
+        // the restored port at 0.15 was read by no run yet, the one before read 0.6
+        restate_lands(&g, seen, rate, "first block after a restore beside run()", (double)0.6f);
+        rig_down(&g);
+    }
+    t_restate_core(rate);
 }
 
 /* ---- the bundle's presets listed: the face's preset-discovery factory, through the core's listing ---- */
@@ -1191,6 +1401,88 @@ static void t_patch(double rate)
     rig_down(&g);
 }
 
+/* ---- OB-Xf's shape: URN properties with no lv2:symbol, named, set, read back, saved and preset by the plugin's values ---- */
+
+#define URN_CUTOFF_SYMBOL "zz_omx_patch_fixture_Cutoff"     /* lilv_world_get_symbol of <urn:zz-omx.patch-fixture:Cutoff> */
+#define URN_VOICES_SYMBOL "zz_omx_patch_fixture_Voices"
+#define PRESET_URN_DARK "urn:openmixer:test:patch-fixture-preset:dark"   /* Cutoff 0.25, Voices 6 */
+
+/* the largest |out / in| over the frames of `n` where the input is not silent */
+static double urn_ratio(const float *in, const float *out, uint32_t n)
+{
+    double r = 0.0;
+    uint32_t k;
+
+    for (k = 0; k < n; k++)
+        if (fabsf(in[k]) > 1e-6f && fabs((double)out[k] / in[k]) > r)
+            r = fabs((double)out[k] / in[k]);
+    return r;
+}
+
+static void t_patch_urn(double rate)
+{
+    static float in[BLOCK], out_l[BLOCK], out_r[BLOCK];
+    clap_param_info_t ic, iv;
+    struct mem_out saved;
+    struct mem_in given;
+    struct evlist e;
+    struct rig g, h;
+    const clap_plugin_preset_load_t *pl;
+    const char *sc, *sv;
+    uint32_t k;
+    int echoed = 0;
+
+    for (k = 0; k < BLOCK; k++)
+        in[k] = 0.5f;
+    if (rig_up(&g, g_patch, FIXTURE_PATCH_URI "#urn", rate, MAXB) != 0)
+        return;
+    CHECK(patch_info(&g, "Cutoff", &ic) && patch_info(&g, "Voices", &iv), "urn %.0f: Cutoff and Voices are parameters", rate);
+    CHECK(ic.min_value == 0.0 && ic.max_value == 1.0 && ic.default_value == 0.5 && iv.min_value == 1.0 && iv.max_value == 8.0
+          && iv.default_value == 4.0 && (iv.flags & CLAP_PARAM_IS_STEPPED) && !(ic.flags & CLAP_PARAM_IS_STEPPED),
+          "urn %.0f: their ranges and defaults are lv2:minimum, lv2:maximum and lv2:default; the Int is stepped", rate);
+    sc = omx_clap_lv2_param_symbol(g.plugin, ic.id);
+    sv = omx_clap_lv2_param_symbol(g.plugin, iv.id);
+    CHECK(sc && !strcmp(sc, URN_CUTOFF_SYMBOL) && sv && !strcmp(sv, URN_VOICES_SYMBOL),
+          "urn %.0f: a host names them by the symbols lilv derives from their URNs, as jalv does (%s, %s)", rate,
+          sc ? sc : "none", sv ? sv : "none");
+
+    // a set of 0.9: the plugin keeps 0.75, plays it, and reports it; the host reads the plugin's 0.75, never its own 0.9
+    ev_init(&e);
+    ev_param(&e, ic.id, 0.9);
+    ev_param(&e, iv.id, 7.0);
+    g_out_n = 0;
+    process(&g, in, in, out_l, out_r, BLOCK, &e);
+    CHECK(fabs(urn_ratio(in, out_l, BLOCK) - 0.75) < 1e-6, "urn %.0f: the audio is the input times the plugin's own 0.75 (%.6f)",
+          rate, urn_ratio(in, out_l, BLOCK));
+    for (k = 0; k < g_out_n; k++)
+        echoed += (g_out_id[k] == ic.id && g_out_value[k] == 0.75) + (g_out_id[k] == iv.id && g_out_value[k] == 7.0);
+    CHECK(echoed == 2, "urn %.0f: the plugin's patch:Set of each comes back as an output event of its id (%d of %u)", rate, echoed, g_out_n);
+    CHECK(param(&g, ic.id) == 0.75 && param(&g, iv.id) == 7.0, "urn %.0f: get reads the plugin's values, 0.75 and 7 (%g, %g)", rate,
+          param(&g, ic.id), param(&g, iv.id));
+
+    // the state carries both; a second instance plays and reads them
+    mo_init(&saved);
+    CHECK(state_of(&g) && state_of(&g)->save(g.plugin, &saved.stream) && strstr(saved.buf, "Cutoff") && strstr(saved.buf, "Voices"),
+          "urn %.0f: the state saves both properties (%zu bytes)", rate, saved.n);
+    if (rig_up(&h, g_patch, FIXTURE_PATCH_URI "#urn", 0.0, MAXB) == 0)
+    {
+        mi_init(&given, saved.buf, saved.n);
+        CHECK(state_of(&h)->load(h.plugin, &given.stream) && h.plugin->activate(h.plugin, rate, 1, MAXB) && h.plugin->start_processing(h.plugin),
+              "urn %.0f: a second instance loads the state and activates", rate);
+        process(&h, in, in, out_l, out_r, BLOCK, NULL);
+        CHECK(fabs(urn_ratio(in, out_l, BLOCK) - 0.75) < 1e-6, "urn %.0f: it plays the saved 0.75 (%.6f)", rate, urn_ratio(in, out_l, BLOCK));
+        rig_down(&h);
+    }
+
+    // a preset of the bundle sets both by their URIs: the plugin plays its 0.25
+    pl = preset_of(&g);
+    CHECK(pl && pl->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, PRESET_URN_DARK), "urn %.0f: the dark preset loads", rate);
+    restart(&g, rate);
+    process(&g, in, in, out_l, out_r, BLOCK, NULL);
+    CHECK(fabs(urn_ratio(in, out_l, BLOCK) - 0.25) < 1e-6, "urn %.0f: after it the plugin plays its 0.25 (%.6f)", rate, urn_ratio(in, out_l, BLOCK));
+    rig_down(&g);
+}
+
 /* ---- the listing order and the pages of the numeric patch parameters (lv2_param_order.h) ---- */
 
 /* the parameters in the order the plugin lists them: names[k] and modules[k] of listing place k, ids[k] their ids */
@@ -1307,6 +1599,7 @@ union any_event
     clap_event_midi_sysex_t x;
     clap_event_note_t note;
     clap_event_note_expression_t expr;
+    clap_event_param_value_t param;
 };
 
 struct midi_in
@@ -2505,6 +2798,52 @@ static void t_midi_extra(double rate)
               "two-out %.0f: admitted, the note reached the plugin (in %u)", rate, w ? w->in : 0);
         CHECK(mo.n == 1 && out_is(&mo, 0, CLAP_EVENT_MIDI, 3, note, 3),
               "two-out %.0f: the plugin wrote the note to both outputs and the host read it once, from the first (%u)", rate, mo.n);
+        rig_down(&g);
+    }
+}
+
+/* the symbol a host names the note port of a side by (omx_clap_lv2_note_port_symbol): the MIDI port's own, whatever its
+ * class, the first port's of two; none for a side with no MIDI port and for a symbol that would meet another port's name */
+static void t_note_port_symbol(double rate)
+{
+    const struct { const char *dir, *uri, *in, *out, *why; } row[] = {
+        { g_midi, MIDI_URI, "midi_in", "midi_out", "the usual names are the plugin's own here" },
+        { g_midi, MIDI_URI "#control", "control", NULL, "the instrument's one MIDI input, and no output" },
+        { g_midi, MIDI_URI "#two-in", "midi_a", NULL, "the first of two MIDI inputs" },
+        { g_midi, MIDI_URI "#two-out", "midi_in", "midi_out_a", "the first of two MIDI outputs" },
+        { g_midi, MIDI_URI "#source", NULL, "midi_out", "a MIDI output and no input" },
+        { g_ev, LV2_EVENT_FIXTURE_URI "#echo", "midi_in", "midi_out", "ev:EventPort ports" },
+        { g_ll, LV2_LL_MIDI_FIXTURE_URI "#echo", "midi_in", "midi_out", "llext:MidiPort ports" },
+        { g_midi, MIDI_URI "#counted", NULL, NULL, "in_1 and out_1 are the names of a host's audio ports" },
+        { g_midi, MIDI_URI "#long", NULL, "a_midi_output_of_31_characters_", "32 characters are one too many, 31 fit" },
+        { g_midi, MIDI_URI "#crossed", NULL, NULL, "an input named midi_out and an output named midi_in" },
+        { g_midi, MIDI_URI "#shared", NULL, "notes_out", "the MIDI input has the audio input's symbol" },
+        { g_fixture, FIXTURE_URI, NULL, NULL, "no MIDI port at all" },
+    };
+    struct rig g;
+    clap_plugin_t other;
+    uint32_t i;
+
+    for (i = 0; i < sizeof(row) / sizeof(row[0]); i++)
+    {
+        const char *in, *out;
+
+        if (rig_up(&g, row[i].dir, row[i].uri, rate, BLOCK) != 0)
+            continue;
+        in = omx_clap_lv2_note_port_symbol(g.plugin, true);
+        out = omx_clap_lv2_note_port_symbol(g.plugin, false);
+        CHECK((in && row[i].in) ? !strcmp(in, row[i].in) : in == row[i].in, "note port symbol: %s: the input is %s (%s), want %s", row[i].uri,
+              in ? in : "none", row[i].why, row[i].in ? row[i].in : "none");
+        CHECK((out && row[i].out) ? !strcmp(out, row[i].out) : out == row[i].out, "note port symbol: %s: the output is %s (%s), want %s",
+              row[i].uri, out ? out : "none", row[i].why, row[i].out ? row[i].out : "none");
+        rig_down(&g);
+    }
+    CHECK(!omx_clap_lv2_note_port_symbol(NULL, true), "note port symbol: none for no plugin");
+    if (rig_up(&g, g_midi, MIDI_URI, rate, BLOCK) == 0)
+    {
+        other = *g.plugin; // what it holds is right, and another's code runs it
+        other.process = NULL;
+        CHECK(!omx_clap_lv2_note_port_symbol(&other, true), "note port symbol: none for a plugin the adapter did not create");
         rig_down(&g);
     }
 }
@@ -4299,6 +4638,488 @@ static void core_run(struct omx_clap_instance *in, float *l, float *r, uint32_t 
     in_rt = 0;
 }
 
+/* the gain of the restate fixture through the CLAP body, once its fades are over */
+static float restate_core_gain(struct omx_clap_instance *in)
+{
+    float l[64];
+    uint32_t i, blk;
+
+    for (blk = 0; blk < 8; blk++)
+    {
+        for (i = 0; i < 64; i++)
+            l[i] = 1.0f;
+        core_run(in, l, NULL, 64);
+    }
+    return l[63];
+}
+
+/* the values the host queued for a cycle that did not come before a load or a restart: given to the plugin first */
+static void t_restate_core(double rate)
+{
+    char why[OMX_CLAP_LV2_WHY_MAX] = "", cwhy[OMX_CLAP_WHY_MAX] = "";
+    const clap_plugin_entry_t *entry = omx_clap_lv2_entry(g_restate, why);
+    struct omx_clap_instance *in = entry ? core_open(entry, LV2_RESTATE_FIXTURE_URI, rate, cwhy) : NULL;
+    float v;
+
+    CHECK(in != NULL, "restate core %.0f: the fixture opens through the core (%s%s)", rate, why, cwhy);
+    if (!in)
+        return;
+    CHECK(omx_clap_host_param_write(in, LV2_RESTATE_GAIN, 0.15) == 0, "restate core %.0f: 0.15 is queued", rate);
+    v = restate_core_gain(in);
+    CHECK(v == 0.15f, "restate core %.0f: and runs (%.6f)", rate, v);
+
+    // a value queued before the load stays under what it loads; the instance out of processing, as nothing here runs cycles
+    CHECK(omx_clap_host_param_write(in, LV2_RESTATE_GAIN, 0.7) == 0, "restate core %.0f: 0.7 is queued, no cycle takes it", rate);
+    omx_clap_host_stop(in);
+    CHECK(omx_clap_host_preset_load_key(in, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, RESTATE_BOTH) == 0 && omx_clap_host_restart(in) == 0,
+          "restate core %.0f: the preset loads", rate);
+    v = restate_core_gain(in);
+    CHECK(v == 0.4f, "restate core %.0f: a value queued before the load is not put over it (%.6f)", rate, v);
+
+    // a value queued after the load, no cycle before the restart
+    omx_clap_host_stop(in);
+    CHECK(omx_clap_host_preset_load_key(in, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, RESTATE_BOTH) == 0
+          && omx_clap_host_param_write(in, LV2_RESTATE_GAIN, 0.15) == 0 && omx_clap_host_restart(in) == 0,
+          "restate core %.0f: the preset loads again and 0.15 is queued before the restart", rate);
+    v = restate_core_gain(in);
+    CHECK(v == 0.15f, "restate core %.0f: a value queued after the load outlives the restart (%.6f)", rate, v);
+    omx_clap_host_close(in);
+}
+
+/* ---- a state given to a plugin that runs: the note that sounds goes on ---- */
+
+#define HELD_BOTH LV2_HELD_FIXTURE_URI "-preset:both"   /* the gain at 0.25, its port; the level at 0.5, the plugin's state */
+#define HELD_PORT LV2_HELD_FIXTURE_URI "-preset:port"   /* the gain at 0.75 alone */
+#define HELD_KEY 60
+#define HELD_WAIT_MS 5000
+
+/* one block on the audio thread, with `mi`'s events or none, from `in`'s channels to `out`'s */
+static clap_process_status held_process(struct rig *g, const struct midi_in *mi, float **in, uint32_t n_in, float **out, uint32_t n_out)
+{
+    clap_audio_buffer_t ib = { in, NULL, n_in, 0, 0 }, ob = { out, NULL, n_out, 0, 0 };
+    clap_process_status st;
+    struct midi_in none;
+    clap_process_t p;
+
+    midi_in_init(&none);
+    memset(&p, 0, sizeof(p));
+    p.steady_time = -1;
+    p.frames_count = BLOCK;
+    p.audio_inputs = &ib;
+    p.audio_outputs = &ob;
+    p.audio_inputs_count = n_in ? 1 : 0;
+    p.audio_outputs_count = 1;
+    p.in_events = mi ? &mi->list : &none.list;
+    p.out_events = &OUT_EVENTS;
+    g_audio = 1;
+    in_rt = 1;
+    st = g->plugin->process(g->plugin, &p);
+    in_rt = 0;
+    g_audio = 0;
+    return st;
+}
+
+/* one block of the instrument: what it writes, constant over the block, else NAN */
+static float held_block(struct rig *g, const struct midi_in *mi)
+{
+    static float out[BLOCK];
+    float *outs[1] = { out };
+    uint32_t i;
+
+    for (i = 0; i < BLOCK; i++)
+        out[i] = 7.0f;
+    if (held_process(g, mi, NULL, 0, outs, 1) != CLAP_PROCESS_CONTINUE)
+        return NAN;
+    for (i = 1; i < BLOCK; i++)
+        if (out[i] != out[0])
+            return NAN;
+    return out[0];
+}
+
+static void mi_param(struct midi_in *m, clap_id id, double value)
+{
+    clap_event_param_value_t *e = &m->ev[m->n++].param;
+
+    memset(e, 0, sizeof(*e));
+    e->header.size = sizeof(*e);
+    e->header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+    e->header.type = CLAP_EVENT_PARAM_VALUE;
+    e->param_id = id;
+    e->note_id = e->port_index = e->channel = e->key = -1;
+    e->value = value;
+}
+
+/* the held fixture's rig with a note sounding at 0.5, the gain's default */
+static int held_up(struct rig *g, const char *uri, double rate, struct lv2_held_fixture **seen)
+{
+    struct midi_in mi;
+    float v;
+
+    if (rig_up(g, g_held, uri, rate, BLOCK) != 0)
+        return -1;
+    *seen = loaded_symbol(g_held_so, "lv2_held_fixture");
+    midi_in_init(&mi);
+    mi_clap_note(&mi, CLAP_EVENT_NOTE_ON, 0, 0, 0, HELD_KEY, 1.0);
+    held_block(g, &mi);
+    v = held_block(g, NULL);
+    CHECK(*seen && v == 0.5f && atomic_load(&(*seen)->activations) == 1, "held %.0f: %s: the note sounds at 0.5 (%g)", rate, uri, v);
+    return *seen ? 0 : -1;
+}
+
+/* the plugin was given a state and nothing else: no deactivate, no activate, no restart asked for, and no function of it
+ * found beside restore() */
+static void held_undisturbed(const struct rig *g, struct lv2_held_fixture *seen, double rate, const char *arm, unsigned restores)
+{
+    CHECK(atomic_load(&seen->activations) == 1 && atomic_load(&seen->deactivations) == 0 && g->host.restarts == 0,
+          "held %.0f: %s: the plugin is neither deactivated nor activated and no restart is asked for (%u, %u, %d)", rate, arm,
+          atomic_load(&seen->deactivations), atomic_load(&seen->activations), g->host.restarts);
+    CHECK(atomic_load(&seen->restores) == restores, "held %.0f: %s: restore() is called once a load (%u of %u)", rate, arm,
+          atomic_load(&seen->restores), restores);
+    CHECK(atomic_load(&seen->beside) == 0, "held %.0f: %s: no function of the plugin runs beside its restore() (%u did)", rate, arm,
+          atomic_load(&seen->beside));
+}
+
+/* a call from a thread of its own, the main thread's or, with audio set, the audio thread's */
+struct held_call
+{
+    pthread_t thread;
+    struct rig *g;
+    int audio;                          // the thread's role: 2 runs one block, any other makes the call below
+    const char *preset;                 // the preset it loads; the plugin is reset for NULL
+    _Atomic int done;
+    int ok;
+};
+
+static void *held_calls(void *ctx)
+{
+    struct held_call *c = ctx;
+
+    g_audio = c->audio;
+    if (c->audio == 2)
+        c->ok = isfinite(held_block(c->g, NULL));
+    else if (c->preset)
+        c->ok = preset_of(c->g)->from_location(c->g->plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, c->preset);
+    else
+        c->g->plugin->reset(c->g->plugin), c->ok = 1;
+    atomic_store(&c->done, 1);
+    return NULL;
+}
+
+/* `c` under way, its restore() held inside the plugin until held_release: 0 when it got there */
+static int held_start(struct held_call *c, struct rig *g, struct lv2_held_fixture *seen, const char *preset)
+{
+    const struct timespec ms = { 0, 1000000 };
+    int i;
+
+    memset(c, 0, sizeof(*c));
+    c->g = g;
+    c->preset = preset;
+    atomic_store(&seen->hold, 1);
+    if (pthread_create(&c->thread, NULL, held_calls, c) != 0)
+        return -1;
+    for (i = 0; i < HELD_WAIT_MS && !atomic_load(&seen->restoring) && !atomic_load(&c->done); i++)
+        nanosleep(&ms, NULL);
+    return atomic_load(&seen->restoring) ? 0 : -1;
+}
+
+static int held_release(struct held_call *c, struct lv2_held_fixture *seen)
+{
+    atomic_store(&seen->hold, 0);
+    pthread_join(c->thread, NULL);
+    return c->ok;
+}
+
+/* presets and a state one after the other under a sounding note */
+static void t_held_loads(const char *uri, double rate)
+{
+    struct lv2_held_fixture *seen;
+    struct mem_out saved;
+    struct mem_in given;
+    struct midi_in mi;
+    struct rig g;
+    float v;
+    int k;
+
+    if (held_up(&g, uri, rate, &seen) != 0)
+        return;
+    // the worker twin is asked for a level right before the load: its answer does not land on the preset's
+    midi_in_init(&mi);
+    mi_midi(&mi, 0, (const uint8_t[]){ 0xc0, 90 }, 2);
+    held_block(&g, &mi);
+    CHECK(preset_of(&g)->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, HELD_BOTH), "held %.0f: %s: a preset loads",
+          rate, uri);
+    CHECK(atomic_load(&seen->answers) == (strstr(uri, "#work") ? 1u : 0u), "held %.0f: %s: what the worker owed was answered before it (%u)",
+          rate, uri, atomic_load(&seen->answers));
+    CHECK(param(&g, LV2_HELD_GAIN) == 0.25, "held %.0f: %s: clap.params reads the preset's gain at once (%g)", rate, uri, param(&g, LV2_HELD_GAIN));
+    v = held_block(&g, NULL);
+    CHECK(v == 0.125f, "held %.0f: %s: the note goes on in the next block, at the preset's 0.25 x 0.5 (%g)", rate, uri, v);
+    for (k = 0; k < 8; k++)
+        v = held_block(&g, NULL);
+    CHECK(v == 0.125f, "held %.0f: %s: and stays there, no answer the worker owed comes after the state (%g)", rate, uri, v);
+    CHECK(param(&g, LV2_HELD_LEVEL) == 0.5, "held %.0f: %s: the property reads what the state set (%g)", rate, uri, param(&g, LV2_HELD_LEVEL));
+    held_undisturbed(&g, seen, rate, "a preset", 1);
+
+    // the plugin's own state, saved with the note down and loaded after both values moved
+    mo_init(&saved);
+    CHECK(state_of(&g)->save(g.plugin, &saved.stream), "held %.0f: %s: saves", rate, uri);
+    midi_in_init(&mi);
+    mi_param(&mi, LV2_HELD_GAIN, 1.0);
+    mi_param(&mi, LV2_HELD_LEVEL, 0.75);
+    held_block(&g, &mi);
+    v = held_block(&g, NULL);
+    CHECK(v == 0.75f, "held %.0f: %s: both values move (%g)", rate, uri, v);
+    mi_init(&given, saved.buf, saved.n);
+    CHECK(state_of(&g)->load(g.plugin, &given.stream), "held %.0f: %s: a state loads", rate, uri);
+    v = held_block(&g, NULL);
+    CHECK(v == 0.125f, "held %.0f: %s: the note goes on at the state's values (%g)", rate, uri, v);
+    held_block(&g, NULL);
+    CHECK(param(&g, LV2_HELD_LEVEL) == 0.5, "held %.0f: %s: the property reads what the loaded state set, not the value from before it (%g)",
+          rate, uri, param(&g, LV2_HELD_LEVEL));
+    held_undisturbed(&g, seen, rate, "a state", 2);
+
+    // a preset of port values alone: the plugin's restore() finds nothing of its own in it and the level stays
+    CHECK(preset_of(&g)->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, HELD_PORT), "held %.0f: %s: a preset of ports loads",
+          rate, uri);
+    v = held_block(&g, NULL);
+    CHECK(v == 0.375f, "held %.0f: %s: the note goes on at the port's 0.75 x 0.5 (%g)", rate, uri, v);
+    held_undisturbed(&g, seen, rate, "a preset of ports", 3);
+
+    // and its note off still ends it
+    midi_in_init(&mi);
+    mi_clap_note(&mi, CLAP_EVENT_NOTE_OFF, 0, 0, 0, HELD_KEY, 0.0);
+    v = held_block(&g, &mi);
+    CHECK(v == 0.0f, "held %.0f: %s: its note off ends it (%g)", rate, uri, v);
+    rig_down(&g);
+}
+
+/* blocks, a flush and a reset that come while restore() runs on another thread */
+static void t_held_beside(const char *uri, double rate)
+{
+    const struct timespec moment = { 0, 5000000 };
+    struct lv2_held_fixture *seen;
+    struct held_call load, reset;
+    struct midi_in mi;
+    struct rig g;
+    unsigned runs, connects;
+    float v;
+
+    if (held_up(&g, uri, rate, &seen) != 0)
+        return;
+    CHECK(held_start(&load, &g, seen, HELD_BOTH) == 0, "held %.0f: %s: a load is inside restore()", rate, uri);
+    runs = atomic_load(&seen->runs);
+    connects = atomic_load(&seen->connects);
+    midi_in_init(&mi);
+    mi_clap_note(&mi, CLAP_EVENT_NOTE_ON, 9, 0, 0, HELD_KEY + 4, 1.0);
+    mi_param(&mi, LV2_HELD_LEVEL, 0.25);
+    v = held_block(&g, &mi);
+    CHECK(v == 0.0f, "held %.0f: %s: a block that comes meanwhile is silent (%g)", rate, uri, v);
+    midi_in_init(&mi);
+    mi_clap_note(&mi, CLAP_EVENT_NOTE_OFF, 0, 0, 0, HELD_KEY, 0.0);
+    mi_param(&mi, LV2_HELD_GAIN, 0.9);
+    held_block(&g, &mi);
+    // an active plugin's flush is the audio thread's too
+    midi_in_init(&mi);
+    mi_param(&mi, LV2_HELD_GAIN, 0.8);
+    g_audio = 1;
+    g.params->flush(g.plugin, &mi.list, &OUT_EVENTS);
+    g_audio = 0;
+    CHECK(param(&g, LV2_HELD_GAIN) == (double)0.8f, "held %.0f: %s: a value flushed meanwhile reads as stated (%g)", rate, uri, param(&g, LV2_HELD_GAIN));
+    CHECK(atomic_load(&seen->runs) == runs && atomic_load(&seen->connects) == connects,
+          "held %.0f: %s: the plugin is not run and none of its ports is connected (%u, %u)", rate, uri, atomic_load(&seen->runs) - runs,
+          atomic_load(&seen->connects) - connects);
+    CHECK(held_release(&load, seen), "held %.0f: %s: the load ends well", rate, uri);
+    held_undisturbed(&g, seen, rate, "a load beside blocks", 1);
+    held_block(&g, NULL);
+    v = held_block(&g, NULL);
+    CHECK(near_to(v, 0.2f), "held %.0f: %s: the next block plays what the silent ones brought: the note on, the flushed 0.8 and the level's 0.25 (%g)",
+          rate, uri, v);
+    CHECK(param(&g, LV2_HELD_GAIN) == (double)0.8f, "held %.0f: %s: and the gain reads it (%g)", rate, uri, param(&g, LV2_HELD_GAIN));
+    midi_in_init(&mi);
+    mi_clap_note(&mi, CLAP_EVENT_NOTE_OFF, 0, 0, 0, HELD_KEY + 4, 0.0);
+    v = held_block(&g, &mi);
+    CHECK(v == 0.0f, "held %.0f: %s: the first note's off was brought too: with the second's nothing sounds (%g)", rate, uri, v);
+
+    // a value held out and then a load before any block: the load is the newer word
+    midi_in_init(&mi);
+    mi_clap_note(&mi, CLAP_EVENT_NOTE_ON, 0, 0, 0, HELD_KEY, 1.0);
+    held_block(&g, &mi);
+    CHECK(held_start(&load, &g, seen, HELD_BOTH) == 0, "held %.0f: %s: a second load is inside restore()", rate, uri);
+    midi_in_init(&mi);
+    mi_param(&mi, LV2_HELD_GAIN, 0.9);
+    held_block(&g, &mi);
+    CHECK(held_release(&load, seen) && preset_of(&g)->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, HELD_BOTH),
+          "held %.0f: %s: and a third follows it with no block between", rate, uri);
+    held_block(&g, NULL);
+    v = held_block(&g, NULL);
+    CHECK(v == 0.125f && param(&g, LV2_HELD_GAIN) == 0.25, "held %.0f: %s: a value the second held out does not outlive the third (%g, %g)", rate,
+          uri, v, param(&g, LV2_HELD_GAIN));
+    held_undisturbed(&g, seen, rate, "a load after a load", 3);
+
+    // the bypass-off's reset on the audio thread waits for the state, then does its own deactivate and activate
+    CHECK(held_start(&load, &g, seen, HELD_BOTH) == 0, "held %.0f: %s: a fourth load is inside restore()", rate, uri);
+    memset(&reset, 0, sizeof(reset));
+    reset.g = &g;
+    reset.audio = 1;
+    if (pthread_create(&reset.thread, NULL, held_calls, &reset) == 0)
+    {
+        nanosleep(&moment, NULL);
+        CHECK(!atomic_load(&reset.done), "held %.0f: %s: a reset waits for the state", rate, uri);
+        CHECK(held_release(&load, seen), "held %.0f: %s: the fourth load ends well", rate, uri);
+        pthread_join(reset.thread, NULL);
+        CHECK(atomic_load(&seen->beside) == 0 && atomic_load(&seen->activations) == 2,
+              "held %.0f: %s: the reset came after it, beside nothing (%u beside, %u activations)", rate, uri, atomic_load(&seen->beside),
+              atomic_load(&seen->activations));
+        CHECK(held_block(&g, NULL) == 0.0f, "held %.0f: %s: and a reset ends the note", rate, uri);
+    }
+    else
+        CHECK(0, "held %.0f: a second thread starts", rate);
+    rig_down(&g);
+}
+
+/* a load that comes while a block is inside run(): it waits for the block */
+static void t_held_waits(const char *uri, double rate)
+{
+    const struct timespec moment = { 0, 5000000 };
+    struct lv2_held_fixture *seen;
+    struct held_call load, block;
+    struct rig g;
+    unsigned runs;
+    int i;
+
+    if (held_up(&g, uri, rate, &seen) != 0)
+        return;
+    memset(&load, 0, sizeof(load));
+    memset(&block, 0, sizeof(block));
+    load.g = block.g = &g;
+    load.preset = HELD_BOTH;
+    block.audio = 2;
+    runs = atomic_load(&seen->runs);
+    atomic_store(&seen->hold_run, 1);
+    CHECK(pthread_create(&block.thread, NULL, held_calls, &block) == 0, "held %.0f: a thread runs a block", rate);
+    for (i = 0; i < HELD_WAIT_MS && atomic_load(&seen->runs) == runs; i++)
+        nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    CHECK(pthread_create(&load.thread, NULL, held_calls, &load) == 0, "held %.0f: a thread loads", rate);
+    nanosleep(&moment, NULL);
+    CHECK(!atomic_load(&load.done) && atomic_load(&seen->restores) == 0 && !atomic_load(&seen->restoring),
+          "held %.0f: %s: a load waits for the block under way", rate, uri);
+    atomic_store(&seen->hold_run, 0);
+    pthread_join(block.thread, NULL);
+    pthread_join(load.thread, NULL);
+    CHECK(block.ok && load.ok, "held %.0f: %s: both end well", rate, uri);
+    held_undisturbed(&g, seen, rate, "a load beside a block under way", 1);
+    CHECK(held_block(&g, NULL) == 0.125f, "held %.0f: %s: and the note goes on at the preset's values", rate, uri);
+    rig_down(&g);
+}
+
+/* the twin that lets its state come beside run(): the note goes on and the property reads what the state set */
+static void t_held_safe(double rate)
+{
+    struct lv2_held_fixture *seen;
+    struct rig g;
+    float v;
+
+    if (held_up(&g, LV2_HELD_FIXTURE_URI "#safe", rate, &seen) != 0)
+        return;
+    CHECK(preset_of(&g)->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, HELD_BOTH), "held %.0f: #safe: a preset loads", rate);
+    held_block(&g, NULL);
+    v = held_block(&g, NULL);
+    CHECK(v == 0.125f && g.host.restarts == 0 && atomic_load(&seen->activations) == 1, "held %.0f: #safe: the note goes on (%g)", rate, v);
+    CHECK(param(&g, LV2_HELD_LEVEL) == 0.5, "held %.0f: #safe: the property reads what the state set beside run() (%g)", rate,
+          param(&g, LV2_HELD_LEVEL));
+    rig_down(&g);
+}
+
+static void t_held(double rate)
+{
+    struct lv2_held_fixture *seen;
+    struct held_call load;
+    struct midi_in mi;
+    struct rig g;
+    static float in[2][BLOCK], out[2][BLOCK];
+    float *ins[2] = { in[0], in[1] }, *outs[2] = { out[0], out[1] };
+    float v;
+    uint32_t i;
+
+    t_held_loads(LV2_HELD_FIXTURE_URI, rate);
+    t_held_loads(LV2_HELD_FIXTURE_URI "#work", rate);
+    t_held_beside(LV2_HELD_FIXTURE_URI, rate);
+    t_held_beside(LV2_HELD_FIXTURE_URI "#work", rate);
+    t_held_waits(LV2_HELD_FIXTURE_URI, rate);
+    t_held_waits(LV2_HELD_FIXTURE_URI "#work", rate);
+    t_held_safe(rate);
+
+    // a worker that cannot start again after the state: the plugin does not run without it, and the one restart asked for
+    // brings it back with the state
+    if (held_up(&g, LV2_HELD_FIXTURE_URI "#work", rate, &seen) == 0)
+    {
+        g_refuse_threads = 1;
+        CHECK(preset_of(&g)->from_location(g.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, NULL, HELD_BOTH) && g.host.restarts == 1,
+              "held %.0f: a preset whose plugin's worker does not start again loads, and asks for one restart (%d)", rate, g.host.restarts);
+        g_refuse_threads = 0;
+        CHECK(held_block(&g, NULL) == 0.0f, "held %.0f: until then its blocks are silent", rate);
+        restart(&g, rate);
+        midi_in_init(&mi);
+        mi_clap_note(&mi, CLAP_EVENT_NOTE_ON, 0, 0, 0, HELD_KEY, 1.0);
+        held_block(&g, &mi);
+        v = held_block(&g, NULL);
+        CHECK(v == 0.125f && atomic_load(&seen->beside) == 0, "held %.0f: the restart brings it back with the preset (%g)", rate, v);
+        rig_down(&g);
+    }
+
+    // a plugin with no audio port: the audio passes by it while it takes the state too
+    if (rig_up(&g, g_held, LV2_HELD_FIXTURE_URI "#through", rate, BLOCK) == 0)
+    {
+        seen = loaded_symbol(g_held_so, "lv2_held_fixture");
+        for (i = 0; i < BLOCK; i++)
+            in[0][i] = (float)i / BLOCK, in[1][i] = -0.5f, out[0][i] = out[1][i] = 7.0f;
+        CHECK(seen && held_start(&load, &g, seen, HELD_BOTH) == 0, "held %.0f: the plugin without audio takes a state", rate);
+        CHECK(held_process(&g, NULL, ins, 2, outs, 2) == CLAP_PROCESS_CONTINUE, "held %.0f: a block comes meanwhile", rate);
+        CHECK(memcmp(in, out, sizeof(in)) == 0, "held %.0f: and the audio passes, bit for bit", rate);
+        CHECK(held_release(&load, seen) && atomic_load(&seen->beside) == 0, "held %.0f: beside nothing of the plugin", rate);
+        rig_down(&g);
+    }
+}
+
+/* the MPE declaration (docs/note-dialects.md, omx-clap#354): omxmidi:mpe on the MIDI input makes the note port list and
+ * prefer CLAP_NOTE_DIALECT_MIDI_MPE; on the output port, or absent, the port stays MIDI and CLAP, preferring MIDI. What
+ * the host then hands the plugin of a zone (raw, or folded onto its master channel) is tests/jack_mpe_e2e.sh's rows 7
+ * and 8, through omx-clap-host: this process runs the library unconfigured, where note inputs are refused */
+static void t_mpe(double rate)
+{
+    static const struct { const char *frag; uint32_t dialects, preferred; } cases[] =
+    {
+        { "", CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI },
+        { "#mpe", CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE | CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI_MPE },
+        { "#mpe-out", CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI },
+    };
+    uint32_t c;
+
+    for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+    {
+        char uri[128];
+        struct rig g;
+        const clap_plugin_note_ports_t *np;
+        clap_note_port_info_t info;
+
+        snprintf(uri, sizeof(uri), "%s%s", MIDI_URI, cases[c].frag);
+        if (rig_up(&g, g_midi, uri, rate, BLOCK) != 0)
+        {
+            CHECK(0, "mpe %.0f: %s instantiates", rate, uri);
+            continue;
+        }
+        np = g.plugin->get_extension(g.plugin, CLAP_EXT_NOTE_PORTS);
+        memset(&info, 0, sizeof(info));
+        CHECK(np && np->count(g.plugin, true) == 1 && np->get(g.plugin, 0, true, &info)
+                  && info.supported_dialects == cases[c].dialects && info.preferred_dialect == cases[c].preferred,
+              "mpe %.0f %s: the note input's dialects 0x%x preferring 0x%x (want 0x%x preferring 0x%x)", rate, uri,
+              info.supported_dialects, info.preferred_dialect, cases[c].dialects, cases[c].preferred);
+        memset(&info, 0, sizeof(info));
+        CHECK(np && np->get(g.plugin, 0, false, &info) && info.supported_dialects == CLAP_NOTE_DIALECT_MIDI,
+              "mpe %.0f %s: the note output speaks MIDI alone (0x%x)", rate, uri, info.supported_dialects);
+        rig_down(&g);
+    }
+}
+
 static void t_sidechain_core(double rate)
 {
     char why[OMX_CLAP_LV2_WHY_MAX] = "", cwhy[OMX_CLAP_WHY_MAX] = "";
@@ -4619,7 +5440,6 @@ static void t_core(double rate)
     runs = f->runs;
     core_run(in, big, NULL, MAXB + 1);
     CHECK(bits_equal(big, bx, MAXB + 1) && f->runs == runs && atomic_load(&in->stage.h.oversize_blocks) == 1, "core %.0f: a block past the bounce is passed through, not run, counted", rate);
-    omx_clap_host_unpublish(in, OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
     omx_clap_host_close(in);
 
     // the mono mirror: a 2x2 plugin on a mono lane sees the lane on both inputs, and only L comes back
@@ -4637,7 +5457,6 @@ static void t_core(double rate)
             want[i] = x[i] * PAD_GAIN;
         CHECK(f->saw_in_r0 == x[0], "core %.0f: the 2x2 plugin's R input carried the mono lane (%g vs %g)", rate, f->saw_in_r0, x[0]);
         CHECK(bits_equal(l, want, 64), "core %.0f: only the plugin's L comes back to the mono lane", rate);
-        omx_clap_host_unpublish(in, OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
         omx_clap_host_close(in);
     }
 
@@ -4676,7 +5495,6 @@ static void t_core(double rate)
             all &= bits_equal(l, x, 64);
         }
         CHECK(all && f->runs == runs, "core %.0f: faulted stays dry after the plugin recovers, and is never run again", rate);
-        omx_clap_host_unpublish(in, OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
         omx_clap_host_close(in);
     }
 
@@ -4695,7 +5513,6 @@ static void t_core(double rate)
         CHECK(all, "core %.0f: every +40 dB sample held at the +%.1f dBFS ceiling", rate, (double)OMX_HOSTED_STAGE_CLAMP_DBFS);
         CHECK(atomic_load(&in->stage.h.clamped_samples) == 128, "core %.0f: 128 clamped samples counted (%u)", rate, atomic_load(&in->stage.h.clamped_samples));
         CHECK(atomic_load(&in->stage.h.nonfinite_blocks) == 0 && atomic_load(&in->stage.h.fault) == OMX_HOSTED_FAULT_NONE, "core %.0f: a clamp is never a strike", rate);
-        omx_clap_host_unpublish(in, OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
         omx_clap_host_close(in);
     }
 
@@ -4841,12 +5658,10 @@ out:
         if (a[k])
         {
             a[k]->stage.plugin = w[k].own;
-            omx_clap_host_unpublish(a[k], OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
             omx_clap_host_close(a[k]);
         }
         if (b[k])
         {
-            omx_clap_host_unpublish(b[k], OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
             omx_clap_host_close(b[k]);
         }
     }
@@ -4926,12 +5741,10 @@ out:
     {
         if (a[k])
         {
-            omx_clap_host_unpublish(a[k], OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
             omx_clap_host_close(a[k]);
         }
         if (b[k])
         {
-            omx_clap_host_unpublish(b[k], OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
             omx_clap_host_close(b[k]);
         }
     }
@@ -5002,7 +5815,6 @@ static void chain_mono_free(struct omx_clap_chain *chain, struct omx_clap_instan
     for (uint32_t k = 0; k < n; k++)
         if (in[k])
         {
-            omx_clap_host_unpublish(in[k], OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
             omx_clap_host_close(in[k]);
         }
 }
@@ -5231,7 +6043,6 @@ static void t_warmup_block(double rate, uint32_t act, uint32_t n)
         tone(got + b * n, n, 0.5f, b * n);
         core_run(in, got + b * n, NULL, n);
     }
-    omx_clap_host_unpublish(in, OMX_HOSTED_STAGE_UNPUBLISH_POLL_US, OMX_HOSTED_STAGE_UNPUBLISH_TIMEOUT_US);
     omx_clap_host_close(in);
     omx_clap_lv2_entry_release(entry);
     CHECK(plain_lv2_run(FAKE_HOLD, rate, act, n, LIVE, want) == 0, "warm-up %.0f: the plain LV2 loop ran the sample-and-hold", rate);
@@ -5256,6 +6067,93 @@ static size_t first_wanted(void)
         if (g_rate_wanted[r])
             return r;
     return 0;
+}
+
+/* the sections LV2_CLAP_TEST_ONLY names, for the scripts that break one guard and need its red alone
+ * (tests/lv2_direct_sabotage.sh, lv2_restate_sabotage.sh, lv2_held_sabotage.sh, lv2_mpe_sabotage.sh and
+ * resource_hints_sabotage.sh). Each runs at every rate, or once when it takes none.
+ * INVARIANT: exactly one of at_rate and once is set, and main's whole run calls every one of them too */
+static const struct section
+{
+    const char *name;
+    void (*at_rate)(double rate);
+    void (*once)(void);
+} SECTIONS[] = {
+    { "direct", t_direct, NULL },
+    { "restate", t_restate, NULL },
+    { "held", t_held, NULL },
+    { "mpe", t_mpe, NULL },
+    { "hints", NULL, t_hints },
+};
+#define N_SECTIONS (sizeof(SECTIONS) / sizeof(SECTIONS[0]))
+
+/* the section of that name, or NULL when there is none.
+ * PRE: name is not NULL. POST: a section returned has that name and one of its two functions */
+static const struct section *section_named(const char *name)
+{
+    const struct section *found = NULL;
+    size_t i;
+
+    assert(name);
+    for (i = 0; i < N_SECTIONS && !found; i++)
+        if (strcmp(SECTIONS[i].name, name) == 0)
+            found = &SECTIONS[i];
+    assert(!found || (strcmp(found->name, name) == 0 && !found->at_rate != !found->once));
+    return found;
+}
+
+/* one section alone, at every rate: the process's exit status, 0 when it is green. A name that is no section's is red,
+ * never the whole run and never an empty pass, and so is a section that made no check.
+ * PRE: the library is configured and name is not NULL. POST: 0 is returned only when the section made a check and no check
+ * of this process failed */
+static int run_section(const char *name)
+{
+    const struct section *section = section_named(name);
+    const int checks_before = g_checks;
+    int made, status;
+    size_t r;
+
+    if (!section)
+    {
+        printf("FAIL LV2_CLAP_TEST_ONLY=%s: the sections it names are", name);
+        for (r = 0; r < N_SECTIONS; r++)
+            printf(" %s", SECTIONS[r].name);
+        printf("\n");
+        return 1;
+    }
+    for (r = 0; r < (section->at_rate ? N_RATES : 1); r++)
+    {
+        const int before = g_failures;
+
+        if (section->at_rate)
+        {
+            section->at_rate(RATES[r]);
+            printf("lv2 clap %s @ %.0f: %d failure(s)\n", name, RATES[r], g_failures - before);
+        }
+        else
+        {
+            section->once();
+            printf("lv2 clap %s: %d failure(s)\n", name, g_failures - before);
+        }
+    }
+    made = g_checks - checks_before;
+    CHECK(made > 0, "the section %s made a check (%d)", name, made);
+    CHECK(rt_allocs == 0, "no allocation inside process() or the CLAP body's run (%d)", rt_allocs);
+    status = g_failures == 0 ? 0 : 1;
+    printf("lv2 clap %s test %s\n", name, status == 0 ? "ok" : "FAILED");
+    assert(status != 0 || (made > 0 && g_failures == 0));
+    return status;
+}
+
+/* what the sabotage scripts trust: every section is found by its name, and a name that is none's finds nothing */
+static void t_sections(void)
+{
+    size_t i;
+
+    for (i = 0; i < N_SECTIONS; i++)
+        CHECK(section_named(SECTIONS[i].name) == &SECTIONS[i], "sections: %s is found by its name", SECTIONS[i].name);
+    CHECK(!section_named("") && !section_named("mp") && !section_named("mpe2") && !section_named("MPE"),
+          "sections: a name that is no section's finds none, a part or another case of one included");
 }
 
 int main(int argc, char **argv)
@@ -5326,6 +6224,12 @@ int main(int argc, char **argv)
     snprintf(dir, sizeof(dir), "%somx-event-fixture.lv2", build);
     abs_dir(dir, g_ev);
     snprintf(g_ev_so, sizeof(g_ev_so), "%somx-event-fixture.so", g_ev);
+    snprintf(dir, sizeof(dir), "%somx-restate-fixture.lv2", build);
+    abs_dir(dir, g_restate);
+    snprintf(g_restate_so, sizeof(g_restate_so), "%somx-restate-fixture.so", g_restate);
+    snprintf(dir, sizeof(dir), "%somx-held-fixture.lv2", build);
+    abs_dir(dir, g_held);
+    snprintf(g_held_so, sizeof(g_held_so), "%somx-held-fixture.so", g_held);
     snprintf(dir, sizeof(dir), "%somx-ll-midi-fixture.lv2", build);
     abs_dir(dir, g_ll);
     snprintf(g_ll_so, sizeof(g_ll_so), "%somx-ll-midi-fixture.so", g_ll);
@@ -5341,29 +6245,12 @@ int main(int argc, char **argv)
     in_child("make path with no root", make_path_no_root);
     in_child("make path with a relative root", make_path_relative_root);
     CHECK(omx_clap_lv2_configure(&config, why) == 0, "configure with omx_clap_lv2_provided, a hold of %u ms (%s)", HOLD_MS, why);
-    // LV2_CLAP_TEST_ONLY=direct: the no-copy adapter's checks alone, at every rate (tests/lv2_direct_sabotage.sh runs one
-    // per guard it breaks); any other value is refused rather than read as the whole run
+    // LV2_CLAP_TEST_ONLY=<section>: that one of SECTIONS alone, at every rate; any other value is refused (run_section)
     {
         const char *only = getenv("LV2_CLAP_TEST_ONLY");
 
         if (only && *only)
-        {
-            if (strcmp(only, "direct") != 0)
-            {
-                printf("FAIL LV2_CLAP_TEST_ONLY=%s: the one section it names is direct\n", only);
-                return 1;
-            }
-            for (r = 0; r < N_RATES; r++)
-            {
-                const int before = g_failures;
-
-                t_direct(RATES[r]);
-                printf("lv2 clap direct @ %.0f: %d failure(s)\n", RATES[r], g_failures - before);
-            }
-            CHECK(rt_allocs == 0, "no allocation inside process() or the CLAP body's run (%d)", rt_allocs);
-            printf("%s\n", g_failures == 0 ? "lv2 clap direct test ok" : "lv2 clap direct test FAILED");
-            return g_failures == 0 ? 0 : 1;
-        }
+            return run_section(only);
     }
     // LV2_CLAP_RATES=<rate>[,<rate>...]: these of RATES alone, a pull request's tier (one rate); unset, every rate. A
     // rate that is not one of RATES is refused rather than leave the run empty
@@ -5401,6 +6288,7 @@ int main(int argc, char **argv)
             for (r = 0; r < N_RATES; r++)
                 g_rate_wanted[r] = 1;
     }
+    t_sections();
     t_entry();
     t_refusals();
     t_midi_refusal();
@@ -5416,9 +6304,12 @@ int main(int argc, char **argv)
         t_fixture(RATES[r]);
         t_state(RATES[r]);
         t_preset(RATES[r]);
+        t_restate(RATES[r]);
+        t_held(RATES[r]);
         t_preset_list(RATES[r]);
         t_live(RATES[r]);
         t_patch(RATES[r]);
+        t_patch_urn(RATES[r]);
         t_patch_order(RATES[r]);
         t_instrument_ttl_default(RATES[r]);
         t_latency_hold(RATES[r]);
@@ -5427,6 +6318,8 @@ int main(int argc, char **argv)
         t_direct(RATES[r]);
         t_midi_patch(RATES[r]);
         t_midi_extra(RATES[r]);
+        t_note_port_symbol(RATES[r]);
+        t_mpe(RATES[r]);
         t_passthrough(RATES[r]);
         t_pad(RATES[r]);
         t_worker(RATES[r]);

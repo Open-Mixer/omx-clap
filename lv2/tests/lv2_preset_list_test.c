@@ -40,8 +40,42 @@ static int count(void *ctx, const char *plugin_uri, const char *preset_uri, cons
     return 0;
 }
 
+/* the URIs a walk or a listing gave, one line each */
+static int uri_joined(void *ctx, const char *plugin_uri, const char *preset_uri)
+{
+    char *all = ctx;
+    const size_t n = strlen(all);
+
+    snprintf(all + n, 4096u - n, "%s %s\n", plugin_uri, preset_uri);
+    return 0;
+}
+
+/* 1 when the two texts hold the same lines, each once, in any order */
+static int same_lines(const char *a, const char *b)
+{
+    const char *line, *end;
+    char one[1024];
+
+    if (strlen(a) != strlen(b))
+        return 0;
+    for (line = a; (end = strchr(line, '\n')); line = end + 1)
+    {
+        snprintf(one, sizeof(one), "%.*s\n", (int)(end - line), line);
+        if (!strstr(b, one))
+            return 0;
+    }
+    return 1;
+}
+
+static int listed_joined(void *ctx, const char *plugin_uri, const char *preset_uri, const char *label)
+{
+    (void)label;
+    return uri_joined(ctx, plugin_uri, preset_uri);
+}
+
 int main(int argc, char **argv)
 {
+    char by_listing[4096] = "", by_walk[4096] = "";
     char shim[PATH_MAX + 32], dir[PATH_MAX + 32], fixture[PATH_MAX], why[LV2_CORE_WHY_MAX] = "";
     struct lv2_core_config config = { lv2_core_provided, 1000u, 4096u, 0u, NULL, NULL };
     struct lv2_bundle *b;
@@ -76,6 +110,15 @@ int main(int argc, char **argv)
     listed = lv2_bundle_presets(b, count, &seen);
     CHECK(listed == 3 && seen == 3 && parsed() - first == 1,
           "a second listing lists the same three, the file parsed once again (%d)", parsed() - first);
+    // the walk by URI gives the same presets and reads no file: a host that wants one finds it by it. The order is lilv's
+    // own, by address, and differs between two listings too: each line of one is looked for in the other
+    lv2_bundle_presets(b, listed_joined, by_listing);
+    first = parsed();
+    listed = lv2_bundle_preset_uris(b, uri_joined, by_walk);
+    CHECK(listed == 3 && same_lines(by_listing, by_walk), "the walk by URI gives the listing's three presets (%d)", listed);
+    CHECK(parsed() == first, "and reads no file (%d)", parsed() - first);
+    CHECK(lv2_bundle_preset_uris(NULL, uri_joined, by_walk) == -1 && lv2_bundle_preset_uris(b, NULL, NULL) == -1,
+          "no bundle, or nothing to call: -1");
     lv2_bundle_unref(b);
     printf("%s\n", g_failures == 0 ? "lv2 preset list test ok" : "lv2 preset list test FAILED");
     return g_failures == 0 ? 0 : 1;

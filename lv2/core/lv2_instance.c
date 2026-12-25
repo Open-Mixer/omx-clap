@@ -91,11 +91,23 @@
 #include <lv2/time/time.h>
 #include <lv2/worker/worker.h>
 
+#include <omx-contract/check.h>
+
 #include <omx-clap/hosted_stage.h>
 #include <omx-clap/msgring.h>
 #include "lv2_core_internal.h"
 #include "lv2_ll_midi.h"
 #include <omx-clap/abi_guard.h>
+
+// the audio path's checks (OMXC_RT_PRE, OMXC_RT_POST) belong to the debug builds (make DEBUG=1, the sanitizer tests): the
+// header drops them under NDEBUG, which no build of this tree defines, and only the header sees it here
+#if defined(DEBUG) || defined(NDEBUG)
+#include <omx-contract/check.h>
+#else
+#define NDEBUG
+#include <omx-contract/check.h>
+#undef NDEBUG
+#endif
 
 // the event and uri-map extensions are deprecated upstream, and the plugins written to them (ll-plugins) are hosted as
 // they are: their types are used here without the deprecation warning
@@ -138,6 +150,11 @@ _Static_assert(EVENT_HEADER_BYTES % 8u == 0 && EVENT_HEADER_BYTES >= sizeof(LV2_
 #define PATCH_PROP_BYTES                24u
 #define PATCH_EVENT_BYTES               (16u + 8u + 2u * PATCH_PROP_BYTES)
 
+// what one patch:Put of all a plugin's values takes beside PATCH_PROP_BYTES a value, as eg-params answers a patch:Get: the
+// event's frame and atom header (16), the object's id and type (8), patch:subject and patch:sequenceNumber, and patch:body's
+// key, context and atom header (16) with its object's id and type (8)
+#define PATCH_PUT_BYTES                 (16u + 8u + 2u * PATCH_PROP_BYTES + 16u + 8u)
+
 // the smallest time:Position buffer: an object with every field is about 300 bytes, so one always fits
 #define TIME_MIN_BYTES                  512u
 
@@ -161,14 +178,15 @@ struct patch_urids
 };
 
 /* One text property's three values, LV2_CORE_TEXT_MAX bytes each: the write the next block carries (the main thread
- * fills it while pending_full is 0, the audio thread forges it and clears the flag), the host's last write (main thread
+ * fills it while pending_full is 0, the audio thread forges it and clears the flag, a load drops it), the host's last
+ * write since the last load (main thread
  * only), and the value the plugin last reported (the audio thread writes it under out_seq, odd while it writes). */
 struct text_slot
 {
     char *pending, *host, *out;
     uint32_t pending_len, host_len, out_len;
     int host_have;
-    _Atomic int pending_full;
+    _Atomic int pending_full;       // 0: empty, 1: a write waits, 2: the block that runs is reading it
     _Atomic int ask;                // 1: the next block asks the plugin for this property (a patch:Get naming it)
     _Atomic uint32_t out_seq;       // 0: the plugin never reported a value
 };
@@ -179,6 +197,8 @@ struct lv2_time_urids
     LV2_URID frame_time, position, frame, speed, bar, bar_beat, beat_unit, beats_per_bar, bpm;
 };
 
+/** One plugin of the host, from lv2_instance_new to lv2_instance_free.
+ * @invariant `waiting-load-has-its-state`: plugin is set, and a load that waits (state_dirty) holds its state (state_text). */
 struct lv2_instance
 {
     struct omx_abi_guard abi;           // every call into the plugin goes through it (abi_guard.h); abi.block counts runs
@@ -201,6 +221,18 @@ struct lv2_instance
     uint32_t at_aux_in[LV2_CORE_AUX_PORTS], at_aux_out[LV2_CORE_AUX_PORTS];    // the first block of each auxiliary port
     float *controls;                        // one per plugin->controls
     _Atomic uint32_t *shown;                // the same as bits, for a reader on another thread
+    // a value stated after a restore that equals what its port already holds (restate_set): one of each per control
+    float *ran;                             // the port as the handle's last run of a frame or more read it
+    uint8_t *stated;                        // 1: the next run is the one that takes the value, `want` on the port after it
+    float *want;
+    atomic_uchar *restate;                  // 1 from a restore until the first value stated after it
+    atomic_uchar *late;                     // 1: stated since the load no activate has applied, `want` applied after it
+    // [audio] the controls a held-out block brought (lv2_instance_control_hold), for the next block that is let in. The
+    // mark alone is shared: a load clears it. kept_any spares a block the walk
+    atomic_uchar *kept;
+    float *kept_value;
+    int kept_any;
+    int ran_known;                          // `ran` holds: 0 until the handle has run
     float latency_port;
     _Atomic uint32_t latency_frames;        // the latency port's last valid reading
 
@@ -270,12 +302,13 @@ struct lv2_instance
 
     // the state held for the next activate: LV2 Turtle, NULL for none; dirty until an activate has applied a load
     char *state_text;
-    int state_dirty;
+    _Atomic int state_dirty;
     // the folder the held state was loaded from (lv2_core_state_folder_set at the load), NULL for none: its relative
     // paths are resolved against it at every restore (state_features)
     char *state_folder;
     // the folder the map below abstracts against while a state call runs (state_features): its handle is the instance
     const char *map_folder;
+    int map_lost;               // a preset save could not copy a file of the instance into the bundle (main thread only)
     LV2_State_Map_Path folder_map;
     const LV2_Feature *folder_ptrs[LV2_FEATURE_SLOTS + 2];
     LV2_Feature folder_feature;
@@ -285,7 +318,7 @@ struct lv2_instance
     struct patch_urids urids;
     LV2_URID *patch_key;            // per patch parameter: the URID of its property
     float *patch_pending;           // the value a host write carries into the next block
-    uint8_t *patch_dirty;           // 1 when the next block carries patch_pending
+    atomic_uchar *patch_dirty;      // 1 when the next block carries patch_pending; a load clears it
     atomic_uchar *patch_known;      // 1 once the host wrote the value or the plugin reported it: only such a value goes
                                     // to a new handle. lv2:default says nothing of a new handle's state, the plugin's own.
     _Atomic uint32_t *patch_shown;  // per patch parameter, as bits: the host's value, or the last output's
@@ -308,16 +341,18 @@ struct lv2_instance
     char *dir, *saved_dir;
     int dir_made;
     pthread_mutex_t dir_lock;
-    // held across lv2_instance_activate only: two activates on two control threads take turns. A host whose first
+    // held across lv2_instance_activate, lv2_instance_reset and a state's settling: they take turns. A host whose first
     // process() races its activate() (the restart path's own thread, or a non-conformant caller) is kept off
     // in->handle, in->audio and the rings by run_ready and in_run below, never by a lock on the audio thread (#63)
     pthread_mutex_t activate_lock;
-    // the run path's half of activate's serialisation, a Dekker handshake on sequentially consistent atomics: activate
-    // clears run_ready, waits until in_run is 0, sets the instance up and publishes run_ready; run_begin sets in_run,
-    // and skips the block (run_skipped) when run_ready is clear. Each side stores before it loads the other's word,
-    // so activate never runs beside a block and a block never runs beside activate
+    // the run path's half of that serialisation, a Dekker handshake on sequentially consistent atomics: the control
+    // thread clears run_ready, waits until in_run is 0, does its work and publishes run_ready; a block sets in_run, and
+    // is held out when run_ready is clear. Each side stores before it loads the other's word, so neither ever runs
+    // beside the other. The block's side is lv2_instance_block_enter, around everything the block does with the plugin,
+    // or lv2_instance_run_begin on its own (run_skipped then)
     _Atomic int run_ready, in_run;
     int run_skipped;
+    int in_block;                   // [audio] between lv2_instance_block_enter and lv2_instance_block_leave
     LV2_State_Make_Path make_path;
     // state:mapPath and state:freePath: a path under the state root is abstracted relative to it, any other kept whole
     LV2_State_Map_Path map_path;
@@ -958,17 +993,40 @@ static void patch_value_bytes(enum lv2_patch_type type, float v, int64_t *i64, i
     }
 }
 
-/* Forge the block's input sequence: one patch:Set for every parameter written since the last block, at frame 0, in
+/** [audio] How long the block's patch sequence may get: its buffer, and on an input the MIDI shares no more than the room
+ * that block's messages left there (patch_splice_into_midi).
+ * PRE: atom_in is made; on a shared input the block's MIDI is appended.
+ * POST: at least the sequence's header, at most atom_cap. */
+static uint32_t patch_room(const struct lv2_instance *in)
+{
+    const LV2_Atom_Sequence *midi = (const LV2_Atom_Sequence *)in->midi[0];
+    uint32_t room = in->atom_cap, left;
+
+    OMXC_RT_PRE(in->atom_in != NULL && in->atom_cap >= SEQ_HEADER_BYTES);
+    if (in->plugin->patch_in_shared && midi)
+    {
+        left = in->midi_bytes - (uint32_t)sizeof(LV2_Atom) - midi->atom.size;
+        if (room - SEQ_HEADER_BYTES > left)
+            room = SEQ_HEADER_BYTES + left;
+    }
+    OMXC_RT_POST(room >= SEQ_HEADER_BYTES && room <= in->atom_cap);
+    return room;
+}
+
+/** Forge the block's input sequence: one patch:Set for every parameter written since the last block, at frame 0, in
  * parameter order. Each block rewrites the whole sequence, so an empty block is an empty sequence. An event that does
- * not fit is dropped and counted; the sequence never waits. */
+ * not fit, a number's or a text's, is the next block's; the sequence never waits.
+ * PRE: none (an instance with no patch input forges nothing).
+ * POST: the sequence, its header and every event whole, is within patch_room bytes. */
 static void patch_forge_inputs(struct lv2_instance *in)
 {
     const struct lv2_plugin *p = in->plugin;
     uint8_t *buf = in->atom_in;
-    uint32_t used = SEQ_HEADER_BYTES, j;
+    uint32_t used = SEQ_HEADER_BYTES, room, j;
 
     if (!buf)
         return;
+    room = patch_room(in);
     put32(buf, 0);
     put32(buf + 4, in->urids.sequence);
     put32(buf + 8, in->urids.time_frame);
@@ -982,7 +1040,7 @@ static void patch_forge_inputs(struct lv2_instance *in)
             const uint32_t size = (uint32_t)sizeof(LV2_Atom_Event) + tev->body.size;
             const uint32_t total = pad8(size);
 
-            if (used + total > in->atom_cap)
+            if (used + total > room)
                 break;
             memcpy(buf + used, tev, size);
             memset(buf + used + size, 0, total - size);
@@ -999,14 +1057,11 @@ static void patch_forge_inputs(struct lv2_instance *in)
         float f32 = 0.0f;
         uint32_t size = 0;
 
-        if (!in->patch_dirty[j])
+        if (!atomic_load_explicit(&in->patch_dirty[j], memory_order_acquire))
             continue;
-        in->patch_dirty[j] = 0;
-        if (used + PATCH_EVENT_BYTES > in->atom_cap)
-        {
-            atomic_fetch_add_explicit(&in->patch_dropped, 1u, memory_order_relaxed);
-            continue;
-        }
+        if (used + PATCH_EVENT_BYTES > room)
+            break;
+        atomic_store_explicit(&in->patch_dirty[j], 0, memory_order_relaxed);
         patch_value_bytes(pp->type, in->patch_pending[j], &i64, &i32, &f64, &f32, &size);
         put64(ev, 0);
         put32(ev + 8, 8u + 2u * PATCH_PROP_BYTES);
@@ -1026,13 +1081,18 @@ static void patch_forge_inputs(struct lv2_instance *in)
         struct text_slot *t = &in->texts[j];
         uint8_t *ev = buf + used, *v;
         uint32_t size, total;
+        int full = 1;
 
-        if (!atomic_load_explicit(&t->pending_full, memory_order_acquire))
+        if (atomic_load_explicit(&t->pending_full, memory_order_relaxed) != 1
+            || !atomic_compare_exchange_strong_explicit(&t->pending_full, &full, 2, memory_order_acquire, memory_order_relaxed))
             continue;
         size = t->pending_len + 1u;
         total = TEXT_EVENT_BYTES + pad8(size);
-        if (used + total > in->atom_cap)
+        if (used + total > room)
+        {
+            atomic_store_explicit(&t->pending_full, 1, memory_order_release);
             continue;
+        }
         put64(ev, 0);
         put32(ev + 8, total - 16u);
         put32(ev + 12, in->urids.object);
@@ -1055,7 +1115,7 @@ static void patch_forge_inputs(struct lv2_instance *in)
     {
         uint8_t *ev = buf + used;
 
-        if (!atomic_load_explicit(&in->texts[j].ask, memory_order_acquire) || used + 24u + PATCH_PROP_BYTES > in->atom_cap)
+        if (!atomic_load_explicit(&in->texts[j].ask, memory_order_acquire) || used + 24u + PATCH_PROP_BYTES > room)
             continue;
         put64(ev, 0);
         put32(ev + 8, 8u + PATCH_PROP_BYTES);
@@ -1068,7 +1128,7 @@ static void patch_forge_inputs(struct lv2_instance *in)
     }
     // a patch:Get after an activate, when a text property is readable: the plugin answers with its own values (a state it
     // restored, its defaults), which become what get_value reads (lv2-as-clap-adapter spec §9.3)
-    if (atomic_load_explicit(&in->text_get_pending, memory_order_acquire) && used + 24u <= in->atom_cap)
+    if (atomic_load_explicit(&in->text_get_pending, memory_order_acquire) && used + 24u <= room)
     {
         uint8_t *ev = buf + used;
 
@@ -1080,6 +1140,7 @@ static void patch_forge_inputs(struct lv2_instance *in)
         used += 24u;
         atomic_store_explicit(&in->text_get_pending, 0, memory_order_release);
     }
+    OMXC_RT_POST(used >= SEQ_HEADER_BYTES && used <= room);
     put32(buf, used - 8u);
 }
 
@@ -1294,17 +1355,30 @@ static void patch_read_outputs(struct lv2_instance *in)
 ************************************************************************************************************************
 */
 
-/* the size of each patch port's atom buffer: max(atom_buffer_bytes, rsz:minimumSize), room for one numeric event at least
- * (and a transport object before it when the input takes time:Position too), rounded up to 8 */
+/** The size of each patch port's atom buffer: the largest of the configured atom_buffer_bytes, the port's
+ * rsz:minimumSize and what one block can need: the sequence's header, an event for each numeric property (a new handle is
+ * told every value, a plugin may answer a patch:Get one by one) and one that holds them all (a patch:Put), one text event
+ * of LV2_CORE_TEXT_MAX bytes for a plugin with text properties, and a transport object when the input takes time:Position
+ * too. An output port says its size less the sequence's own atom header, and a plugin may take that for the whole
+ * buffer: 8 more. rsz:minimumSize is a minimum (resize-port: the smallest buffer the port works with), so a plugin that
+ * declares a smaller one is given the larger buffer too, and one that declares none (eg-params) is not held to a number's
+ * room.
+ * PRE: `p` is not NULL and its properties are read.
+ * POST: a multiple of 8, >= p->atom_min; a set of every numeric property fits, and a value of lv2_plugin_text_limit
+ * bytes and its NUL. */
 static uint32_t patch_cap(const struct lv2_plugin *p)
 {
     const struct lv2_core_config *config = lv2_core_config();
-    const uint32_t least = SEQ_HEADER_BYTES + PATCH_EVENT_BYTES + (p->patch_time ? TIME_MIN_BYTES : 0u);
+    const uint32_t least = SEQ_HEADER_BYTES + p->n_patches * PATCH_EVENT_BYTES + PATCH_PUT_BYTES + (uint32_t)sizeof(LV2_Atom)
+                           + (p->n_texts ? TEXT_EVENT_BYTES + LV2_CORE_TEXT_MAX : 0u) + (p->patch_time ? TIME_MIN_BYTES : 0u);
     uint32_t cap = config->atom_buffer_bytes > p->atom_min ? config->atom_buffer_bytes : p->atom_min;
 
+    OMXC_PRE(p->atom_min <= UINT32_MAX - 7u);
     if (cap < least)
         cap = least;
-    return (cap + 7u) & ~7u;
+    cap = (cap + 7u) & ~7u;
+    OMXC_POST(cap % 8u == 0 && cap >= p->atom_min && (cap - SEQ_HEADER_BYTES) / PATCH_EVENT_BYTES >= p->n_patches);
+    return cap;
 }
 
 /* The two atom buffers of the patch ports, patch_cap bytes each, zeroed. They are sized here, at instantiate, and never
@@ -1329,9 +1403,10 @@ static int patch_buffers(struct lv2_instance *in)
     return 1;
 }
 
-/* A shared input port: the patch events forged into the scratch (atom_in) go to the HEAD of the MIDI input sequence,
- * at frame 0 before every message the host appended, so the sequence stays in frame order. What does not fit is dropped
- * whole and counted. */
+/** A shared input port: the patch events forged into the scratch (atom_in) go to the HEAD of the MIDI input sequence,
+ * at frame 0 before every message the host appended, so the sequence stays in frame order.
+ * PRE: patch_forge_inputs forged them for this block, within the room its MIDI left.
+ * POST: the sequence holds both and is within midi_bytes. */
 static void patch_splice_into_midi(struct lv2_instance *in)
 {
     LV2_Atom_Sequence *seq = (LV2_Atom_Sequence *)in->midi[0];
@@ -1345,15 +1420,12 @@ static void patch_splice_into_midi(struct lv2_instance *in)
     have = seq->atom.size;
     if (events == 0)
         return;
-    if (have + events > capacity)
-    {
-        atomic_fetch_add_explicit(&in->patch_dropped, 1u, memory_order_relaxed);
-        return;
-    }
+    OMXC_RT_PRE(have + events <= capacity);
     body = (uint8_t *)&seq->body + sizeof(LV2_Atom_Sequence_Body);
     memmove(body + events, body, have - (uint32_t)sizeof(LV2_Atom_Sequence_Body));
     memcpy(body, in->atom_in + SEQ_HEADER_BYTES, events);
     seq->atom.size = have + events;
+    OMXC_RT_POST(seq->atom.size <= capacity);
 }
 
 /* options:options: the rate, and the block lengths as the instance's options report this activation's min and max (by
@@ -1647,24 +1719,37 @@ static int file_copy_new(const char *from, const char *to)
     return rc;
 }
 
-/* A save's copy of a file the plugin made in the instance's own directory (lilv's copy_dir rule, which a state:mapPath of
- * our own replaces): pre `real` is a real path; post the malloc'd path of a copy in the instance's copy directory holding
- * the same bytes (an identical one reused, else a new one at the first free name, `name`, `name.2`, ...), the state then
- * naming what the file held at the save; NULL for a file outside the instance's directory, or a copy that failed. */
-static char *scratch_copy(const struct lv2_instance *in, const char *real)
+/** The part of `real` under the instance's own directory, malloc'd.
+ * PRE: `real` is a real path, so absolute.
+ * POST: not empty; or NULL when the file is elsewhere, the instance has no directory or memory runs out. */
+static char *scratch_rest(const struct lv2_instance *in, const char *real)
 {
-    char dir[PATH_MAX], *rel, *cpath, *dst = NULL;
+    char dir[PATH_MAX];
+    const char *rest;
+    char *out;
+
+    OMXC_PRE(real[0] == '/');
+    rest = in->dir && realpath(in->dir, dir) ? rest_under(dir, real) : NULL;
+    out = rest ? strdup(rest) : NULL;
+    OMXC_POST(!out || out[0] != '\0');
+    return out;
+}
+
+/** A save's copy of a file the plugin made in the instance's own directory (lilv's copy_dir rule, which a state:mapPath of
+ * our own replaces), so the state names what the file held at the save.
+ * PRE: `real` is a real path, so absolute; `to` is the instance's copy directory or a preset's bundle, or NULL.
+ * POST: the malloc'd path of a copy under `to`, the directories between made, holding the same bytes (an identical one
+ * reused, else a new one at the first free name, `name`, `name.2`, ...); NULL for a file outside the instance's
+ * directory, a NULL `to`, or a copy that failed. */
+static char *scratch_copy(const struct lv2_instance *in, const char *real, const char *to)
+{
+    char *rel = to ? scratch_rest(in, real) : NULL, *cpath, *dst = NULL;
     unsigned v;
 
-    if (!in->dir || !in->saved_dir || !realpath(in->dir, dir))
+    OMXC_PRE(real[0] == '/');
+    if (!rel)
         return NULL;
-    rel = path_under(dir, real);
-    if (!rel || rel[0] == '/')
-    {
-        free(rel);
-        return NULL;
-    }
-    cpath = path_from(in->saved_dir, rel);
+    cpath = dirs_under(to, rel, 0) == MP_NONE ? path_from(to, rel) : NULL;
     free(rel);
     for (v = 1; cpath && !dst && v < 1000u; v++)
     {
@@ -1687,22 +1772,25 @@ static char *scratch_copy(const struct lv2_instance *in, const char *real)
     return dst;
 }
 
-/* a state's state:mapPath, its handle the instance (its map_folder the folder): a file the plugin made in its own
+/** A state's state:mapPath, its handle the instance (its map_folder the folder): a file the plugin made in its own
  * directory is copied out first, as lilv's map does; then a path under the folder is stored relative (portable with the
  * folder, owner 2026-12-04), one under a declared data root as the root's token (portable with the root, owner
- * 2026-12-10), any other kept whole */
+ * 2026-12-10), any other kept whole.
+ * PRE: `h` is an instance whose map_folder is the folder; `absolute` is the plugin's word, NULL included.
+ * POST: the malloc'd stored name, or NULL for a NULL `absolute` or no memory. */
 static char *folder_abstract_path(LV2_State_Map_Path_Handle h, const char *absolute)
 {
     const struct lv2_instance *in = h;
     char real[PATH_MAX];
     const int resolved = absolute && realpath(absolute, real) != NULL;
-    char *copy = resolved ? scratch_copy(in, real) : NULL;
+    char *copy = resolved ? scratch_copy(in, real, in->saved_dir) : NULL;
     const char *src = copy ? copy : absolute;
     // the folder first, as the plugin named the file and then (the plugin's own path may name the folder through a link
     // the folder's real path does not) as it resolves; then a declared data root the same two ways; else the path whole
     const char *rest = rest_under(in->map_folder, src);
     char *out;
 
+    OMXC_PRE(in->map_folder != NULL);
     if (!rest && !copy && resolved)
         rest = rest_under(in->map_folder, real);
     if (rest)
@@ -1712,6 +1800,7 @@ static char *folder_abstract_path(LV2_State_Map_Path_Handle h, const char *absol
     if (!rest && !out && src)
         out = strdup(src);
     free(copy);
+    OMXC_POST(absolute || !out);
     return out;
 }
 
@@ -1722,17 +1811,49 @@ static char *folder_absolute_path(LV2_State_Map_Path_Handle h, const char *abstr
     return path_from(in->map_folder, abstract);
 }
 
-/* the features a state call is handed: the instance's state features, and with a folder a state:mapPath of that folder
- * ahead of lilv's own, which lilv then does not add (it adds a map only to a list that has none) */
-static const LV2_Feature *const *state_features(struct lv2_instance *in, const char *folder)
+/** A saved preset's state:mapPath, its handle the instance and its map_folder the bundle. lilv's own cannot serve: it makes
+ * the bundle but no directory in it, so a file the plugin keeps in one is named and never copied.
+ * PRE: `h` is an instance whose map_folder is the bundle; `absolute` is the plugin's word, NULL included.
+ * POST: NULL for a NULL `absolute` or no memory; else malloc'd: a file of the instance's own directory is copied into
+ * the bundle and stored relative to it, as is one already in the bundle, so the bundle can be moved; any other path is
+ * stored whole, never as a token, since any LV2 host reads the preset. A file that could not be copied sets map_lost,
+ * and the save fails. */
+static char *bundle_abstract_path(LV2_State_Map_Path_Handle h, const char *absolute)
+{
+    struct lv2_instance *in = h;
+    char real[PATH_MAX], *copy = NULL, *own = NULL, *out;
+    const char *rest;
+
+    OMXC_PRE(in->map_folder != NULL);
+    if (absolute && realpath(absolute, real) && (own = scratch_rest(in, real)))
+    {
+        copy = scratch_copy(in, real, in->map_folder);
+        if (!copy)
+            in->map_lost = 1;
+    }
+    rest = rest_under(in->map_folder, copy ? copy : absolute);
+    out = rest ? strdup(rest) : absolute ? strdup(absolute) : NULL;
+    free(own);
+    free(copy);
+    OMXC_POST(absolute || !out);
+    return out;
+}
+
+/** The features a state call is handed: the instance's state features, and with a folder a state:mapPath of that folder
+ * (`abstract` its way in) ahead of lilv's own, which lilv then does not add (it adds a map only to a list that has none).
+ * PRE: `abstract` is not NULL; `folder`, when there is one, outlives the call the list is for.
+ * POST: a list that ends in NULL, the instance's own: with no folder (NULL or empty) its state features as they are. */
+static const LV2_Feature *const *mapped_features(struct lv2_instance *in, const char *folder,
+                                                 char *(*abstract)(LV2_State_Map_Path_Handle, const char *))
 {
     uint32_t k;
 
+    OMXC_PRE(abstract != NULL);
     if (!folder || !folder[0])
         return in->state_ptrs;
     in->map_folder = folder;
     in->folder_map.handle = (LV2_State_Map_Path_Handle)in;
-    in->folder_map.abstract_path = folder_abstract_path;
+    in->folder_map.abstract_path = abstract;
     in->folder_map.absolute_path = folder_absolute_path;
     in->folder_feature.URI = LV2_STATE__mapPath;
     in->folder_feature.data = &in->folder_map;
@@ -1740,7 +1861,21 @@ static const LV2_Feature *const *state_features(struct lv2_instance *in, const c
         in->folder_ptrs[k] = in->state_ptrs[k];
     in->folder_ptrs[k++] = &in->folder_feature;
     in->folder_ptrs[k] = NULL;
+    OMXC_POST(k > 0 && k < sizeof(in->folder_ptrs) / sizeof(in->folder_ptrs[0]));
     return in->folder_ptrs;
+}
+
+/** The features of a state saved into or loaded from `folder`.
+ * PRE: `in` is not NULL; `folder`, when there is one, outlives the call the list is for.
+ * POST: mapped_features' list, never NULL. */
+static const LV2_Feature *const *state_features(struct lv2_instance *in, const char *folder)
+{
+    const LV2_Feature *const *list;
+
+    OMXC_PRE(in != NULL);
+    list = mapped_features(in, folder, folder_abstract_path);
+    OMXC_POST(list != NULL);
+    return list;
 }
 
 /* state:freePath: a path the two above, or makePath, handed out */
@@ -1928,16 +2063,19 @@ static void inputs_hold(struct lv2_instance *in, uint32_t before)
     inputs_connect(in);
 }
 
-/* the MIDI, event, notify and atom buffers, each port's own, at the size its kind takes: -1 when one is not allocated */
+/** The MIDI, event, notify and atom buffers, each port's own, at the size its kind takes.
+ * PRE: `in` has its plugin, and no run is under way.
+ * POST: 0 with every buffer made, midi_bytes a multiple of 8; or -1 when one is not allocated. */
 static int buffers_make(struct lv2_instance *in)
 {
     const struct lv2_plugin *p = in->plugin;
     uint32_t k;
 
+    OMXC_PRE(p != NULL);
     in->midi_bytes = atom_bytes();
-    // a shared port carries the patch messages too: the MIDI buffers are at least the patch capacity
-    if ((p->patch_in_shared || p->patch_out_shared) && patch_cap(p) > in->midi_bytes)
-        in->midi_bytes = patch_cap(p);
+    // a shared port carries a block's patch messages and its MIDI: room for both, so neither drops the other
+    if (p->patch_in_shared || p->patch_out_shared)
+        in->midi_bytes += patch_cap(p);
     // the plain MIDI port's own rsz:minimumSize, rounded up to the alignment every buffer here keeps
     if (p->midi_min > in->midi_bytes)
         in->midi_bytes = (p->midi_min + 7u) & ~7u;
@@ -1986,6 +2124,7 @@ static int buffers_make(struct lv2_instance *in)
         return -1;
     for (k = 0; k < p->n_atom_in; k++)
         sequence_clear((LV2_Atom_Sequence *)(in->atom_in_seq + k * (size_t)in->atom_in_bytes), in->urid_sequence);
+    OMXC_POST(in->midi_bytes % 8u == 0);
     return 0;
 }
 
@@ -2101,7 +2240,9 @@ static void scale_to(struct lv2_instance *in, double rate)
     in->scale_rate = rate;
 }
 
-/* instantiate, connect every port, restore the default state: -1 with nothing left instantiated */
+/** Instantiate, connect every port, restore the default state.
+ * PRE: the instance has no handle; `max_frames` > 0.
+ * POST: 0 with a handle at `rate` for blocks of up to `max_frames`; or -1 with `why` and nothing left instantiated. */
 static int instance_make(struct lv2_instance *in, double rate, uint32_t min_frames, uint32_t max_frames, char why[LV2_CORE_WHY_MAX])
 {
     const struct lv2_plugin *p = in->plugin;
@@ -2109,6 +2250,7 @@ static int instance_make(struct lv2_instance *in, double rate, uint32_t min_fram
     float *audio;
     uint32_t k;
 
+    OMXC_PRE(!in->handle && max_frames > 0);
     audio = calloc((in->blocks ? in->blocks : 1u) * (size_t)max_frames, sizeof(*audio));
     if (!audio)
         goto refuse;
@@ -2157,7 +2299,7 @@ static int instance_make(struct lv2_instance *in, double rate, uint32_t min_fram
     // and every text the host wrote. A value nobody has set stays the plugin's: a TTL's lv2:default need not be its state
     // (a generated TTL can say 0 for every parameter, the volume among them), and sending it would mute the plugin.
     for (k = 0; k < p->n_patches; k++)
-        in->patch_dirty[k] = atomic_load_explicit(&in->patch_known[k], memory_order_relaxed);
+        atomic_store_explicit(&in->patch_dirty[k], atomic_load_explicit(&in->patch_known[k], memory_order_relaxed), memory_order_relaxed);
     for (k = 0; k < p->n_texts; k++)
     {
         struct text_slot *t = &in->texts[k];
@@ -2174,12 +2316,14 @@ static int instance_make(struct lv2_instance *in, double rate, uint32_t min_fram
             atomic_store_explicit(&in->text_get_pending, 1, memory_order_release);
             break;
         }
+    OMXC_POST(in->handle != NULL);
     return 0;
 drop:
     omx_abi_g(&in->abi, "cleanup", (const void *)d->cleanup, OMX_ABI_A(in->handle), 0, 0, 0, 0, 0);
     in->handle = NULL;
     in->worker = NULL;
 refuse:
+    OMXC_POST(!in->handle);
     lv2_why_set(why, LV2_CODE_NO_REALISATION);
     return -1;
 }
@@ -2226,6 +2370,13 @@ struct lv2_instance *lv2_instance_new(const struct lv2_plugin *p)
     in->bound = calloc(p->n_ports ? p->n_ports : 1u, sizeof(*in->bound));
     in->controls = calloc(n, sizeof(*in->controls));
     in->shown = calloc(n, sizeof(*in->shown));
+    in->ran = calloc(n, sizeof(*in->ran));
+    in->stated = calloc(n, sizeof(*in->stated));
+    in->want = calloc(n, sizeof(*in->want));
+    in->restate = calloc(n, sizeof(*in->restate));
+    in->late = calloc(n, sizeof(*in->late));
+    in->kept = calloc(n, sizeof(*in->kept));
+    in->kept_value = calloc(n, sizeof(*in->kept_value));
     if (inst_on(in, F_WORKER))
     {
         in->ring_mem = malloc(2u * (size_t)config->worker_ring_bytes);
@@ -2241,7 +2392,9 @@ struct lv2_instance *lv2_instance_new(const struct lv2_plugin *p)
     in->texts = calloc(p->n_texts ? p->n_texts : 1u, sizeof(*in->texts));
     in->text_key = calloc(p->n_texts ? p->n_texts : 1u, sizeof(*in->text_key));
     in->text_mem = calloc(p->n_texts ? 3u * (size_t)p->n_texts : 1u, LV2_CORE_TEXT_MAX);
-    if (!in->controls || !in->shown || (inst_on(in, F_WORKER) && !in->ring_mem) || !in->patch_key
+    if (!in->controls || !in->shown || !in->ran || !in->stated || !in->want || !in->restate || !in->late
+        || !in->kept || !in->kept_value
+        || (inst_on(in, F_WORKER) && !in->ring_mem) || !in->patch_key
         || !in->patch_pending || !in->patch_dirty || !in->patch_known || !in->patch_shown || !in->patch_out_flag || !in->patch_out_value
         || !in->texts || !in->text_key || !in->text_mem)
     {
@@ -2334,21 +2487,175 @@ struct lv2_instance *lv2_instance_new(const struct lv2_plugin *p)
                 break;
         } while (k < UINT32_MAX);
     }
+    OMXC_POST(in->plugin == p && !in->handle && !in->lv2_active);
     return in;
 }
 
-/* the held state into the live handle, and the values it sets into the instance's controls and their shown copies: 0, or -1 */
+/*
+ * A value stated after a restore. A plugin may take a control port only in a run() where it differs from what its last
+ * run() read there (the JUCE wrapper, so TAL NoiseMaker), and a restore changes its sound behind that comparison: a value
+ * equal to the port's is then never taken, and the state's sound stays under a parameter that reads something else. LV2
+ * has no call that says "take it again", so the port moves instead: the first value stated for each control after a
+ * restore, when it equals what the last run() read, is put beside itself for one run() (beside_of) and is on the port
+ * exactly from the next. A value that moves its port by itself is written as it is, and so is every value stated later.
+ */
+
+/** [audio] The value next to `value` control k reads the same: past both a float's equality and a comparison within FLT_EPSILON,
+ * and a millionth of the range at most where the range is not that small. A switch stays on its side of zero (on is
+ * above it), a step truncates and rounds to itself, a continuous value stays inside its range.
+ * PRE: k < plugin->n_controls.
+ * POST: for a finite `value`, a value other than it. */
+static float beside_of(const struct lv2_instance *in, uint32_t k, float value)
+{
+    const uint32_t props = in->plugin->controls[k].props;
+    float min, max, def, step = 0x1p-22f, to;
+    int up;
+
+    OMXC_RT_PRE(k < in->plugin->n_controls);
+    lv2_instance_control_range(in, k, &min, &max, &def);
+    if (props & LV2_PROP_TOGGLED)
+        up = value > 0.0f;
+    else if (props & (LV2_PROP_INTEGER | LV2_PROP_ENUMERATION))
+        up = value >= 0.0f;
+    else
+    {
+        const float span = max - min;
+
+        up = value < max;
+        if (span > 0.0f)
+        {
+            step = fmaxf(step, span * 0x1p-20f);
+            step = fminf(step, span * 0.25f);
+        }
+    }
+    to = up ? value + step : value - step;
+    if (to == value)
+        to = nextafterf(value, up ? INFINITY : -INFINITY);
+    OMXC_RT_POST(!isfinite(value) || to != value);
+    return to;
+}
+
+/** [audio] A value for control k, an input that is no trigger: beside itself where its port would not move.
+ * PRE: k < plugin->n_controls.
+ * POST: `value` is held for the port at the run's end, and a finite one moves the port from what the last run read. */
+static void restate_set(struct lv2_instance *in, uint32_t k, float value)
+{
+    float port;
+
+    OMXC_RT_PRE(k < in->plugin->n_controls);
+    in->stated[k] = 1;
+    in->want[k] = value;
+    port = !in->ran_known || value == in->ran[k] ? beside_of(in, k, value) : value;
+    in->controls[k] = port;
+    // the value written, not the port read back: a restore beside run() may write the port meanwhile
+    OMXC_RT_POST(!isfinite(value) || !in->ran_known || port != in->ran[k]);
+}
+
+/** A restore was just applied: the first value stated for each control from here reaches the plugin whatever it equals. A
+ * trigger is not marked: it is back at its default after its block, and that write asks nothing of the plugin.
+ * PRE: in != NULL.
+ * POST: every such input was marked; a value stated beside this may have taken its mark already. */
+static void restate_mark(struct lv2_instance *in)
+{
+    uint32_t k;
+
+    OMXC_PRE(in != NULL);
+    for (k = 0; k < in->plugin->n_controls; k++)
+        if (in->plugin->controls[k].kind == LV2_CONTROL_INPUT && !(in->plugin->controls[k].props & LV2_PROP_TRIGGER))
+            atomic_store_explicit(&in->restate[k], 1, memory_order_release);
+    OMXC_POST(k == in->plugin->n_controls);
+}
+
+/** A load is the newer word: no value stated before it is applied after it.
+ * PRE: in != NULL.
+ * POST: every control was cleared; a value stated beside this may be held again already. */
+static void late_forget(struct lv2_instance *in)
+{
+    uint32_t k;
+
+    OMXC_PRE(in != NULL);
+    for (k = 0; k < in->plugin->n_controls; k++)
+    {
+        atomic_store_explicit(&in->late[k], 0, memory_order_relaxed);
+        atomic_store_explicit(&in->kept[k], 0, memory_order_relaxed);
+    }
+    OMXC_POST(k == in->plugin->n_controls);
+}
+
+/** The held state into the live handle, and the values it sets into the instance's controls and their shown copies, then
+ * each value stated since the load that this applies. No block runs meanwhile.
+ * PRE: the instance has a handle and holds a state.
+ * POST: 0 with the state applied and no load waiting; or -1, the plugin or its text refused. */
 static int state_apply(struct lv2_instance *in)
 {
     uint32_t k;
 
+    OMXC_PRE(in->handle && in->state_text);
     if (lv2_plugin_state_restore(&in->abi, in->plugin, in->handle, in->controls, in->state_text,
                                  state_features(in, in->state_folder), &in->map) != 0)
         return -1;
     for (k = 0; k < in->plugin->n_controls; k++)
         atomic_store_explicit(&in->shown[k], float_bits(in->controls[k]), memory_order_relaxed);
     in->state_dirty = 0;
+    memset(in->stated, 0, in->plugin->n_controls * sizeof(*in->stated));
+    restate_mark(in);
+    for (k = 0; k < in->plugin->n_controls; k++)
+        if (atomic_exchange_explicit(&in->late[k], 0, memory_order_relaxed))
+            lv2_instance_control_set(in, k, in->want[k]);
+    OMXC_POST(!in->state_dirty);
     return 0;
+}
+
+/** The next block asks the plugin what its properties hold now, with one patch:Get: a state just restored moved them.
+ * PRE: the instance has a handle.
+ * POST: the question waits for the next block, when the plugin has a patch input and a property that can be read back. */
+static void patch_ask_all(struct lv2_instance *in)
+{
+    const struct lv2_plugin *p = in->plugin;
+    uint32_t k;
+
+    OMXC_PRE(in->handle != NULL);
+    for (k = 0; k < p->n_texts && !p->texts[k].readable; k++)
+        ;
+    if (in->atom_in && (p->n_patches || k < p->n_texts))
+        atomic_store_explicit(&in->text_get_pending, 1, memory_order_release);
+    OMXC_POST(p->n_patches || p->n_texts || !atomic_load_explicit(&in->text_get_pending, memory_order_relaxed));
+}
+
+/** [main] The state a load holds, into the running instance: blocks are held out and the worker is stopped while
+ * restore() runs, for LV2 lets no other function of the instance run beside it, and then both go on. The plugin is
+ * neither deactivated nor activated, so what sounds goes on sounding.
+ * PRE: the instance is LV2-active and holds a state no activate has applied.
+ * POST: 0 with the state applied and blocks let in again; or -1, the instance waits for an activate to apply it. */
+static int state_settle(struct lv2_instance *in)
+{
+    int rc;
+
+    OMXC_PRE(in->lv2_active && in->handle && in->state_dirty && in->state_text);
+    pthread_mutex_lock(&in->activate_lock);
+    // no block starts from here, and one already running is waited for: a control thread, never the audio one
+    atomic_store(&in->run_ready, 0);
+    while (atomic_load(&in->in_run))
+        sched_yield();
+    // what the plugin asked its worker before the state is answered before the state, so no late answer undoes it
+    worker_stop(in);
+    worker_drain(in);
+    g_in_restore = in;
+    rc = state_apply(in);
+    g_in_restore = NULL;
+    if (rc == 0)
+        patch_ask_all(in);
+    // an instance whose worker cannot start is not left active with nothing to answer its requests
+    if (worker_start(in) != 0)
+    {
+        lv2_instance_deactivate(in);
+        rc = -1;
+    }
+    else
+        atomic_store(&in->run_ready, 1);
+    OMXC_POST(rc != 0 || (!in->state_dirty && in->lv2_active));
+    pthread_mutex_unlock(&in->activate_lock);
+    return rc;
 }
 
 /** Activate (lv2_core.h): instantiate when the rate or the longest block changed, LV2 activate, start the worker.
@@ -2366,8 +2673,8 @@ int lv2_instance_activate(struct lv2_instance *in, double rate, uint32_t min_fra
         lv2_why_set(why, LV2_CODE_NO_REALISATION);
         return -1;
     }
-    // held for the whole call, and by lv2_instance_run_begin/run_end across every block: a host whose first run()
-    // reaches another thread before this returns waits here instead of racing in->handle, in->audio or the rings
+    // held for the whole call: another activate, a reset or a state's settling takes its turn. A block that comes
+    // meanwhile takes no lock: run_ready holds it out
     pthread_mutex_lock(&in->activate_lock);
     // no block may start from here, and one already running is waited for: a control thread, never the audio one
     atomic_store(&in->run_ready, 0);
@@ -2405,7 +2712,10 @@ int lv2_instance_activate(struct lv2_instance *in, double rate, uint32_t min_fra
     spares_release(in);
     created = rc == 0 && in->handle == NULL;
     if (rc == 0 && created)
+    {
+        in->ran_known = 0;
         scale_to(in, rate);
+    }
     if (rc == 0 && created && instance_make(in, rate, min_frames, max_frames, why) != 0)
         rc = -1;
     // the held state after the default state, before LV2 activate: on a new handle, and on one a load has changed since
@@ -2434,6 +2744,7 @@ int lv2_instance_activate(struct lv2_instance *in, double rate, uint32_t min_fra
         // what activate set up is the run path's from here: a failed activate leaves every block skipped
         atomic_store(&in->run_ready, 1);
     }
+    OMXC_POST(rc == 0 ? in->handle && in->lv2_active : !in->lv2_active);
     pthread_mutex_unlock(&in->activate_lock);
     return rc;
 }
@@ -2461,17 +2772,24 @@ void lv2_instance_deactivate(struct lv2_instance *in)
 }
 
 /** The re-engage after a steady bypass (lv2_core.h): worker stopped and drained, LV2 deactivate, rings emptied, activate.
- * PRE: none (a NULL or inactive instance answers 0, untouched).
+ * PRE: a NULL or inactive instance answers 0, untouched; otherwise no block is under way on the caller's thread.
  * POST: 0 with the instance LV2-active again, its worker running, its rings empty and no input set held (#351); or -1,
  * the worker could not start, and the instance LV2-deactivated. */
 int lv2_instance_reset(struct lv2_instance *in)
 {
     const struct lv2_core_config *config = lv2_core_config();
     const LV2_Descriptor *d;
+    int rc = 0;
 
     if (!in || !in->lv2_active)
         return 0;
+    OMXC_PRE(!in->in_block);
     d = in->plugin->desc;
+    // the caller holds the audio role, so no block runs; a state settling on the main thread is waited for
+    pthread_mutex_lock(&in->activate_lock);
+    atomic_store(&in->run_ready, 0);
+    while (atomic_load(&in->in_run))
+        sched_yield();
     // deactivate and activate are LV2 instantiation-class calls: no work() may run beside them, so the worker is
     // stopped and joined first, then the queue is drained (nothing that returned SUCCESS is dropped); the rings start
     // empty, as at activate
@@ -2492,9 +2810,13 @@ int lv2_instance_reset(struct lv2_instance *in)
     if (worker_start(in) != 0)
     {
         lv2_instance_deactivate(in);
-        return -1;
+        rc = -1;
     }
-    return 0;
+    else
+        atomic_store(&in->run_ready, 1);
+    OMXC_POST(rc != 0 || in->lv2_active);
+    pthread_mutex_unlock(&in->activate_lock);
+    return rc;
 }
 
 void lv2_instance_free(struct lv2_instance *in)
@@ -2502,6 +2824,7 @@ void lv2_instance_free(struct lv2_instance *in)
     if (!in)
         return;
     instance_drop(in);
+    OMXC_POST(!in->handle && !in->lv2_active);
     // the instance's directory goes with it; what a save copied out of it stays
     if (in->dir && in->dir_made)
     {
@@ -2515,6 +2838,13 @@ void lv2_instance_free(struct lv2_instance *in)
     free(in->audio);
     free(in->controls);
     free(in->shown);
+    free(in->ran);
+    free(in->stated);
+    free(in->want);
+    free(in->restate);
+    free(in->late);
+    free(in->kept);
+    free(in->kept_value);
     if (in->wake_made)
         sem_destroy(&in->wake);
     free(in->ring_mem);
@@ -2542,6 +2872,9 @@ void lv2_instance_free(struct lv2_instance *in)
     free(in);
 }
 
+/** The preset `uri` as lv2_instance_state_take takes a state (lv2_core.h).
+ * PRE: none (a NULL `in` or `uri` is refused with -1; a NULL `why` is not written).
+ * POST: 0, 1 or -1 as lv2_instance_state_take answers; -1 with `why` hosting.preset.not-found for no such preset. */
 int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[LV2_CORE_WHY_MAX])
 {
     char *text;
@@ -2558,17 +2891,49 @@ int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[
         lv2_why_set(why, LV2_CODE_PRESET_NOT_FOUND);
         return -1;
     }
-    rc = lv2_instance_state_load(in, text, why);
+    rc = lv2_instance_state_take(in, text, why);
     free(text);
+    OMXC_POST(rc >= -1 && rc <= 1);
     return rc;
 }
 
 char *lv2_instance_state_save(struct lv2_instance *in)
 {
+    const char *held;
+    float *values;
+    char *text;
+    uint32_t k;
+
     if (!in || !in->handle)
         return NULL;
-    return lv2_plugin_state_text(&in->abi, in->plugin, in->handle, in->controls, state_features(in, g_state_folder),
+    held = in->state_text;
+    // the values as stated: a port may hold the one beside its own for a run (restate_set)
+    values = malloc((in->plugin->n_controls ? in->plugin->n_controls : 1u) * sizeof(*values));
+    if (!values)
+        return NULL;
+    for (k = 0; k < in->plugin->n_controls; k++)
+        values[k] = lv2_instance_control_get(in, k);
+    text = lv2_plugin_state_text(&in->abi, in->plugin, in->handle, values, state_features(in, g_state_folder),
                                  &in->map, &in->unmap, in->dir, in->saved_dir);
+    free(values);
+    OMXC_POST(in->state_text == held);
+    return text;
+}
+
+int lv2_instance_preset_save(struct lv2_instance *in, const char *dir, const char *file, const char *label)
+{
+    int rc;
+
+    if (!in || !in->handle || !dir || dir[0] != '/')
+        return -1;
+    in->map_lost = 0;
+    rc = lv2_plugin_preset_save(&in->abi, in->plugin, in->handle, in->controls,
+                                mapped_features(in, dir, bundle_abstract_path), &in->map, &in->unmap, dir, file, label);
+    // a preset that names a file the bundle does not hold is no preset
+    if (in->map_lost)
+        rc = -1;
+    OMXC_POST(rc == 0 || rc == -1);
+    return rc;
 }
 
 /* a state holds the plugin's values: no value set before it goes to the handle it is applied to */
@@ -2578,6 +2943,33 @@ static void patch_forget_known(struct lv2_instance *in)
 
     for (j = 0; j < in->plugin->n_patches; j++)
         atomic_store_explicit(&in->patch_known[j], 0, memory_order_relaxed);
+}
+
+/** [main] No property value set before a load goes to the plugin after it: what waits for a block is dropped, and a text the
+ * host set is not told to a later handle over the state that handle is given. A block copying a text out is waited for.
+ * PRE: in != NULL.
+ * POST: every numeric property and every text was passed; one set beside this may wait again already. */
+static void patch_forget_waiting(struct lv2_instance *in)
+{
+    uint32_t j, k;
+
+    OMXC_PRE(in != NULL);
+    for (j = 0; j < in->plugin->n_patches; j++)
+        atomic_store_explicit(&in->patch_dirty[j], 0, memory_order_relaxed);
+    for (k = 0; k < in->plugin->n_texts; k++)
+    {
+        struct text_slot *t = &in->texts[k];
+        int full = 1;
+
+        while (!atomic_compare_exchange_weak_explicit(&t->pending_full, &full, 0, memory_order_acquire, memory_order_acquire) && full)
+        {
+            if (full == 2)
+                sched_yield();
+            full = 1;
+        }
+        t->host_have = 0;
+    }
+    OMXC_POST(j == in->plugin->n_patches && k == in->plugin->n_texts);
 }
 
 /* the folder named now held with the state just held: its relative paths resolve against it at every later restore */
@@ -2599,6 +2991,7 @@ int lv2_instance_state_restore_live(struct lv2_instance *in, const char *text, c
         lv2_why_set(why, LV2_CODE_STATE_UNREADABLE);
         return -1;
     }
+    patch_forget_waiting(in);
     // restore() beside run(), as the plugin declared it may be; it finishes through the worker its features carry
     g_in_restore = in;
     rc = lv2_plugin_state_restore(&in->abi, in->plugin, in->handle, in->controls, text, state_features(in, g_state_folder),
@@ -2612,13 +3005,17 @@ int lv2_instance_state_restore_live(struct lv2_instance *in, const char *text, c
     }
     for (k = 0; k < in->plugin->n_controls; k++)
         atomic_store_explicit(&in->shown[k], float_bits(in->controls[k]), memory_order_relaxed);
+    late_forget(in);
+    restate_mark(in);
     patch_forget_known(in);
     // the state stays held, applied already: a later instantiation (a new rate) applies it again, from the same folder
     free(in->state_text);
     in->state_text = copy;
     state_folder_hold(in);
     in->state_dirty = 0;
+    patch_ask_all(in);
     lv2_why_set(why, "");
+    OMXC_POST(in->state_text == copy && !in->state_dirty);
     return 0;
 }
 
@@ -2642,13 +3039,35 @@ int lv2_instance_state_load(struct lv2_instance *in, const char *text, char why[
         lv2_why_set(why, LV2_CODE_STATE_UNREADABLE);
         return -1;
     }
+    patch_forget_waiting(in);
     patch_forget_known(in);
     free(in->state_text);
     in->state_text = copy;
     state_folder_hold(in);
+    late_forget(in);
     in->state_dirty = 1;
     lv2_why_set(why, "");
+    OMXC_POST(in->state_text == copy && in->state_dirty);
     return 0;
+}
+
+/** A state for the plugin, in the least disturbing way it allows (lv2_core.h).
+ * PRE: none (a NULL `in` or `text` is refused with -1; a NULL `why` is not written).
+ * POST: 0 with the state applied to a running instance, or held for the activate of one that does not run; 1 with it held
+ * for an activate a running instance now needs; -1 with `why`, the held state unchanged. */
+int lv2_instance_state_take(struct lv2_instance *in, const char *text, char why[LV2_CORE_WHY_MAX])
+{
+    int rc, waits;
+
+    if (lv2_instance_state_restore_live(in, text, why) == 0)
+        return 0;
+    if (lv2_instance_state_load(in, text, why) != 0)
+        return -1;
+    rc = in->lv2_active && state_settle(in) != 0 ? 1 : 0;
+    waits = in->state_dirty;
+    OMXC_INVARIANT(in->plugin && (!waits || in->state_text));
+    OMXC_POST(rc == 1 || !in->lv2_active || !in->state_dirty);
+    return rc;
 }
 
 int lv2_instance_direct(const struct lv2_instance *in)
@@ -2702,10 +3121,39 @@ float *lv2_instance_cv_out(struct lv2_instance *in, uint32_t k)
 
 void lv2_instance_control_set(struct lv2_instance *in, uint32_t k, float value)
 {
+    OMXC_RT_PRE(in != NULL);
     if (k >= in->plugin->n_controls || in->plugin->controls[k].kind != LV2_CONTROL_INPUT)
         return;
-    in->controls[k] = value;
     atomic_store_explicit(&in->shown[k], float_bits(value), memory_order_relaxed);
+    if (in->plugin->controls[k].props & LV2_PROP_TRIGGER)
+        in->controls[k] = value;
+    else if (in->state_dirty)
+    {
+        // a load waits for its activate: the plugin runs on in its old state with this value, and takes it again after
+        in->controls[k] = in->want[k] = value;
+        atomic_store_explicit(&in->late[k], 1, memory_order_relaxed);
+    }
+    else if (atomic_exchange_explicit(&in->restate[k], 0, memory_order_acquire) || in->stated[k])
+        restate_set(in, k, value);
+    else
+        in->controls[k] = value;
+    // on the audio thread's own fields: a restore beside run() may write the port and its shown copy meanwhile
+    OMXC_RT_POST(!in->stated[k] || float_bits(in->want[k]) == float_bits(value));
+}
+
+/** [audio] A value a held-out block brought (lv2_core.h): nothing a restore touches is touched here but the shown copy.
+ * PRE: in != NULL, and the block under way is held out, or a flush came where lv2_instance_block_enter answered 0.
+ * POST: an input control's value waits for the next block that is let in; any other k is a no-op. */
+void lv2_instance_control_hold(struct lv2_instance *in, uint32_t k, float value)
+{
+    OMXC_RT_PRE(in != NULL && !in->in_block);
+    if (k >= in->plugin->n_controls || in->plugin->controls[k].kind != LV2_CONTROL_INPUT)
+        return;
+    atomic_store_explicit(&in->shown[k], float_bits(value), memory_order_relaxed);
+    in->kept_value[k] = value;
+    atomic_store_explicit(&in->kept[k], 1, memory_order_relaxed);
+    in->kept_any = 1;
+    OMXC_RT_POST(float_bits(in->kept_value[k]) == float_bits(value));
 }
 
 void lv2_instance_control_range(const struct lv2_instance *in, uint32_t k, float *min, float *max, float *def)
@@ -2732,12 +3180,16 @@ float lv2_instance_control_get(const struct lv2_instance *in, uint32_t k)
     return bits_float(atomic_load_explicit(&in->shown[k], memory_order_relaxed));
 }
 
+/** Property `j` is `value` from the next block on (lv2_core.h).
+ * PRE: in != NULL; no block runs beside this but the one that calls it.
+ * POST: none (a `j` out of range is not taken). */
 void lv2_instance_patch_write(struct lv2_instance *in, uint32_t j, float value)
 {
+    OMXC_RT_PRE(in != NULL);
     if (j >= in->plugin->n_patches)
         return;
     in->patch_pending[j] = value;
-    in->patch_dirty[j] = 1;
+    atomic_store_explicit(&in->patch_dirty[j], 1, memory_order_release);
     atomic_store_explicit(&in->patch_known[j], 1, memory_order_relaxed);
     atomic_store_explicit(&in->patch_shown[j], float_bits(value), memory_order_relaxed);
 }
@@ -2826,15 +3278,57 @@ void lv2_instance_time(struct lv2_instance *in, const struct lv2_time *t)
     }
 }
 
-void lv2_instance_run_begin(struct lv2_instance *in)
+/** [audio] A block, or a flush, wants the plugin (lv2_core.h). No lock on the audio thread (#63): the block says it runs,
+ * then reads whether it may; the control thread waits for in_run to clear.
+ * PRE: in != NULL, and no block is under way.
+ * POST: 1 with the plugin the caller's until lv2_instance_block_leave, every value held-out blocks brought stated; or 0,
+ * and the caller calls nothing of the plugin. */
+int lv2_instance_block_enter(struct lv2_instance *in)
 {
-    const struct lv2_plugin *p = in->plugin;
     uint32_t k;
 
-    // no lock on the audio thread (#63): the block says it runs, then reads whether the instance is set up; during an
-    // activate on another thread it is skipped whole, run_end included, and activate waits for in_run to clear
+    OMXC_RT_PRE(in != NULL && !in->in_block);
     atomic_store(&in->in_run, 1);
     if (!atomic_load(&in->run_ready))
+    {
+        atomic_store(&in->in_run, 0);
+        return 0;
+    }
+    in->in_block = 1;
+    for (k = 0; in->kept_any && k < in->plugin->n_controls; k++)
+        if (atomic_exchange_explicit(&in->kept[k], 0, memory_order_relaxed))
+            lv2_instance_control_set(in, k, in->kept_value[k]);
+    in->kept_any = 0;
+    OMXC_RT_POST(in->in_block && atomic_load(&in->in_run));
+    return 1;
+}
+
+/** [audio] The block is done with the plugin (lv2_core.h).
+ * PRE: lv2_instance_block_enter answered 1 and this is the first leave since.
+ * POST: a control thread that waits has the instance; the caller calls nothing of the plugin until it enters again. */
+void lv2_instance_block_leave(struct lv2_instance *in)
+{
+    OMXC_RT_PRE(in != NULL && in->in_block && atomic_load(&in->in_run));
+    in->in_block = 0;
+    OMXC_RT_POST(!in->in_block);
+    // last: from here an activate or a state waiting on in_run has the instance
+    atomic_store(&in->in_run, 0);
+}
+
+/** [audio] The block's first half (lv2_core.h): the worker's answers, then every buffer offered as LV2 states it.
+ * PRE: in != NULL, the audio role.
+ * POST: the plugin may run; or run_skipped, the block outside lv2_instance_block_enter came beside an activate or a
+ * state's settling and is skipped whole, run_end included. */
+void lv2_instance_run_begin(struct lv2_instance *in)
+{
+    const struct lv2_plugin *p;
+    uint32_t k;
+
+    OMXC_RT_PRE(in != NULL);
+    p = in->plugin;
+    if (!in->in_block)
+        atomic_store(&in->in_run, 1);
+    if (!in->in_block && !atomic_load(&in->run_ready))
     {
         in->run_skipped = 1;
         atomic_store(&in->in_run, 0);
@@ -2860,12 +3354,14 @@ void lv2_instance_run_begin(struct lv2_instance *in)
     // an input the adapter sends nothing to is an empty sequence at every block, whatever the plugin left in it
     for (k = 0; k < p->n_atom_in; k++)
         sequence_clear((LV2_Atom_Sequence *)(in->atom_in_seq + k * (size_t)in->atom_in_bytes), in->urid_sequence);
+    OMXC_RT_POST(!in->run_skipped && atomic_load(&in->in_run));
 }
 
 /** [audio] The block's second half (lv2_core.h): patch inputs forged, run, end_run, the outputs read.
  * PRE: none (a NULL `in`, or a block lv2_instance_run_begin skipped, is a no-op).
  * POST: the plugin ran `n` frames; when that run pushed worker requests, the inputs it read are held until the worker
- * has serviced them and the next block's inputs are written elsewhere (#351); in_run is clear. */
+ * has serviced them and the next block's inputs are written elsewhere (#351); a run that had frames is what the next stated value is
+ * compared with; in_run is clear, or lv2_instance_block_leave clears it. */
 void lv2_instance_run_end(struct lv2_instance *in, uint32_t n)
 {
     const struct lv2_plugin *p;
@@ -2911,7 +3407,22 @@ void lv2_instance_run_end(struct lv2_instance *in, uint32_t n)
     for (k = 0; k < p->n_controls; k++)
         if (p->controls[k].kind == LV2_CONTROL_OUTPUT)
             atomic_store_explicit(&in->shown[k], float_bits(in->controls[k]), memory_order_relaxed);
-    atomic_store(&in->in_run, 0);
+    // a run of no frames may have read no port: only one that had frames took what they hold
+    if (n > 0)
+    {
+        for (k = 0; k < p->n_controls; k++)
+        {
+            in->ran[k] = in->controls[k];
+            if (in->stated[k])
+                in->controls[k] = in->want[k];
+            in->stated[k] = 0;
+        }
+        in->ran_known = 1;
+    }
+    // before the store: from there an activate waiting on in_run has the instance
+    OMXC_RT_POST(atomic_load(&in->in_run) && (n == 0 || in->ran_known));
+    if (!in->in_block)
+        atomic_store(&in->in_run, 0);
 }
 
 void lv2_instance_run(struct lv2_instance *in, uint32_t n)
@@ -3156,7 +3667,7 @@ refused:
 
 uint32_t lv2_plugin_text_limit(const struct lv2_plugin *p)
 {
-    uint32_t cap, room;
+    uint32_t cap, room, limit;
 
     if (!p || p->patch_in < 0)
         return 0;
@@ -3165,7 +3676,9 @@ uint32_t lv2_plugin_text_limit(const struct lv2_plugin *p)
     room = cap > SEQ_HEADER_BYTES + TEXT_EVENT_BYTES ? cap - SEQ_HEADER_BYTES - TEXT_EVENT_BYTES : 0;
     if (room > LV2_CORE_TEXT_MAX)
         room = LV2_CORE_TEXT_MAX;
-    return room ? room - 1u : 0;
+    limit = room ? room - 1u : 0;
+    OMXC_POST(!p->n_texts || limit == LV2_CORE_TEXT_MAX - 1u);
+    return limit;
 }
 
 int lv2_instance_text_set(struct lv2_instance *in, uint32_t j, const char *value, char why[LV2_CORE_WHY_MAX])

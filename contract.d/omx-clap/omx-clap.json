@@ -4,7 +4,7 @@
   "x-omx-contract": "0.23",
   "info": {
     "title": "The omx-clap words of omx-clap-host",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "x-owner": "omx-clap",
     "x-stability": "experimental"
   },
@@ -29,6 +29,54 @@
         "x-docs": {
           "hold": "the CPU idle hold, off for none, else its latency in microseconds",
           "microseconds": "a latency in microseconds, or - when it cannot be read"
+        }
+      },
+      "OMX_CLAP_HOST_EXTENSIONS": {
+        "description": "The host extensions libomx-clap's host object offers a hosted plugin, in the order it answers them (offered), and the ones omx-clap-host turns on beyond them on request (configured: struct omx_clap_host_config's preset_load, track_info and remote_controls), each by the id a plugin asks for. include/omx-clap/host_extensions.h is rendered from offered (tools/host-extensions.py); a qualifier judging which extensions a plugin may ask for reads this item, never a list of its own (CSD-07). omx_clap_host_offer_gui adds clap.gui, the caller's own object, to neither.",
+        "x-since": "0.2.0",
+        "x-kind": "sheet",
+        "x-value": {
+          "offered": [
+            "clap.log",
+            "clap.thread-check",
+            "clap.latency",
+            "clap.params",
+            "clap.audio-ports",
+            "clap.state",
+            "clap.note-ports",
+            "clap.note-name",
+            "clap.voice-info",
+            "clap.event-registry",
+            "clap.timer-support",
+            "clap.posix-fd-support",
+            "clap.thread-pool",
+            "clap.tail",
+            "clap.surround/4",
+            "clap.ambisonic/3",
+            "clap.audio-ports-config"
+          ],
+          "configured": [
+            "clap.preset-load/2",
+            "clap.track-info/1",
+            "clap.remote-controls/2"
+          ]
+        },
+        "x-docs": {
+          "offered": "what every hosted plugin is offered",
+          "configured": "what omx-clap-host offers too when its configuration turns it on (configure_core)"
+        }
+      },
+      "OMX_CLAP_PATH_ROOTS": {
+        "description": "The data roots whoever starts omx-clap-host declares to the LV2 adapter (lv2-as-clap-adapter spec 6.5): the environment variable that carries them, one <name>=<absolute directory> a line, and how many roots it reads at most; a longer list is refused whole, said once. A Zynthian and plugin-hostd's workers set the variable by this name. src/path_roots.h is rendered from it (tools/host-extensions.py).",
+        "x-since": "0.2.0",
+        "x-kind": "sheet",
+        "x-value": {
+          "env": "OMX_CLAP_PATH_ROOTS",
+          "max": 64
+        },
+        "x-docs": {
+          "env": "the variable's name",
+          "max": "the most roots one list declares"
         }
       }
     }

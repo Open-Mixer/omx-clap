@@ -117,3 +117,43 @@ fx:drive
         a atom:AtomPort , lv2:OutputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
         lv2:index 3 ; lv2:symbol "notify" ; lv2:name "Notify"
     ] .
+
+# the URN twin, OB-Xf's shape: its parameters are URNs with no lv2:symbol, so a host names each by the symbol lilv
+# derives from the URI (zz_omx_patch_fixture_Cutoff). One atom input for notes and patch messages, one atom output the
+# plugin reports its own values on; it keeps its values in its state.
+<urn:zz-omx.patch-fixture:Cutoff>
+    a lv2:Parameter ;
+    rdfs:range atom:Float ;
+    rdfs:label "Cutoff" ;
+    lv2:minimum 0.0 ;
+    lv2:maximum 1.0 ;
+    lv2:default 0.5 .
+
+<urn:zz-omx.patch-fixture:Voices>
+    a lv2:Parameter ;
+    rdfs:range atom:Int ;
+    rdfs:label "Voices" ;
+    lv2:minimum 1 ;
+    lv2:maximum 8 ;
+    lv2:default 4 ;
+    lv2:scalePoint [ rdfs:label "Mono" ; rdf:value 1 ] , [ rdfs:label "Eight" ; rdf:value 8 ] .
+
+<urn:openmixer:test:patch-fixture#urn>
+    a lv2:Plugin , lv2:InstrumentPlugin ;
+    doap:name "openmixer patch fixture (URN twin)" ;
+    lv2:requiredFeature urid:map ;
+    lv2:extensionData state:interface ;
+    patch:writable <urn:zz-omx.patch-fixture:Cutoff> , <urn:zz-omx.patch-fixture:Voices> ;
+    patch:readable <urn:zz-omx.patch-fixture:Cutoff> , <urn:zz-omx.patch-fixture:Voices> ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a atom:AtomPort , lv2:InputPort ; atom:bufferType atom:Sequence ;
+        atom:supports midi:MidiEvent , patch:Message ; lv2:designation lv2:control ;
+        lv2:index 2 ; lv2:symbol "in_events" ; lv2:name "In"
+    ] , [
+        a atom:AtomPort , lv2:OutputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
+        lv2:designation lv2:control ; lv2:index 3 ; lv2:symbol "notify" ; lv2:name "Notify"
+    ] .

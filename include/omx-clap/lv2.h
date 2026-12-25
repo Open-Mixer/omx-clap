@@ -78,11 +78,34 @@ extern const char *const omx_clap_lv2_provided[];
  * set when lilv cannot be loaded or the bundle cannot be read. The entry's factory lists the
  * bundle's plugins, each with descriptor id = its LV2 URI. */
 const clap_plugin_entry_t *omx_clap_lv2_entry(const char *bundle_path, char why[OMX_CLAP_LV2_WHY_MAX]);
+/** [main-thread] omx_clap_lv2_entry for a host that loads one plugin of the bundle: only `uri` is described, for the
+ * others' names and classes are read from their own files (Calf: 47 plugins, a file each). It is the same entry with the
+ * same reference count: its factory lists what was asked of it so far, the whole bundle once omx_clap_lv2_entry was.
+ * PRE: `uri` is not NULL.
+ * POST: the entry, its factory listing `uri`, to be released as omx_clap_lv2_entry's; or NULL with `why` empty when the
+ * bundle has no such plugin, and with a code when omx_clap_lv2_entry would refuse. */
+const clap_plugin_entry_t *omx_clap_lv2_entry_of_plugin(const char *bundle_path, const char *uri, char why[OMX_CLAP_LV2_WHY_MAX]);
 void omx_clap_lv2_entry_release(const clap_plugin_entry_t *entry);
+/* one preset of a bundle by its URI, for the plugin it applies to: return nonzero to stop the walk */
+typedef int (*omx_clap_lv2_preset_uri_fn)(void *ctx, const char *plugin_uri, const char *preset_uri);
+/** [main-thread] The URIs of the presets the entry's preset-discovery factory lists, each the load key clap.preset-load
+ * takes, without their labels: what a host that holds a preset's URI asks, to load that one. The listing reads every
+ * preset's file for its label (Dexed: 1097 files); this reads none.
+ * PRE: none (an `entry` that is not one omx_clap_lv2_entry holds, or no `fn`, answers -1).
+ * POST: `fn` was called once per preset, in no promised order, until it returned nonzero; the count walked, or -1. */
+int omx_clap_lv2_entry_preset_uris(const clap_plugin_entry_t *entry, omx_clap_lv2_preset_uri_fn fn, void *ctx);
 /* [main-thread] A bundle of data for a plugin (its presets in a bundle of their own) loaded into the adapter's world and
  * kept: the presets it holds list and load as the plugin's own bundle's do. 0, or -1 when the adapter is not configured,
  * lilv cannot be loaded or memory runs out. */
 int omx_clap_lv2_load_data(const char *bundle_path);
+/** [main-thread] The state of `plugin` (one this adapter created) saved as a standard LV2 preset: the file `file` of the
+ * bundle `bundle_dir`, labelled `label`, and the bundle's manifest.ttl naming it. The directory's parent exists; the
+ * bundle is made when it does not.
+ * PRE: none (a plugin of another maker, a `bundle_dir` not absolute, a `file` that is empty or holds a '/' and an empty
+ * `label` are refused).
+ * POST: 0 and any LV2 host reads the preset from the bundle; or -1, for a plugin with no state to read yet or a bundle
+ * that cannot be written. The adapter's world is unchanged: omx_clap_lv2_load_data makes the preset known to it. */
+int omx_clap_lv2_preset_save(const clap_plugin_t *plugin, const char *bundle_dir, const char *file, const char *label);
 
 /* [main-thread] The directory a state save of `plugin` (one this adapter created) copies the files its state names to,
  * <state_root>/lv2-<pid>-<n>.saved: its length, and as much of it as `size` holds, NUL-terminated, in `buf`; 0 and ""
@@ -131,8 +154,8 @@ typedef struct omx_clap_lv2_text_info {
   const char *uri;              /* the property's URI, as omx_clap_lv2_patch_text_set names it */
   const char *name;             /* rdfs:label, else the URI */
   int is_path;                  /* 1: atom:Path, 0: atom:String */
-  uint32_t max_bytes;           /* the longest value, without its NUL: 4095, or less when the patch port's buffer is
-                                 * smaller (the configured atom_buffer_bytes or the port's rsz:minimumSize, less 80) */
+  uint32_t max_bytes;           /* the longest value, without its NUL: 4095, whatever rsz:minimumSize the patch port
+                                 * declares and whatever atom_buffer_bytes is configured */
 } omx_clap_lv2_text_info_t;
 
 /* [main-thread] The text properties of a plugin this adapter created, in the order of their URIs: their count, and the one
@@ -162,7 +185,7 @@ bool omx_clap_lv2_patch_text_ask(const clap_plugin_t *plugin, const char *uri, u
  * odd while a report is being copied, and 0 for a property it does not list. */
 uint32_t omx_clap_lv2_patch_text_reports(const clap_plugin_t *plugin, const char *uri);
 
-/* [main-thread] Why the resource hints the plugin's TTL states (omx-contract's RESOURCE_HINTS as omxres properties) were
+/* [main-thread] Why the resource hints the plugin's TTL states (plugin-hostd-protocol's RESOURCE_HINTS as omxres properties) were
  * refused, for a plugin this adapter created: "" when they were read or it states none, and the plugin then offers them
  * through org.openmixer.resource-hints.draft/0 when it states any; a hosting.resource-hints.* code when one hint is not
  * in its unit (wrong-unit: a flag that is not an xsd:boolean, a size, a count or a time that is not an integer) or past
@@ -201,9 +224,13 @@ const char *omx_clap_lv2_last_refusal(void);
  * until the calling thread's next create_plugin, init or activate of a plugin the adapter makes. */
 const char *omx_clap_lv2_last_refusal_detail(void);
 
-/* [main-thread] The lv2:symbol of the control port that is the parameter `id` (its port index) of a plugin this adapter
- * created; NULL for an id that is no control port's (a patch parameter, the latency port, an audio port) or for a
- * plugin the adapter did not create. */
+/* [main-thread] The symbol a host names the parameter `id` of a plugin this adapter created by: the lv2:symbol of the
+ * control port that is the parameter (its port index), or the symbol of the numeric patch:writable property that is
+ * the parameter (its lv2:symbol, else the one lilv_world_get_symbol derives from its URI, as jalv and Zynthian name it;
+ * none when a control port or an earlier property has that symbol, lv2-as-clap-adapter §9.1).
+ * PRE: none.
+ * POST: the symbol, owned by the adapter and alive with the plugin; NULL for an id that is no such parameter's (the
+ * latency port, an audio port) or for a plugin the adapter did not create. */
 const char *omx_clap_lv2_param_symbol(const clap_plugin_t *plugin, clap_id id);
 
 /* the bytes of a port symbol omx_clap_lv2_port_symbol answers, its NUL included */
@@ -217,6 +244,18 @@ const char *omx_clap_lv2_param_symbol(const clap_plugin_t *plugin, clap_id id);
  * nor midi_out; NULL too for a pass-through plugin (its main pair is the host's placement), a channel or a port past
  * the plugin's, and a plugin the adapter did not create. The text is the plugin's, good until it is destroyed. */
 const char *omx_clap_lv2_port_symbol(const clap_plugin_t *plugin, bool is_input, clap_id port, uint32_t channel);
+
+/** @brief [main-thread] The lv2:symbol of the LV2 port that is the note port (clap.note-ports) of a side of a plugin this
+ * adapter created: its MIDI input or its MIDI output, the first of them when it has more. It is what jalv and mod-host
+ * name that port, so a host that names its own port by it shows the name the plugin's users know.
+ * PRE: none.
+ * POST: letters, digits and underscores, shorter than OMX_CLAP_LV2_PORT_SYMBOL_SIZE, that meet no other port's name:
+ * no audio or CV port of the plugin and not its other note port has that symbol, and it is neither a name a host counts
+ * its audio ports by (in_<n>, out_<n>, aux_in_<n>_<n>, aux_out_<n>_<n>) nor the other side's usual name (midi_out for an
+ * input, midi_in for an output). NULL when the symbol is not such a one, for a side with no note port, and for a plugin
+ * the adapter did not create: the host then uses a name of its own, midi_in and midi_out as omx-clap-host does. The text
+ * is the plugin's, good until it is destroyed. */
+const char *omx_clap_lv2_note_port_symbol(const clap_plugin_t *plugin, bool is_input);
 
 #ifdef __cplusplus
 }

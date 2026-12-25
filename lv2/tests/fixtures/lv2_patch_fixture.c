@@ -389,6 +389,163 @@ static const LV2_Descriptor synth_descriptor = {
     FX_URI "#synth", synth_instantiate, synth_connect_port, NULL, synth_run, NULL, synth_cleanup, synth_extension_data,
 };
 
+/* the URN twin (OB-Xf's shape): its properties are URNs with no lv2:symbol (<urn:zz-omx.patch-fixture:Cutoff>), so a
+ * host names each by the symbol lilv derives, zz_omx_patch_fixture_Cutoff. Its values live in the plugin: a cutoff
+ * above 0.75 is kept as 0.75, and after every block that received a set the plugin writes a patch:Set of each value it
+ * holds, so what a host reads back is the plugin's. The audio is the input times the cutoff; the state holds both. */
+#define URN_PREFIX "urn:zz-omx.patch-fixture:"
+#define URN_CUTOFF_MAX 0.75f
+struct ufx
+{
+    const float *in;
+    float *out;
+    const LV2_Atom_Sequence *events;
+    LV2_Atom_Sequence *notify;
+    LV2_Atom_Forge forge;
+    LV2_URID object, blank, set, put, property, value, urid, float_t, int_t, cutoff, voices;
+    float cutoff_value;
+    int32_t voices_value;
+};
+static LV2_Handle urn_instantiate(const LV2_Descriptor *d, double rate, const char *path, const LV2_Feature *const *features)
+{
+    struct ufx *f = calloc(1, sizeof(*f));
+    LV2_URID_Map *map = NULL;
+    uint32_t i;
+
+    (void)d; (void)rate; (void)path;
+    if (!f)
+        return NULL;
+    for (i = 0; features && features[i]; i++)
+        if (strcmp(features[i]->URI, LV2_URID__map) == 0)
+            map = features[i]->data;
+    if (!map)
+    {
+        free(f);
+        return NULL;
+    }
+    lv2_atom_forge_init(&f->forge, map);
+    f->object = map->map(map->handle, LV2_ATOM__Object);
+    f->blank = map->map(map->handle, LV2_ATOM__Blank);
+    f->set = map->map(map->handle, LV2_PATCH__Set);
+    f->put = map->map(map->handle, LV2_PATCH__Put);
+    f->property = map->map(map->handle, LV2_PATCH__property);
+    f->value = map->map(map->handle, LV2_PATCH__value);
+    f->urid = map->map(map->handle, LV2_ATOM__URID);
+    f->float_t = map->map(map->handle, LV2_ATOM__Float);
+    f->int_t = map->map(map->handle, LV2_ATOM__Int);
+    f->cutoff = map->map(map->handle, URN_PREFIX "Cutoff");
+    f->voices = map->map(map->handle, URN_PREFIX "Voices");
+    f->cutoff_value = 0.5f;
+    f->voices_value = 4;
+    return f;
+}
+static void urn_connect_port(LV2_Handle h, uint32_t port, void *data)
+{
+    struct ufx *f = h;
+
+    if (port == 0) f->in = data; else if (port == 1) f->out = data; else if (port == 2) f->events = data;
+    else if (port == 3) f->notify = data;
+}
+/* one patch:Set of `key` on the notify port, its value `v` as a float or an int */
+static void urn_report(struct ufx *f, LV2_URID key, int is_int, float v, int32_t n)
+{
+    LV2_Atom_Forge_Frame obj;
+
+    lv2_atom_forge_frame_time(&f->forge, 0);
+    lv2_atom_forge_object(&f->forge, &obj, 0, f->set);
+    lv2_atom_forge_key(&f->forge, f->property);
+    lv2_atom_forge_urid(&f->forge, key);
+    lv2_atom_forge_key(&f->forge, f->value);
+    if (is_int)
+        lv2_atom_forge_int(&f->forge, n);
+    else
+        lv2_atom_forge_float(&f->forge, v);
+    lv2_atom_forge_pop(&f->forge, &obj);
+}
+static void urn_run(LV2_Handle h, uint32_t n)
+{
+    struct ufx *f = h;
+    LV2_Atom_Forge_Frame seq;
+    int got = 0;
+    uint32_t i;
+
+    if (f->events)
+        LV2_ATOM_SEQUENCE_FOREACH(f->events, ev)
+        {
+            const LV2_Atom_Object *obj = (const LV2_Atom_Object *)&ev->body;
+            const LV2_Atom *prop = NULL, *val = NULL;
+            LV2_URID key;
+
+            if ((ev->body.type != f->object && ev->body.type != f->blank) || obj->body.otype != f->set)
+                continue;
+            lv2_atom_object_get(obj, f->property, &prop, f->value, &val, 0);
+            if (!prop || !val || prop->type != f->urid)
+                continue;
+            key = ((const LV2_Atom_URID *)prop)->body;
+            if (key == f->cutoff && val->type == f->float_t)
+            {
+                const float v = ((const LV2_Atom_Float *)val)->body;
+
+                f->cutoff_value = v > URN_CUTOFF_MAX ? URN_CUTOFF_MAX : v;
+                got = 1;
+            }
+            else if (key == f->voices && val->type == f->int_t)
+            {
+                f->voices_value = ((const LV2_Atom_Int *)val)->body;
+                got = 1;
+            }
+        }
+    if (f->notify)
+    {
+        lv2_atom_forge_set_buffer(&f->forge, (uint8_t *)f->notify, f->notify->atom.size + sizeof(LV2_Atom));
+        lv2_atom_forge_sequence_head(&f->forge, &seq, 0);
+        if (got)
+        {
+            urn_report(f, f->cutoff, 0, f->cutoff_value, 0);
+            urn_report(f, f->voices, 1, 0.0f, f->voices_value);
+        }
+        lv2_atom_forge_pop(&f->forge, &seq);
+    }
+    for (i = 0; i < n; i++)
+        f->out[i] = f->in[i] * f->cutoff_value;
+}
+static void urn_cleanup(LV2_Handle h) { free(h); }
+static LV2_State_Status urn_save(LV2_Handle h, LV2_State_Store_Function store, LV2_State_Handle state, uint32_t flags,
+                                 const LV2_Feature *const *features)
+{
+    struct ufx *f = h;
+
+    (void)flags; (void)features;
+    store(state, f->cutoff, &f->cutoff_value, sizeof(float), f->float_t, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+    return store(state, f->voices, &f->voices_value, sizeof(int32_t), f->int_t, LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
+}
+static LV2_State_Status urn_restore(LV2_Handle h, LV2_State_Retrieve_Function retrieve, LV2_State_Handle state, uint32_t flags,
+                                    const LV2_Feature *const *features)
+{
+    struct ufx *f = h;
+    size_t size = 0;
+    uint32_t type = 0, got = 0;
+    const void *v;
+
+    (void)flags; (void)features;
+    v = retrieve(state, f->cutoff, &size, &type, &got);
+    if (v && size == sizeof(float) && type == f->float_t)
+        memcpy(&f->cutoff_value, v, sizeof(float));
+    v = retrieve(state, f->voices, &size, &type, &got);
+    if (v && size == sizeof(int32_t) && type == f->int_t)
+        memcpy(&f->voices_value, v, sizeof(int32_t));
+    return LV2_STATE_SUCCESS;
+}
+static const void *urn_extension_data(const char *uri)
+{
+    static const LV2_State_Interface state = { urn_save, urn_restore };
+
+    return strcmp(uri, LV2_STATE__interface) == 0 ? &state : NULL;
+}
+static const LV2_Descriptor urn_descriptor = {
+    FX_URI "#urn", urn_instantiate, urn_connect_port, NULL, urn_run, NULL, urn_cleanup, urn_extension_data,
+};
+
 /* the order twins (omx-patch-order.lv2, a bundle of their own): the base plugin under two more URIs, whose parameters the TTL declares with groups
  * and priorities; the plugin ignores a property it does not know, so they are only listed */
 static const LV2_Descriptor order_descriptor = {
@@ -406,5 +563,5 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index)
 {
     return index == 0 ? &descriptor : index == 1 ? &midi_descriptor : index == 2 ? &synth_descriptor
            : index == 3 ? &order_descriptor : index == 4 ? &pianoteq_named_descriptor
-           : index == 5 ? &pianoteq_plain_descriptor : NULL;
+           : index == 5 ? &pianoteq_plain_descriptor : index == 6 ? &urn_descriptor : NULL;
 }

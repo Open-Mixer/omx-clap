@@ -31,6 +31,11 @@ To build on the core: `omx-clap-devel` (`libomx-clap-dev`) and
 Start
 -----
 
+The example uses the LSP limiter (CLAP) and ZamComp (LV2). Install them first:
+`sudo dnf install lsp-plugins-clap zam-plugins`, or on Debian
+`sudo apt install lsp-plugins-clap zam-plugins`. CLAP plugins are in `/usr/lib64/clap` on Fedora
+and in `/usr/lib/clap` on Debian.
+
     omx-clap-scan /usr/lib64/clap/lsp-plugins.clap      # what a CLAP file holds
     omx-clap-host -n -p 5555                            # prints: omx-clap-host ready!
 
@@ -40,12 +45,13 @@ In another terminal (messages end in a NUL byte):
     send "add clap:/usr/lib64/clap/lsp-plugins.clap#in.lsp-plug.limiter_stereo 0"   # resp 0
     send "add lv2:urn:zamaudio:ZamComp 1"                                          # resp 1
 
-Each plugin is now the JACK client `effect_<N>`, with ports `in_<k>` and `out_<k>`.
+Each plugin is now the JACK client `effect_<N>`. A CLAP plugin has the ports `in_<k>` and `out_<k>`; an
+LV2 plugin has its own names for them, as with mod-host: `effect_1:lv2_audio_in_1` for ZamComp.
 
 Documentation
 -------------
 
-<https://www.openmixer.org/projects/omx-clap-core>, the manual pages (`man omx-clap-host`,
+<https://www.openmixer.org/projects/omx-clap>, the manual pages (`man omx-clap-host`,
 `man omx-clap-scan`), and in this repository: the features, the packages, what CI tests and a
 longer walk-through ([docs/overview.md](docs/overview.md)); every command
 ([doc/reference.md](doc/reference.md)); LV2 and CLAP support, row by row

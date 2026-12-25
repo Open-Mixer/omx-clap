@@ -186,22 +186,27 @@ IFS= read -r -d '' -t 5 reply <&3
 
 # a host sent its add soon after it started, as plugin-hostd starts a worker, opens no global client: the instance's
 # carries. The add waits a little on the open connection, so that the host's idle ticks run before it (a host that opened
-# the global client at its first tick would be seen here), and still comes well inside the GLOBAL_AFTER_MS (200 ms) the
-# host gives a first add; a start too slow to leave that room is tried again on the next ports
-for try in 0 1 2; do
+# the global client at its first tick would be seen here), and must be ANSWERED inside the GLOBAL_AFTER_MS the
+# host gives a first add: only then is a global client a fault. An add sent in time can still be taken up too late on a
+# loaded machine, and then the host opens its global client as it should. Such a start proves nothing either way and is
+# tried again on the next ports: the time alone decides that, never what the host opened
+global_after_ms=$(sed -n 's/^#define GLOBAL_AFTER_MS //p' "$root/src/effects.c")
+[ "${global_after_ms:-0}" -gt 0 ]; step $? "the host's own GLOBAL_AFTER_MS read from its source: ${global_after_ms:-none} ms"
+for try in $(seq 0 9); do
     : >"$shimlog"
     started=$(now_ms)
     start_host "$((port + 4 + 2 * try))" "$((port + 5 + 2 * try))"; up=$?
     exec 3<>"/dev/tcp/127.0.0.1/$((port + 4 + 2 * try))" 4<>"/dev/tcp/127.0.0.1/$((port + 5 + 2 * try))"
     sleep 0.05
+    added=$(cmd "add $pass 1")
     took=$(($(now_ms) - started))
-    [ "$took" -lt 150 ] && break
+    [ "$took" -lt "$global_after_ms" ] && break
     exec 3>&- 4>&-
     kill "$host_pid"; wait "$host_pid" 2>/dev/null
 done
 step $up "a host for one add ready"
-[ "$took" -lt 150 ]; step $? "its add $took ms after the host started, under 150"
-[ "$(cmd "add $pass 1")" = "resp 1" ]; step $? "its add"
+[ "$took" -lt "$global_after_ms" ]; step $? "its add answered $took ms after the host started, under $global_after_ms (start $((try + 1)))"
+[ "$added" = "resp 1" ]; step $? "its add"
 sleep 1
 [ "$(grep -c '^set_xrun ' "$shimlog")" -eq 1 ] && ! grep -q '^close ' "$shimlog"
 step $? "one client, the instance's, and no global client opened: $(tr '\n' '|' <"$shimlog")"

@@ -19,7 +19,7 @@
  */
 
 /*
- * lv2_hints_fixture.h — the plugins of the resource hints' LV2 face (omx-contract's RESOURCE_HINTS as omxres
+ * lv2_hints_fixture.h — the plugins of the resource hints' LV2 face (plugin-hostd-protocol's RESOURCE_HINTS as omxres
  * properties), one mono pad each, its bundle stating what the URI says: omx-hints-fixture.lv2 the two hints and none,
  * omx-hints-refused.lv2 the two refusals. The refused bundle is malformed on purpose and never validated.
  */

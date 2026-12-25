@@ -50,7 +50,7 @@
 
 #include <clap/clap.h>
 #include <math.h>
-#include <omx-contract/resource_hints.h>
+#include <plugin-hostd-protocol/resource_hints.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -584,7 +584,7 @@ struct omx_clap_instance
     uint32_t idle_held;         ///< 1 while this instance counts in the process's idle hold: set by a completed activate, cleared
                                 ///< by deactivate, which releases its count
 
-    // ABI 17: the plugin's resource hints (#323), omx-contract's RESOURCE_HINTS, from its entry's factory or its instance: read once at create
+    // ABI 17: the plugin's resource hints (#323), plugin-hostd-protocol's RESOURCE_HINTS, from its entry's factory or its instance: read once at create
     // and fixed for the instance's life, so any thread reads them
     omx_resource_hints_t resource_hints;  ///< the hints as the plugin declared them, each member whose bit of `declared` is
                                           ///< clear 0 and unknown; declared 0 when it states none or they were refused
@@ -801,8 +801,8 @@ OMX_CLAP_EXPORT void omx_clap_host_name_slot(struct omx_clap_instance *in, const
 OMX_CLAP_EXPORT void omx_clap_host_arm(struct omx_clap_instance *in);
 
 /** Unpublish: ask the RT to stop and wait, off the RT, polling every `poll_us` for at most `timeout_us`, for it to say
- * STOPPED. 0 when it did, -1 on the timeout (the RT is not calling the stage; the caller must not deactivate). A stage
- * that never ran stops at once. */
+ * STOPPED. 0 when it did, -1 on the timeout (no cycle answered in time, though one still may; the caller must not
+ * deactivate). A stage that never ran stops at once. */
 OMX_CLAP_EXPORT int omx_clap_host_unpublish(struct omx_clap_instance *in, unsigned poll_us, unsigned timeout_us);
 
 /** Control thread, once no cycle can run anymore: stop_processing when the stage was still running, the audio role
@@ -819,7 +819,9 @@ OMX_CLAP_EXPORT void omx_clap_host_stop(struct omx_clap_instance *in);
  * reported (omx_clap_host_ports_rescanned); the caller reads the description again (omx_clap_host_request_layout, `n` 0
  * allowed) before omx_clap_host_activate and omx_clap_host_arm. 0 once restarted; -1 when it could not (the instance
  * not active, or the activate refused), a failure. The carrier shuts its cycles out of the instance across the call, as
- * for omx_clap_host_activate. */
+ * for omx_clap_host_activate.
+ * PRE: in != NULL.
+ * POST: 0 with the instance active and armed; OMX_CLAP_RESTART_RESCANNED with it inactive; or -1, not restarted. */
 OMX_CLAP_EXPORT int omx_clap_host_restart(struct omx_clap_instance *in);
 
 /** Deactivate a STOPPED (or never published) instance and release the bounce and the ring; the carrier's cycles are shut
@@ -1019,14 +1021,16 @@ OMX_CLAP_EXPORT uint32_t omx_clap_host_meter_values(struct omx_clap_instance *in
  * Control thread. */
 OMX_CLAP_EXPORT int omx_clap_host_voice_info(const struct omx_clap_instance *in, uint32_t *count, uint32_t *capacity, uint64_t *flags);
 
-/** The resource hints the plugin declares about itself (omx-contract's RESOURCE_HINTS), as they were read at create:
+/** The resource hints the plugin declares about itself (plugin-hostd-protocol's RESOURCE_HINTS), as they were read at create:
  * from its entry's org.openmixer.resource-hints-factory.draft/0 when the entry offers one, else from the instance's
  * org.openmixer.resource-hints.draft/0; whole or refused. 1 with `*hints` the declaration, its
  * `declared` the OMX_RESOURCE_HINT_ bits of the hints it states; a member whose bit is clear is unknown, never zero,
  * and reads 0. 0 when it states none (no extension, a get that answers false, or no bit set): `declared` 0. -1 when the
  * declaration is refused: `declared` 0 and `*why` the code, OMX_HOSTING_RESOURCE_HINTS_UNKNOWN_HINT for a bit
  * RESOURCE_HINTS has no hint for, OMX_HOSTING_RESOURCE_HINTS_WRONG_UNIT for a declared flag that is neither 0 nor 1.
- * `*why` is NULL otherwise. Any pointer may be NULL. Any thread, while the instance is open. */
+ * `*why` is NULL otherwise. Any pointer may be NULL. Any thread, while the instance is open.
+ * PRE: `in` is NULL or an open instance, whose refused declaration states no hint (asserted).
+ * POST: -1 exactly when the declaration was refused, 1 exactly when it states a hint (asserted). */
 OMX_CLAP_EXPORT int omx_clap_host_resource_hints(const struct omx_clap_instance *in, omx_resource_hints_t *hints, const char **why);
 
 /** The resource hints plugin `id` of the file at `path` declares, before any instance of it exists: what its entry's
@@ -1046,7 +1050,7 @@ OMX_CLAP_EXPORT int omx_clap_host_entry_resource_hints(const clap_plugin_entry_t
  * from OMX_RESOURCE_HINT_COUNT on. */
 OMX_CLAP_EXPORT const char *omx_clap_resource_hint_word(uint32_t index);
 
-/** The unit of hint `index`'s figure, a word of RESOURCE_UNITS ("bytes", "count", "flag", "ms"); NULL from
+/** The unit of hint `index`'s figure, a word of RESOURCE_UNITS; NULL from
  * OMX_RESOURCE_HINT_COUNT on. */
 OMX_CLAP_EXPORT const char *omx_clap_resource_hint_unit(uint32_t index);
 
@@ -1204,16 +1208,16 @@ OMX_CLAP_EXPORT uint32_t omx_clap_host_standard_pages(struct omx_clap_instance *
  * last row CLAP_INVALID_ID), or -1 for an index past the count. */
 OMX_CLAP_EXPORT int omx_clap_host_standard_page(struct omx_clap_instance *in, uint32_t index, clap_remote_controls_page_t *page);
 
-/** The name of an OMX_CLAP_PARAM_UNITS code ("db", "hz", "semitone12TET"), NULL for a code the table does not hold. */
+/** The name of an OMX_CLAP_PARAM_UNITS code, in the extension's own spelling; NULL for a code the table does not hold. */
 OMX_CLAP_EXPORT const char *omx_clap_param_unit_name(uint32_t unit);
 
 /** The standard unit id an OMX_CLAP_PARAM_UNITS code stands for, the const of a word of omx-contract's PARAM_UNITS
- * ("dB", "percent", "frames"; OMX_PARAM_UNIT_IDS), NULL for a code the table does not hold. The word a reply and a
+ * (OMX_PARAM_UNIT_IDS), NULL for a code the table does not hold. The word a reply and a
  * descriptor carry (plugin-hostd#215 D1); the token omx_clap_param_unit_name gives is the extension's own spelling,
  * read only by the extension's encoder, decoder and fingerprint. */
 OMX_CLAP_EXPORT const char *omx_clap_param_unit_id(uint32_t unit);
 
-/** The name of an OMX_CLAP_PARAM_SCALES code ("linear", "log", "stepped"), NULL for any other. */
+/** The name of an OMX_CLAP_PARAM_SCALES code, NULL for any other. */
 OMX_CLAP_EXPORT const char *omx_clap_param_scale_name(uint32_t scale);
 
 /** `value` as the shortest decimal that reads back to the same double, in ECMAScript's Number.prototype.toString form
@@ -1503,7 +1507,8 @@ static inline void omx_clap_host_run_io(struct omx_clap_instance *in, const floa
 /** The audio role, a cycle with one buffer per main channel (JACK): `ins` one per main input channel (not read for a
  * source), `outs` one per main output channel, main_in.channels and main_out.channels of them. An instance whose main
  * ports fit the two legs runs omx_clap_host_run_io, the two-leg path with its transport and its sleep, a stereo input
- * to a mono output with its right leg from omx_clap_ports_right; a wider one runs the wide path
+ * to a mono output with its right leg from omx_clap_ports_right and its left from omx_clap_ports_left, the dry the
+ * caller keeps on it the fold of both, (L+R)/2 (omx_clap_lane_keeps_left); a wider one runs the wide path
  * (omx_clap_run_ports_transport), the host's transport or tempo handed to the plugin as there, and never sleeps. */
 static inline void omx_clap_host_run_ports(struct omx_clap_instance *in, const float *const *ins, float *const *outs, uint32_t n)
 {
@@ -1515,7 +1520,7 @@ static inline void omx_clap_host_run_ports(struct omx_clap_instance *in, const f
 
         if (r)
         {
-            omx_clap_io_lane(&in->stage, ins, outs, n);
+            omx_clap_ports_left(ins, outs, n);
             omx_clap_host_run(in, outs[0], r, n);
             return;
         }

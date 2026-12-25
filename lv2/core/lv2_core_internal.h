@@ -141,6 +141,15 @@ char *lv2_plugin_state_text(struct omx_abi_guard *ag, const struct lv2_plugin *p
                             const float *controls, const LV2_Feature *const *features, LV2_URID_Map *map,
                             LV2_URID_Unmap *unmap, const char *scratch_dir, const char *copy_dir);
 
+/** The state of a live handle, labelled `label`, written into the bundle `dir` (absolute) as the preset file `file` and
+ * named in its manifest.ttl, both by lilv: a pset:Preset any LV2 host reads. The files the state
+ * names are named by the state:mapPath of `features`. The plugin is called through ag.
+ * PRE: none (an argument not as above is refused).
+ * POST: 0, or -1 when the plugin's state cannot be read or the bundle cannot be written. */
+int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle,
+                           const float *controls, const LV2_Feature *const *features, LV2_URID_Map *map,
+                           LV2_URID_Unmap *unmap, const char *dir, const char *file, const char *label);
+
 /* the state text restored into a live handle and its input controls, the plugin called through ag: 0, or -1 when the
  * text does not parse */
 int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle, float *controls,

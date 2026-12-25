@@ -1,0 +1,38 @@
+urn:openmixer:test:held-fixture# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The held-note fixture of lv2_held_fixture.c, its twins and their presets.
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix pset:  <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:openmixer:test:held-fixture>
+    a lv2:Plugin ;
+    lv2:binary <omx-held-fixture.so> ;
+    rdfs:seeAlso <omx-held-fixture.ttl> .
+
+<urn:openmixer:test:held-fixture#work>
+    a lv2:Plugin ;
+    lv2:binary <omx-held-fixture.so> ;
+    rdfs:seeAlso <omx-held-fixture.ttl> .
+
+<urn:openmixer:test:held-fixture#through>
+    a lv2:Plugin ;
+    lv2:binary <omx-held-fixture.so> ;
+    rdfs:seeAlso <omx-held-fixture.ttl> .
+
+<urn:openmixer:test:held-fixture#safe>
+    a lv2:Plugin ;
+    lv2:binary <omx-held-fixture.so> ;
+    rdfs:seeAlso <omx-held-fixture.ttl> .
+
+<urn:openmixer:test:held-fixture-preset:both>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:held-fixture> , <urn:openmixer:test:held-fixture#work> ,
+                  <urn:openmixer:test:held-fixture#through> , <urn:openmixer:test:held-fixture#safe> ;
+    rdfs:seeAlso <omx-held-fixture-presets.ttl> .
+
+<urn:openmixer:test:held-fixture-preset:port>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:held-fixture> , <urn:openmixer:test:held-fixture#work> ,
+                  <urn:openmixer:test:held-fixture#through> , <urn:openmixer:test:held-fixture#safe> ;
+    rdfs:seeAlso <omx-held-fixture-presets.ttl> .

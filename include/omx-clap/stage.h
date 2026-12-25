@@ -1106,19 +1106,24 @@ static inline void omx_clap_arm(struct omx_clap_stage *s)
     atomic_store_explicit(&s->state, OMX_CLAP_ARMED, memory_order_release);
 }
 
-/** Control thread: ask the RT to stop; poll omx_clap_stopped off the RT before deactivating. */
+/** Control thread: ask the RT to stop; poll omx_clap_stopped off the RT before deactivating.
+ * PRE: s != NULL.
+ * POST: the stage is asked to stop (STOPPING) or stopped (STOPPED: armed and never run), or as it was found: idle, stopped,
+ * held. No cycle starts the plugin after this. */
 static inline void omx_clap_request_stop(struct omx_clap_stage *s)
 {
-    uint32_t expect = OMX_CLAP_PROCESSING;
+    uint32_t st, to;
 
-    if (!atomic_compare_exchange_strong_explicit(&s->state, &expect, OMX_CLAP_STOPPING, memory_order_acq_rel,
-                                                 memory_order_acquire))
+    CLAP_HOST_PRE(s != NULL, "request stop: a stage");
+    st = atomic_load_explicit(&s->state, memory_order_acquire);
+    // the first cycle turns ARMED into PROCESSING at any moment: the state it left is tried again, so no stop is lost
+    do
     {
         // armed and never run: nothing started, so nothing stops; idle and stopped stay as they are
-        expect = OMX_CLAP_ARMED;
-        atomic_compare_exchange_strong_explicit(&s->state, &expect, OMX_CLAP_STOPPED, memory_order_acq_rel,
-                                                memory_order_acquire);
+        to = st == OMX_CLAP_PROCESSING ? OMX_CLAP_STOPPING : st == OMX_CLAP_ARMED ? OMX_CLAP_STOPPED : st;
     }
+    while (to != st && !atomic_compare_exchange_weak_explicit(&s->state, &st, to, memory_order_acq_rel, memory_order_acquire));
+    CLAP_HOST_POST(to != OMX_CLAP_PROCESSING && to != OMX_CLAP_ARMED, "request stop: asked, or nothing to stop");
 }
 
 /** Nonzero once the stage is stopped or idle. */
@@ -2010,6 +2015,62 @@ static inline int omx_clap_midi2_is_release(const uint32_t w[2])
     return (index == 64 || index == 66 || index == 69) && w[1] < 0x80000000u;
 }
 
+/** Whether the note slot `e` is a release: a note off, a choke, or MIDI bytes or words of either dialect that end sound
+ * (omx_clap_midi_is_release, omx_clap_midi2_is_release).
+ * PRE: `e` is a slot the block wrote. POST: 1 or 0; a note on is 0. */
+static inline int omx_clap_note_is_release(const union omx_clap_note *e)
+{
+    int release;
+
+    CLAP_HOST_PRE(e != NULL, "note is release: a slot");
+    switch (e->header.type)
+    {
+        case CLAP_EVENT_NOTE_OFF:
+        case CLAP_EVENT_NOTE_CHOKE:
+            release = 1;
+            break;
+        case CLAP_EVENT_MIDI:
+            release = omx_clap_midi_is_release(e->midi.data, 3u);
+            break;
+        case CLAP_EVENT_MIDI2:
+            release = omx_clap_midi2_is_release(e->midi2.data);
+            break;
+        default:
+            release = 0;
+    }
+    CLAP_HOST_POST(!release || e->header.type != CLAP_EVENT_NOTE_ON, "note is release: a note on is none");
+    return release;
+}
+
+/**
+ * RT, the end of a block's body: the notes written for the block are forgotten, given to the plugin or passed by with it.
+ * A block that ran no plugin because it is out of processing (a preset or a state is loading, with the plugin active and
+ * its notes sounding) keeps the releases among them for the next block, at its frame 0 and in their order: the note that
+ * went on sounding over the load still ends when its key was let go. What would start or change a sound is not kept.
+ * PRE: inside the block's cycle bracket, its body done.
+ * POST: no sysex is left; the notes left are releases at frame 0, and none after a block that was processing.
+ */
+static inline void omx_clap_notes_end(struct omx_clap_stage *s)
+{
+    // a block turns ARMED into PROCESSING and STOPPING into STOPPED at its start: STOPPING here was asked for while it ran
+    const uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
+    const uint32_t n = st == OMX_CLAP_PROCESSING || st == OMX_CLAP_STOPPING ? 0u : s->n_notes;
+    uint32_t i, kept = 0;
+
+    CLAP_HOST_PRE(n == 0 || s->notes != NULL, "notes end: a note was written with no store bound");
+    for (i = 0; i < n; i++)
+    {
+        if (!omx_clap_note_is_release(&s->notes[i]))
+            continue;
+        if (kept != i)
+            s->notes[kept] = s->notes[i];
+        s->notes[kept++].header.time = 0;
+    }
+    s->n_notes = kept;
+    s->n_sysex = 0;
+    CLAP_HOST_POST(s->n_notes <= n && s->n_sysex == 0, "notes end: only what was written is kept");
+}
+
 /** RT: a CLAP_EVENT_MIDI2 slot carrying the MIDI 2.0 channel voice message `w` unchanged; a release keeps its reserve. */
 static inline void omx_clap_ump_slot(struct omx_clap_stage *s, uint32_t time, const uint32_t w[2])
 {
@@ -2560,12 +2621,78 @@ static inline uint32_t omx_clap_main_in_channels(const struct omx_clap_stage *s)
     return !s->h.n_in ? 0 : s->passthrough ? s->ain.channel_count : s->proc.audio_inputs[0].channel_count;
 }
 
+/** The samples a dry block is folded at a time on its way through a ring (omx_clap_bypass_dry, omx_clap_bypass_feed):
+ * a piece on the stack, the size omx_clap_bypass_dry holds an in-place piece in. */
+#define OMX_CLAP_DRY_PIECE 256u
+
+/** RT: is every one of the `m` samples of `out` within the largest of the `n_in` channels of `ins` at `from` it was
+ * folded from, to a float's rounding? The postcondition of omx_clap_dry_fold, evaluated only by a consumer that states
+ * contracts. */
+static inline int omx_clap_dry_fold_bounded(const float *const *ins, uint32_t n_in, const float *out, uint32_t from, uint32_t m)
+{
+    uint32_t i, c;
+
+    for (i = 0; i < m; i++)
+    {
+        float peak = 0.0f;
+
+        for (c = 0; c < n_in; c++)
+            if (fabsf(ins[c][from + i]) > peak)
+                peak = fabsf(ins[c][from + i]);
+        if (!(fabsf(out[i]) <= peak + peak * 1e-6f))
+            return 0;
+    }
+    return 1;
+}
+
+/**
+ * RT: the fold of a signal of `n_in` channels into one, the dry of a stage whose main output has one channel while its
+ * input has more: `out[i]` is the mean of `ins[c][from + i]` over the channels, (L+R)/2 for a stereo signal and 1/n_in
+ * of the sum for one of n_in, the law a chain gives a signal entering a mono input (docs/chain.md). What every channel
+ * carries alike, a sound in the centre, keeps its level; a sound in one channel of two reaches the output 6.02 dB lower;
+ * the fold never exceeds the largest channel it was made of. So a bypassed plugin of 2 in and 1 out passes (L+R)/2,
+ * never L alone. Every channel of a sample is read before that sample is written, so `out` may be one of the inputs
+ * offset by `from` (a block in place on an input), and `from` lets a ring fold a block a piece at a time.
+ * PRE: `n_in` is 2 or more; `ins` holds `n_in` buffers of `from + m` samples and `out` `m` (CLAP_HOST_PRE: checked by a
+ * consumer that states contracts, nothing on a release build's audio thread).
+ * POST: `out` holds the fold, within the largest channel it was made of to a float's rounding (omx_clap_dry_fold_bounded,
+ * CLAP_HOST_POST).
+ * Invariant: the gain is 1/n_in, so the gain times `n_in` is 1 to a float's rounding, as the chain's fold_gain has it.
+ */
+static inline void omx_clap_dry_fold(const float *const *ins, uint32_t n_in, float *out, uint32_t from, uint32_t m)
+{
+    const float gain = 1.0f / (float)n_in;
+    uint32_t i, c;
+
+    CLAP_HOST_PRE(n_in >= 2u && ins != NULL && (m == 0u || out != NULL), "dry fold: two channels or more into one");
+    CLAP_HOST_PRE(fabsf(gain * (float)n_in - 1.0f) < 1e-6f, "dry fold: the gain is 1/n");
+    for (i = 0; i < m; i++)
+    {
+        float sum = ins[0][from + i];
+
+        for (c = 1; c < n_in; c++)
+            sum += ins[c][from + i];
+        out[i] = sum * gain;
+    }
+    CLAP_HOST_POST(omx_clap_dry_fold_bounded(ins, n_in, out, from, m), "dry fold: within the largest channel");
+}
+
 /** RT: the dry block of the wide path: output channel `c` is input channel c, the last input past them, silence for a
- * source. */
+ * source; and one output of two inputs or more is their fold (omx_clap_dry_fold), as a chain folds a signal into a mono
+ * input, so a bypassed plugin of 2 in and 1 out passes (L+R)/2.
+ * PRE: `outs` holds `n_out` buffers of `n` samples and `ins` `n_in` (not read, and may be NULL, when `n_in` is 0).
+ * POST: every output holds its dry: the fold on one output of a wider input, else the channel it maps to.
+ * Invariant: no buffer is copied onto itself; a fold reads every input of a sample before it writes the sample. */
 static inline void omx_clap_ports_dry(const float *const *ins, uint32_t n_in, float *const *outs, uint32_t n_out, uint32_t n)
 {
     uint32_t c;
 
+    CLAP_HOST_PRE((n_out == 0u || outs != NULL) && (n_in == 0u || ins != NULL), "ports dry: the buffers");
+    if (n_out == 1u && n_in >= 2u)
+    {
+        omx_clap_dry_fold(ins, n_in, outs[0], 0u, n);
+        return;
+    }
     for (c = 0; c < n_out; c++)
     {
         if (n_in == 0)
@@ -2623,7 +2750,15 @@ static inline void omx_clap_ring_read(const float *ring, uint32_t cap, uint32_t 
  * the one just written read back onto `outs[c]`, so a commanded bypass's dry path lags the input the same as the
  * published latency the wet path would cost. Falls back to the immediate copy (omx_clap_ports_dry) while the ring is
  * unarmed (no latency published, or arm_bypass_delay's allocation failed) and for a stage of its own, which has none. `ins[c] == outs[c]` (an in-place lane) is
- * safe: the sample is read into a local before the ring it feeds is written.
+ * safe: the sample is read into a local before the ring it feeds is written. One output of two inputs or more has one
+ * ring, which holds their fold (omx_clap_dry_fold, as omx_clap_ports_dry delivers it): a bypassed plugin of 2 in and 1
+ * out passes (L+R)/2 delayed, never L. The fold is made a piece at a time (OMX_CLAP_DRY_PIECE) into a local before
+ * the ring is read onto the output, so an output on one of the inputs reads every input before it is written.
+ * PRE: `outs` holds `n_out` buffers of `n` samples and `ins` `n_in` (NULL allowed when `n_in` is 0); the ring, when
+ * armed, has `frames` < `cap`.
+ * POST: every output holds its dry `frames` behind (the fold on one output of a wider input), the ring holds this
+ * block's dry after the frames before it, `pos` moved by `n`, and the stage is marked lagged.
+ * Invariant: a read never reaches a sample the same piece writes, so the order of the copies cannot change a value.
  */
 static inline void omx_clap_bypass_dry(struct omx_clap_stage *s, const float *const *ins, uint32_t n_in, float *const *outs, uint32_t n_out, uint32_t n)
 {
@@ -2631,12 +2766,55 @@ static inline void omx_clap_bypass_dry(struct omx_clap_stage *s, const float *co
     const uint32_t cap = d ? d->cap : 0u, delay = d ? d->frames : 0u;
     uint32_t pos, c;
 
+    CLAP_HOST_PRE((n_out == 0u || outs != NULL) && (n_in == 0u || ins != NULL) && (cap == 0u || delay < cap), "bypass dry: the buffers and the ring");
     if (cap == 0u || n_out == 0u)
     {
         omx_clap_ports_dry(ins, n_in, outs, n_out, n);
         return;
     }
     pos = d->pos;
+    if (n_out == 1u && n_in >= 2u)
+    {
+        // the fold: one ring, fed a piece at a time from `held`, so an output on one of the inputs reads every input
+        // before the ring is read onto it; whole when the slack holds the block, else in pieces no longer than the
+        // delay, as the channels below
+        float held[OMX_CLAP_DRY_PIECE];
+        float *const out = outs[0];
+        uint32_t done = 0u;
+
+        if (d->channels == 0u)
+            omx_clap_ports_dry(ins, n_in, outs, n_out, n);     // a ring sized for no channel: undelayed, as any channel past the ring's
+        else if (n <= cap - delay - 1u)
+        {
+            const uint32_t from = pos + cap - delay >= cap ? pos - delay : pos + cap - delay;
+
+            while (done < n)
+            {
+                const uint32_t m = n - done < OMX_CLAP_DRY_PIECE ? n - done : OMX_CLAP_DRY_PIECE;
+
+                omx_clap_dry_fold(ins, n_in, held, done, m);
+                omx_clap_ring_write(d->ring, cap, (uint32_t)(((uint64_t)pos + done) % cap), held, m);
+                done += m;
+            }
+            omx_clap_ring_read(d->ring, cap, from, out, n);
+        }
+        else
+            while (done < n)
+            {
+                const uint32_t piece = delay == 0u ? n - done : (n - done < delay ? n - done : delay);
+                const uint32_t m = piece < OMX_CLAP_DRY_PIECE ? piece : OMX_CLAP_DRY_PIECE;
+                const uint32_t p = (uint32_t)(((uint64_t)pos + done) % cap);
+                const uint32_t from = p + cap - delay >= cap ? p - delay : p + cap - delay;
+
+                omx_clap_dry_fold(ins, n_in, held, done, m);
+                omx_clap_ring_read(d->ring, cap, from, out + done, m);
+                omx_clap_ring_write(d->ring, cap, p, held, m);
+                done += m;
+            }
+        d->pos = (uint32_t)(((uint64_t)pos + n) % cap);
+        d->lagged = 1u;
+        return;
+    }
     for (c = 0; c < n_out && c < d->channels; c++)
     {
         float *const ring = d->ring + (size_t)c * cap;
@@ -2701,23 +2879,43 @@ static inline void omx_clap_bypass_dry(struct omx_clap_stage *s, const float *co
  * RT: a block that is not a commanded bypass's dry one written into the delay's ring, nothing read back: the input of
  * each of the `n_out` channels as omx_clap_bypass_dry maps them. Every processed block passes here or through
  * omx_clap_bypass_dry, so the ring always holds the last `frames` of input and a bypass commanded on any block reads
- * the frames before it, not silence. Nothing to do while the ring is unarmed or for a stage of its own.
- */
+ * the frames before it, not silence; the one ring of a mono output of a wider input holds the fold (omx_clap_dry_fold),
+ * the dry such a bypass reads. Nothing to do while the ring is unarmed or for a stage of its own.
+ * PRE: `ins` holds `n_in` buffers of `n` samples (NULL allowed when `n_in` is 0).
+ * POST: the ring holds this block's dry after the frames before it, `pos` moved by `n`, the stage marked not lagged;
+ * no output is written.
+ * Invariant: what this writes is what omx_clap_bypass_dry would have written for the same block, sample for sample. */
 static inline void omx_clap_bypass_feed(struct omx_clap_stage *s, const float *const *ins, uint32_t n_in, uint32_t n_out, uint32_t n)
 {
     struct omx_clap_bypass_delay *const d = omx_clap_stage_bypass_delay(s);
     const uint32_t cap = d ? d->cap : 0u;
     uint32_t pos, c;
 
+    CLAP_HOST_PRE(n_in == 0u || ins != NULL, "bypass feed: the inputs");
     if (cap == 0u || n_out == 0u)
         return;
     pos = d->pos;
-    for (c = 0; c < n_out && c < d->channels; c++)
+    if (n_out == 1u && n_in >= 2u)
     {
-        const float *const in = n_in == 0 ? NULL : ins[c < n_in ? c : n_in - 1];
+        float held[OMX_CLAP_DRY_PIECE];
+        uint32_t done = 0u;
 
-        omx_clap_ring_write(d->ring + (size_t)c * cap, cap, pos, in, n);
+        while (done < n && d->channels != 0u)     // the fold, a piece at a time, as omx_clap_bypass_dry feeds it
+        {
+            const uint32_t m = n - done < OMX_CLAP_DRY_PIECE ? n - done : OMX_CLAP_DRY_PIECE;
+
+            omx_clap_dry_fold(ins, n_in, held, done, m);
+            omx_clap_ring_write(d->ring, cap, (uint32_t)(((uint64_t)pos + done) % cap), held, m);
+            done += m;
+        }
     }
+    else
+        for (c = 0; c < n_out && c < d->channels; c++)
+        {
+            const float *const in = n_in == 0 ? NULL : ins[c < n_in ? c : n_in - 1];
+
+            omx_clap_ring_write(d->ring + (size_t)c * cap, cap, pos, in, n);
+        }
     d->pos = (uint32_t)(((uint64_t)pos + n) % cap);
     d->lagged = 0u;
 }
@@ -2744,6 +2942,40 @@ static inline int omx_clap_bypass_side(struct omx_clap_stage *s, const float *co
     omx_clap_bypass_dry(s, ins, n_in, dry, n_out, n);
     d->lagged = bypassed ? 1u : 0u;
     return 1;
+}
+
+/**
+ * RT: whether the two-leg lane is omx_clap_ports_right's: a stereo input to a mono output run on its ports
+ * (omx_clap_run_ports, omx_clap_host_run_ports), whose right leg is the bounce's own right output, which a mono output
+ * never writes, and whose caller keeps the left leg alone. The dry such a lane delivers on the left is the fold of its
+ * two legs (omx_clap_lane_fold), as the wide path delivers a mono output of a wider input (omx_clap_ports_dry): a
+ * bypassed plugin of 2 in and 1 out passes (L+R)/2 on its one output, never L. A caller's own lane of two legs,
+ * whatever the plugin's ports, is never folded: both legs leave as they came. An oversize block of such ports comes
+ * through omx_clap_run_io instead (omx_clap_ports_right hands no leg for it), whose one leg is the fold already.
+ * PRE: `s` is bound; `r` is the lane's right leg or NULL.
+ * POST: 1 only for a stage of 2 inputs and 1 output whose right leg is its bounce's right output.
+ * Invariant: the bounce is the stage's own, so a caller's lane never has its buffer as a leg: a 1 is ports_right's.
+ */
+static inline int omx_clap_lane_keeps_left(const struct omx_clap_stage *s, const float *r)
+{
+    return r != NULL && r == s->h.out_r && s->h.n_in == 2u && s->h.n_out == 1u;
+}
+
+/**
+ * RT: the dry the caller of a lane that keeps its left leg alone (omx_clap_lane_keeps_left) receives: the fold of the two
+ * legs, (L+R)/2, written onto the left in place; nothing on any other lane. Called on every dry path of the two-leg
+ * body once the plugin's input is in the bounce (omx_hosted_run_begin) or is not taken this block, so the plugin reads
+ * L and R as they came while the ring is fed with, the fade reads, and a bypass delivers the fold.
+ * PRE: `l` holds `n` samples, and `r` `n` when the lane keeps its left.
+ * POST: `l` is the fold when the lane keeps its left, else untouched; `r` is never written.
+ * Invariant: the fold reads both legs of a sample before writing it (omx_clap_dry_fold).
+ */
+static inline void omx_clap_lane_fold(const struct omx_clap_stage *s, float *l, const float *r, uint32_t n)
+{
+    const float *const ins[2] = { l, r };
+
+    if (omx_clap_lane_keeps_left(s, r))
+        omx_clap_dry_fold(ins, 2u, l, 0u, n);
 }
 
 /* the two-leg body; 1 when the plugin wrote this block's auxiliary outputs usable, 0 when the caller silences them */
@@ -2777,7 +3009,9 @@ static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l,
     }
     if (st != OMX_CLAP_PROCESSING)
     {
-        // not processing: the lane carries dry, and a body that was wet fades out once
+        // not processing: the lane carries dry (the fold on a lane that keeps its left leg), and a body that was wet
+        // fades out once
+        omx_clap_lane_fold(s, l, r, n);
         if (atomic_load_explicit(&s->h.rendered_wet, memory_order_relaxed) && n <= s->h.max_block)
         {
             memcpy(s->h.in_l, l, n * sizeof(float));
@@ -2793,6 +3027,7 @@ static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l,
             return 0;
         case OMX_HOSTED_IDLE:
             s->need_reset = 1;  ///< a tail may be frozen: the control thread resets the plugin at re-engage, never this one
+            omx_clap_lane_fold(s, l, r, n);     // the plugin reads nothing this block: the lane is the dry, folded where the caller keeps the left leg
             if (atomic_load_explicit(&s->h.bypass, memory_order_acquire) != 0u)
             {
                 // the commanded bypass half of IDLE (the other is a sticky fault, left bit-identical): in place on the
@@ -2812,6 +3047,9 @@ static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l,
         case OMX_HOSTED_GO:
             break;
     }
+    // the plugin's input is in the bounce now (omx_hosted_run_begin): a lane whose caller keeps the left leg alone takes
+    // the dry it keeps there, the fold, which the ring is fed with below and the fade reads (omx_clap_lane_keeps_left)
+    omx_clap_lane_fold(s, l, r, n);
     if (t && rec && rec->flags)
     {
         omx_clap_transport_fill(t, rec);
@@ -2843,10 +3081,11 @@ static inline void omx_clap_run_locked(struct omx_clap_stage *s, float *l, float
 /**
  * RT: the stage's body for one block, in place on the lane (`l`, and `r` or NULL for a mono lane), every guard as the
  * header comment lists them. A block longer than the bounce is passed through untouched and counted. The block marks
- * itself in_cycle, so the control thread taking the audio role waits for it, and forgets the notes it was handed.
+ * itself in_cycle, so the control thread taking the audio role waits for it, and ends its notes (omx_clap_notes_end).
  * omx_clap_run_transport is the same body handing a processing block the transport `rec` in `t` (NULL, or `rec` with no
  * flags: transport NULL); omx_clap_run hands none. `*said`, when `said` is not NULL, is the status the plugin's
  * process() returned this block, or -1 when it was not called (not processing, bypassed and idle, an oversize block).
+ * PRE: the stage runs no other block (in_cycle is 0). POST: in_cycle is 0 again and no sysex is left for the next block.
  */
 static inline void omx_clap_run_transport_status(struct omx_clap_stage *s, float *l, float *r, uint32_t n, clap_event_transport_t *t,
                                                  const struct omx_clap_transport *rec, clap_process_status *said)
@@ -2861,11 +3100,12 @@ static inline void omx_clap_run_transport_status(struct omx_clap_stage *s, float
         s->n_sysex = 0;
         return;
     }
+    CLAP_HOST_PRE(!atomic_load(&s->in_cycle), "run: one block of a stage at a time");
     atomic_store(&s->in_cycle, 1);
     if (!omx_clap_run_locked_status(s, l, r, n, t, rec, said))
         omx_clap_aux_out_silence(s, n);
-    s->n_notes = 0;
-    s->n_sysex = 0;
+    omx_clap_notes_end(s);
+    CLAP_HOST_POST(s->n_sysex == 0, "run: no sysex is left for the next block");
     atomic_store(&s->in_cycle, 0);
 }
 
@@ -2884,13 +3124,25 @@ static inline void omx_clap_run(struct omx_clap_stage *s, float *l, float *r, ui
 
 /**
  * RT, a cycle as a client with separate input and output buffers has it (JACK): the lane is the output pair, an
- * effect's input is copied onto it and an instrument's lane starts silent. `inputs` is not read when the stage has no
- * audio input and may then be NULL. omx_clap_run_io and omx_clap_host_run_io run the stage on the lane after it.
+ * effect's input is copied onto it and an instrument's lane starts silent; one output leg of two inputs or more carries
+ * their fold (omx_clap_dry_fold), so a bypassed plugin of 2 in and 1 out passes (L+R)/2 on it, and the plugin, which
+ * reads a one-leg lane on every input it has, hears the fold (omx_clap_run_ports hands such a plugin both its inputs
+ * instead, omx_clap_ports_right). `inputs` is not read when the stage has no audio input and may then be NULL.
+ * omx_clap_run_io and omx_clap_host_run_io run the stage on the lane after it.
+ * PRE: `outputs` holds the stage's output legs of `n` samples, `inputs` its input channels unless it has none.
+ * POST: each output leg holds its dry: silence for a source, the fold on one leg of a wider input, else its input.
+ * Invariant: no buffer is copied onto itself.
  */
 static inline void omx_clap_io_lane(const struct omx_clap_stage *s, const float *const *inputs, float *const *outputs, uint32_t n)
 {
     uint32_t c;
 
+    CLAP_HOST_PRE(outputs != NULL && (s->h.n_in == 0u || inputs != NULL), "io lane: the buffers");
+    if (s->h.n_out == 1u && s->h.n_in >= 2u)
+    {
+        omx_clap_dry_fold(inputs, s->h.n_in, outputs[0], 0u, n);
+        return;
+    }
     for (c = 0; c < s->h.n_out; c++)
     {
         if (s->h.n_in == 0)
@@ -2927,6 +3179,20 @@ static inline float *omx_clap_ports_right(struct omx_clap_stage *s, const float 
         return NULL;
     memcpy(s->h.out_r, ins[1], n * sizeof(float));
     return s->h.out_r;
+}
+
+/**
+ * RT: the left leg of omx_clap_ports_right's lane: `ins[0]` onto `outs[0]`, the plugin's left input as it came, never
+ * the fold omx_clap_io_lane makes of a mono output's one leg; the dry the caller keeps on it is folded in the body
+ * (omx_clap_lane_keeps_left), once the plugin has its input.
+ * PRE: `ins[0]` and `outs[0]` hold `n` samples.
+ * POST: `outs[0]` equals `ins[0]`. Invariant: nothing is copied onto itself.
+ */
+static inline void omx_clap_ports_left(const float *const *ins, float *const *outs, uint32_t n)
+{
+    CLAP_HOST_PRE(ins != NULL && outs != NULL && ins[0] != NULL && outs[0] != NULL, "ports left: the buffers");
+    if (outs[0] != ins[0])
+        memcpy(outs[0], ins[0], n * sizeof(float));
 }
 
 /** RT: the state transitions a block makes before it runs (ARMED to PROCESSING with start_processing, STOPPING to
@@ -3039,7 +3305,8 @@ static inline int omx_clap_run_ports_locked(struct omx_clap_stage *s, const floa
 }
 
 /** RT: omx_clap_run_ports_locked inside the cycle bracket, handing a processing block the transport `rec` in `t` (NULL,
- * or `rec` with no flags: transport NULL); the block forgets the notes it was handed. */
+ * or `rec` with no flags: transport NULL); the block ends its notes (omx_clap_notes_end).
+ * PRE: the stage runs no other block (in_cycle is 0). POST: in_cycle is 0 again and no sysex is left for the next block. */
 static inline void omx_clap_run_ports_transport(struct omx_clap_stage *s, const float *const *ins, float *const *outs, uint32_t n,
                                                 clap_event_transport_t *t, const struct omx_clap_transport *rec)
 {
@@ -3051,11 +3318,12 @@ static inline void omx_clap_run_ports_transport(struct omx_clap_stage *s, const 
         s->n_sysex = 0;
         return;
     }
+    CLAP_HOST_PRE(!atomic_load(&s->in_cycle), "run ports: one block of a stage at a time");
     atomic_store(&s->in_cycle, 1);
     if (!omx_clap_run_ports_locked(s, ins, outs, n, t, rec))
         omx_clap_aux_out_silence(s, n);
-    s->n_notes = 0;
-    s->n_sysex = 0;
+    omx_clap_notes_end(s);
+    CLAP_HOST_POST(s->n_sysex == 0, "run ports: no sysex is left for the next block");
     atomic_store(&s->in_cycle, 0);
 }
 
@@ -3063,7 +3331,8 @@ static inline void omx_clap_run_ports_transport(struct omx_clap_stage *s, const 
  * RT, a cycle with one buffer per main channel (JACK): `ins` one per main input channel (not read for a source, and may
  * then be NULL), `outs` one per main output channel, the counts the stage was bound with. A stage without the wide
  * bounce runs the two-leg path, omx_clap_run_io, bit for bit, except a stereo input to a mono output, whose right leg
- * is omx_clap_ports_right; a wide stage runs omx_clap_run_ports_transport with no transport.
+ * is omx_clap_ports_right and whose left omx_clap_ports_left, the dry the caller keeps on it the fold of both
+ * (omx_clap_lane_keeps_left); a wide stage runs omx_clap_run_ports_transport with no transport.
  */
 static inline void omx_clap_run_ports(struct omx_clap_stage *s, const float *const *ins, float *const *outs, uint32_t n)
 {
@@ -3073,7 +3342,7 @@ static inline void omx_clap_run_ports(struct omx_clap_stage *s, const float *con
 
         if (r)
         {
-            omx_clap_io_lane(s, ins, outs, n);
+            omx_clap_ports_left(ins, outs, n);
             omx_clap_run(s, outs[0], r, n);
             return;
         }
@@ -3251,9 +3520,11 @@ static inline int omx_clap_run_direct_locked(struct omx_clap_stage *s, const flo
 
 /**
  * RT: omx_clap_run_direct_locked inside the cycle bracket, handing a processing block the transport `rec` in `t` (NULL,
- * or `rec` with no flags: transport NULL), its clamp deferred as `defer` says; the block forgets the notes it was handed.
+ * or `rec` with no flags: transport NULL), its clamp deferred as `defer` says; the block ends its notes
+ * (omx_clap_notes_end).
  * With no plugin the input is passed. `*said`, when `said` is not NULL, is the status process() returned, or -1 when it
  * was not called. Returns 1 when the plugin's output was delivered.
+ * PRE: the stage runs no other block (in_cycle is 0). POST: in_cycle is 0 again and no sysex is left for the next block.
  */
 static inline int omx_clap_run_direct_status(struct omx_clap_stage *s, const float *const *ins, float *const *outs, uint32_t n,
                                              clap_event_transport_t *t, const struct omx_clap_transport *rec,
@@ -3272,12 +3543,13 @@ static inline int omx_clap_run_direct_status(struct omx_clap_stage *s, const flo
         s->n_sysex = 0;
         return 0;
     }
+    CLAP_HOST_PRE(!atomic_load(&s->in_cycle), "run direct: one block of a stage at a time");
     atomic_store(&s->in_cycle, 1);
     wet = omx_clap_run_direct_locked(s, ins, outs, n, t, rec, said, defer);
     if (!wet)
         omx_clap_aux_out_silence(s, n);
-    s->n_notes = 0;
-    s->n_sysex = 0;
+    omx_clap_notes_end(s);
+    CLAP_HOST_POST(s->n_sysex == 0, "run direct: no sysex is left for the next block");
     atomic_store(&s->in_cycle, 0);
     return wet;
 }

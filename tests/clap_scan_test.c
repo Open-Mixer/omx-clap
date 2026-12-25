@@ -276,20 +276,9 @@ static void broken_checks(const char *scan, const char *fake, const char *crash,
     rmdir(dir);
 }
 
-static const char *dirname_of(const char *path)
-{
-    static char dir[512];
-    char *slash;
-
-    snprintf(dir, sizeof(dir), "%s", path);
-    slash = strrchr(dir, '/');
-    if (slash)
-        *slash = '\0';
-    return dir;
-}
-
 static void unreadable_checks(const char *scan, const char *fake, char *out)
 {
+    char dir[] = "/tmp/clap_scan_path.XXXXXX", cmd[PATH_MAX * 2 + 64];
     int status = run(out, "%s --json /nonexistent/clap 2>/dev/null", scan);
 
     CHECK(status == 1, "no readable path: exit 1 (%i)", status);
@@ -299,8 +288,14 @@ static void unreadable_checks(const char *scan, const char *fake, char *out)
     CHECK(status == 0, "one readable path among the unreadable: exit 0 (%i)", status);
     CHECK(has(out, "\"error\":\"No such file or directory\"") && has(out, "test.passthrough"), "both reported");
 
-    status = run(out, "CLAP_PATH=%s %s --json", dirname_of(fake), scan);
+    // a folder of its own: the tests' own one also holds the plugin that never returns, which the scanner waits for
+    CHECK(mkdtemp(dir) != NULL, "a scratch folder");
+    snprintf(cmd, sizeof(cmd), "cp %s %s/", fake, dir);
+    CHECK(system(cmd) == 0, "the fixture alone in the scratch folder");
+    status = run(out, "CLAP_PATH=%s %s --json", dir, scan);
     CHECK(status == 0 && has(out, "test.passthrough"), "no path given: CLAP_PATH is searched first (%i)", status);
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    CHECK(system(cmd) == 0, "the scratch folder is removed");
 }
 
 /* the default list is the declared one (plugin-hostd-protocol's domain search-paths): ~/.clap is its first folder, read

@@ -46,6 +46,9 @@
 #include <xcb/xcb.h>
 #endif
 
+#include <omx-contract/check.h>
+#include <plugin-hostd-protocol/numbers.h>
+
 #include <omx-clap/host_limits.h>
 #include "effects.h"
 #include "window.h"
@@ -332,35 +335,39 @@ static void x_flush(void)
         xcb_flush(g_x);
 }
 
-/* the scale the X resources give the screen: Xft.dpi in the root's RESOURCE_MANAGER, 96 dpi a scale of 1.0, as the
+/** The scale the X resources give the screen: Xft.dpi in the root's RESOURCE_MANAGER, 96 dpi a scale of 1.0, as the
  * toolkits read it. X11 gives every output of a screen that one scale, so a window moved to another output keeps it
- * and only a new RESOURCE_MANAGER changes it (x_events); 1.0 when no resource names a dpi */
+ * and only a new RESOURCE_MANAGER changes it (x_events); 1.0 when no resource names a dpi.
+ * PRE: the display is open.
+ * POST: a scale above 0. */
 static double x_scale(const struct window *w)
 {
-    xcb_get_property_reply_t *r = xcb_get_property_reply(g_x, xcb_get_property(g_x, 0, g_screen->root, XCB_ATOM_RESOURCE_MANAGER,
-                                                                                XCB_ATOM_STRING, 0, 16384), NULL);
+    xcb_get_property_reply_t *r;
     double scale = 1.0;
 
     (void)w;
+    OMXC_PRE(g_x != NULL && g_screen != NULL);
+    r = xcb_get_property_reply(g_x, xcb_get_property(g_x, 0, g_screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 0, 16384), NULL);
     if (!r)
         return scale;
     for (const char *s = xcb_get_property_value(r), *end = s + xcb_get_property_value_length(r); s < end;)
     {
         const char *nl = memchr(s, '\n', (size_t)(end - s)), *eol = nl ? nl : end;
         char value[32];
-        double dpi;
+        double asked;
 
         if (eol - s > 8 && !memcmp(s, "Xft.dpi:", 8) && (size_t)(eol - s - 8) < sizeof(value))
         {
             memcpy(value, s + 8, (size_t)(eol - s - 8));
             value[eol - s - 8] = '\0';
-            dpi = strtod(value, NULL);
-            if (dpi > 0.0)
-                scale = dpi / 96.0;
+            asked = phd_number_read(value, NULL) / 96.0;
+            if (asked > 0.0)
+                scale = asked;
         }
         s = eol + 1;
     }
     free(r);
+    OMXC_POST(scale > 0.0);
     return scale;
 }
 

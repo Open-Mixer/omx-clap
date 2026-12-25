@@ -66,8 +66,13 @@
 ************************************************************************************************************************
 */
 
-/* A consumer that states contracts defines this before including the library's headers: the condition is a
- * postcondition of the function that evaluates it, the label its name. Without it nothing is evaluated. */
+/* A consumer that states contracts defines these before including the library's headers: the condition is a
+ * precondition or a postcondition of the function that evaluates it, the label its name. Without them nothing is
+ * evaluated, so a release build's audio thread pays nothing; tests/clap_stage_test.c is the consumer that evaluates
+ * them, a failed one a FAIL line of its own. */
+#ifndef CLAP_HOST_PRE
+#define CLAP_HOST_PRE(cond, label) ((void)0)  ///< states the precondition `cond` under `label` when the consumer defines it, nothing otherwise
+#endif
 #ifndef CLAP_HOST_POST
 #define CLAP_HOST_POST(cond, label) ((void)0)  ///< states the postcondition `cond` under `label` when the consumer defines it, nothing otherwise
 #endif

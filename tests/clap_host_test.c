@@ -28,6 +28,7 @@
 #include <dlfcn.h>
 #include <limits.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -244,7 +245,7 @@ static void t_run_ports(const char *path)
     omx_clap_host_bypass(in, 1);
     omx_clap_host_run_ports(in, ins, outs, BLOCK);
     omx_clap_host_run_ports(in, ins, outs, BLOCK);
-    CHECK(bufs[1][0][0] == 0.5f && bufs[1][0][BLOCK - 1] == 0.5f, "run_ports: bypassed, the mono output carries the first input (%g)",
+    CHECK(bufs[1][0][0] == 0.375f && bufs[1][0][BLOCK - 1] == 0.375f, "run_ports: bypassed, the mono output carries the mean of both inputs (%g)",
           (double)bufs[1][0][0]);
     omx_clap_host_close(in);
 }
@@ -2820,6 +2821,162 @@ static void test_role_waits(const char *path)
     omx_clap_host_close(instance);
 }
 
+/* an unpublish no cycle answers lasts its timeout on the monotonic clock, not the sum of its nominal sleeps (a usleep of
+ * 10 us lasts 60 to 80 us, so the sum made a 1 s wait last 8 s); and one a cycle answers returns at once */
+#define UNPUBLISH_CLOCK_TIMEOUT_US 200000u
+static void test_unpublish_clock(const char *path)
+{
+    struct omx_clap_instance *instance = NULL;
+    float in_l[BLOCK] = { 0 }, in_r[BLOCK] = { 0 }, out_l[BLOCK], out_r[BLOCK];
+    const float *inputs[2] = { in_l, in_r };
+    float *outputs[2] = { out_l, out_r };
+    double t0, took;
+    int rc;
+
+    if (!open_ok(path, FAKE_PASSTHROUGH, &instance) || !activate(instance))
+    {
+        CHECK(0, "unpublish clock: the fake opens and activates");
+        return;
+    }
+    // this thread is the audio thread: one cycle turns the armed stage PROCESSING, then no cycle runs during the wait
+    omx_clap_host_publish(instance, pthread_self());
+    omx_clap_run_io(&instance->stage, inputs, outputs, BLOCK);
+    CHECK(atomic_load(&instance->stage.state) == OMX_CLAP_PROCESSING, "unpublish clock: the stage is processing");
+    t0 = now_ms();
+    rc = omx_clap_host_unpublish(instance, 10, UNPUBLISH_CLOCK_TIMEOUT_US);
+    took = now_ms() - t0;
+    CHECK(rc == -1, "unpublish clock: no cycle answers, so the unpublish times out (%d)", rc);
+    CHECK(took >= UNPUBLISH_CLOCK_TIMEOUT_US / 1000.0 && took < 2.0 * UNPUBLISH_CLOCK_TIMEOUT_US / 1000.0,
+          "unpublish clock: %u us asked with 10 us polls lasts that on the clock, under twice it (%.1f ms)", UNPUBLISH_CLOCK_TIMEOUT_US,
+          took);
+    // the property test's way of stopping: the stop requested, one cycle run, the unpublish answered at once
+    omx_clap_run_io(&instance->stage, inputs, outputs, BLOCK);
+    t0 = now_ms();
+    rc = omx_clap_host_unpublish(instance, 10, 1000000);
+    took = now_ms() - t0;
+    CHECK(rc == 0 && took < 50.0, "unpublish clock: a cycle ran after the stop, the unpublish returns 0 at once (%d, %.1f ms)", rc, took);
+    omx_clap_host_close(instance);
+}
+
+/* a carrier that does nothing but the stage's cycle, one after the other without a pause, so that what the control thread
+ * asks of the stage meets one at every point of it */
+struct storm
+{
+    struct omx_clap_instance *instance;
+    _Atomic int stop;
+    _Atomic uint32_t cycles;
+};
+
+static void *storm_run(void *arg)
+{
+    struct storm *s = arg;
+    float l[BLOCK] = { 0 }, r[BLOCK] = { 0 };
+
+    while (!atomic_load(&s->stop))
+    {
+        omx_clap_run(&s->instance->stage, l, r, BLOCK);
+        atomic_fetch_add(&s->cycles, 1u);
+    }
+    return NULL;
+}
+
+/* spin until `cycles` more have ended, or `until` on the clock; nonzero when they have */
+static int storm_more(struct storm *s, uint32_t cycles, double until)
+{
+    const uint32_t from = atomic_load(&s->cycles);
+
+    while (atomic_load(&s->cycles) - from < cycles)
+        if (now_ms() > until)
+            return 0;
+    return 1;
+}
+
+/* what the control thread asks while cycles run, at the moments only a second thread makes. A loop ends when its moment
+ * came STORM_MET times, after STORM_ROUNDS or after STORM_MS; it proves nothing when the moment never came, and says so */
+#define STORM_MET 20u
+#define STORM_ROUNDS 100000u
+#define STORM_MS 10000.0
+static void test_role_storm(const char *path)
+{
+    struct omx_clap_instance *instance = NULL;
+    struct storm s;
+    struct omx_clap_role role;
+    cpu_set_t cpus;
+    pthread_t t;
+    uint32_t rounds, met, called, unanswered, before, ran, idle;
+    double t0;
+
+    CPU_ZERO(&cpus);
+    if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0 && CPU_COUNT(&cpus) < 2)
+    {
+        printf("SKIP role storm: one processor, where no cycle runs beside the control thread\n");
+        return;
+    }
+    if (!open_ok(path, FAKE_PASSTHROUGH, &instance) || !activate(instance))
+    {
+        CHECK(0, "role storm: the fake opens and activates");
+        return;
+    }
+    s = (struct storm){ instance, 0, 0 };
+    if (pthread_create(&t, NULL, storm_run, &s) != 0)
+    {
+        CHECK(0, "role storm: the carrier starts");
+        omx_clap_host_close(instance);
+        return;
+    }
+
+    // the role taken: the cycles go on and pass the lane through, none calls the plugin until it is given back
+    omx_clap_host_publish(instance, t);
+    t0 = now_ms();
+    for (rounds = met = called = 0; met < STORM_MET && rounds < STORM_ROUNDS && now_ms() - t0 < STORM_MS; rounds++)
+    {
+        omx_clap_host_take_role(instance, &role);
+        met += atomic_load(&instance->stage.in_cycle);
+        before = atomic_load(&instance->stage.h.runs);
+        (void)storm_more(&s, 2, t0 + STORM_MS);
+        called += atomic_load(&instance->stage.h.runs) != before;
+        omx_clap_host_release_role(instance, &role, role.state);
+    }
+    CHECK(met > 0 && !called, "role storm: %u takings, %u of them with a cycle passing at once, and the plugin called in %u", rounds, met,
+          called);
+
+    // the stop asked with no time to wait: a cycle that answers it right after the last look is no broken promise
+    CHECK(omx_clap_host_unpublish(instance, 10, 1000000) == 0, "role storm: the stage stops");
+    t0 = now_ms();
+    for (rounds = met = unanswered = 0; met < STORM_MET && rounds < STORM_ROUNDS && now_ms() - t0 < STORM_MS; rounds++)
+    {
+        omx_clap_host_publish(instance, t);
+        (void)storm_more(&s, 2, t0 + STORM_MS);
+        if (omx_clap_host_unpublish(instance, 0, 0) == 0)
+            continue;
+        met += omx_clap_stopped(&instance->stage) != 0;
+        unanswered += omx_clap_host_unpublish(instance, 10, 1000000) != 0;
+    }
+    CHECK(met > 0 && !unanswered, "role storm: %u stops with no time given, %u answered right after the last look, %u never", rounds, met,
+          unanswered);
+
+    // the stop asked while the first cycle turns the armed stage PROCESSING: found armed, found running, never lost between
+    t0 = now_ms();
+    for (rounds = ran = idle = unanswered = 0;
+         (ran < 100 * STORM_MET || idle < 100 * STORM_MET) && !unanswered && rounds < STORM_ROUNDS && now_ms() - t0 < STORM_MS; rounds++)
+    {
+        before = atomic_load(&instance->stage.h.runs);
+        omx_clap_host_publish(instance, t);
+        unanswered += omx_clap_host_unpublish(instance, 10, 1000000) != 0;
+        if (atomic_load(&instance->stage.h.runs) != before)
+            ran++;
+        else
+            idle++;
+    }
+    CHECK(ran > 0 && idle > 0 && !unanswered,
+          "role storm: %u stops asked at once after the arm, %u found the plugin started, %u not yet, %u lost", rounds, ran, idle, unanswered);
+
+    atomic_store(&s.stop, 1);
+    pthread_join(t, NULL);
+    omx_clap_host_stop(instance);
+    omx_clap_host_close(instance);
+}
+
 /* the plugin's log slot, written from two threads at once while the control thread drains it: every line taken is one
  * of the lines written, whole, never two mixed or cut */
 #define LOG_ROUNDS 20000u
@@ -3339,6 +3496,7 @@ int main(int argc, char **argv)
     static uint8_t state[OMX_HOSTED_STAGE_STATE_MAX_BYTES];
     size_t state_length = 0;
 
+    setvbuf(stdout, NULL, _IOLBF, 0);   // a contract that ends the program leaves the lines before it in the log
     if (!path)
     {
         fprintf(stderr, "usage: %s <omx-delay.clap | -> [fake.clap [fake_synth.clap [fake_mover.clap [fault-17.clap]]]]\n", argv[0]);
@@ -3399,6 +3557,8 @@ int main(int argc, char **argv)
         test_cycle_while_deactivated(fake_path);
         test_abi_breaker(fake_path);
         test_role_waits(fake_path);
+        test_unpublish_clock(fake_path);
+        test_role_storm(fake_path);
         test_log_slot(fake_path);
         test_abi_named(fake_path);
         contract_checks(fake_path);

@@ -181,8 +181,12 @@ OMX_CLAP_EXPORT void omx_clap_chain_destroy(struct omx_clap_chain *chain);
 
 /** Add `member` at `position` (0 first, OMX_CLAP_CHAIN_END or the member count after the last), its id in `*id` when
  * `id` is not NULL. Each of its widths is 1 to the chain's, and need not be its neighbours': what reaches it is matched to
- * its input (a mono output to every channel, channels summed L+R into a mono input). The cycle after the call returns
- * runs it, unless bypassed. */
+ * its input (a mono output to every channel, channels folded into a mono input as their mean, (L+R)/2 for a stereo
+ * signal). The cycle after the call returns runs it, unless bypassed.
+ * PRE: `member->instance`, when it names one, is activated and published by the caller. The arguments, the structure's
+ * `abi` and `size` and the widths are checked, each refused by its code.
+ * POST: OMX_CLAP_CHAIN_OK with the member in the chain at `position` and its new id in `*id`, or a code of
+ * OMX_CLAP_CHAIN_ERR_* with the chain and `*id` as they were. */
 OMX_CLAP_EXPORT int omx_clap_chain_add(struct omx_clap_chain *chain, const struct omx_clap_chain_member *member, uint32_t position,
                                        uint32_t *id);
 
@@ -223,11 +227,15 @@ OMX_CLAP_EXPORT int omx_clap_chain_process(struct omx_clap_chain *chain, const f
 
 /** RT: omx_clap_chain_process with `n_in` input and `n_out` output channels, `n_in` 0 to the chain's width and `n_out`
  * 1 to it: the caller's input is matched to the first member's input width and the last member's output to `n_out`, as
- * every width change between members is (a mono channel to every channel, channels summed L+R into a mono one). A
+ * every width change between members is (a mono channel to every channel, channels folded into a mono one as their
+ * mean, (L+R)/2 for a stereo signal). A
  * caller whose ports are the first member's input and the last member's output hands them as they are. `n_in` 0 is a
  * caller with no input port: `inputs` may be NULL and is never read, and the first member is handed silence when it has
- * an input. A chain headed by a source hears no input of the caller's at any `n_in`. OMX_CLAP_CHAIN_ERR_ARG for an `n_out` of 0, a width past the chain's, or
- * `inputs` NULL with `n_in` above 0. */
+ * an input. A chain headed by a source hears no input of the caller's at any `n_in`.
+ * PRE: `inputs` holds `n_in` buffers and `outputs` `n_out`, of `frames` frames each, and no other thread runs a cycle of
+ * this chain. NULL lists and the widths are checked.
+ * POST: OMX_CLAP_CHAIN_OK or OMX_CLAP_CHAIN_PASSED with every buffer of `outputs` written; OMX_CLAP_CHAIN_ERR_ARG, and
+ * nothing written, for an `n_out` of 0, a width past the chain's, or `inputs` NULL with `n_in` above 0. */
 OMX_CLAP_EXPORT int omx_clap_chain_process_ports(struct omx_clap_chain *chain, const float *const *inputs, uint32_t n_in,
                                                  float *const *outputs, uint32_t n_out, uint32_t frames);
 

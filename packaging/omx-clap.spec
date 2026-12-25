@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.42.2
+Version:        0.44.1
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -114,7 +114,9 @@ Requires: %{name}%{?_isa} = %{version}-%{release}
 Requires: clap-devel
 # hosted_stage.h includes omx-dsp's headers
 Requires: omx-dsp-devel
-# omx-contract/resource_hints.h, which omx-clap/host.h includes
+# plugin-hostd-protocol/resource_hints.h, which omx-clap/host.h includes
+Requires: plugin-hostd-protocol-devel
+# omx-dsp's headers include omx-contract's, and omx-clap.pc names it
 Requires: omx-contract-devel
 # omx-panel/codes.h, which omx-clap/ext.h includes
 Requires: omx-panel-contract
@@ -352,6 +354,86 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Thu Dec 24 2026 Pau Aliagas <linuxnow@gmail.com> - 0.44.1-1
+- LV2: a plugin whose properties are all numbers gets every value that
+  changed in one block, and all of them again after a change of the sample
+  rate; it got one. param_get after a preset or a state load answers the
+  loaded value (#113).
+- A preset or a state load is newer than every property set before it: a
+  file or a number still waiting for its block no longer replaces what the
+  load brought (#114).
+- The host and the scanner write and read every number with a point,
+  whatever language a plugin gives the process. With a decimal comma
+  param_set set 0 without a word, preset_save wrote a file no JSON reader
+  takes, and one plugin made the whole list of omx-clap-scan unreadable
+  (#115).
+- Three checks of the host and the chain measure the time they judge; they
+  failed on a slow or busy machine (#111).
+
+* Wed Dec 23 2026 Pau Aliagas <linuxnow@gmail.com> - 0.44.0-1
+- The MIDI ports of an LV2 plugin have the plugin's own names, its
+  lv2:symbol, as under jalv and mod-host: effect_2:control where it was
+  effect_2:midi_in. note_input answers the name. A connection saved by the
+  old name has to be made again. The ports of a CLAP plugin are not changed.
+- bundle_add <bundle>: the presets of an LV2 bundle written after the host
+  started are listed and load.
+- preset_save of an LV2 plugin writes a standard preset bundle that any LV2
+  host reads. Files saved in the old form still load.
+- preset_load of an LV2 plugin reads one preset file, the one it loads,
+  where it read the file of every preset of the bundle.
+- A state or a preset loaded into an LV2 plugin that runs no longer ends a
+  note that sounds, and a parameter value sent after it reaches the plugin
+  even when it equals the value the host holds.
+- A path or text property of an LV2 plugin takes a value of up to 4095
+  bytes, also where its patch port declares a smaller size or none.
+- A stereo signal enters a mono plugin inside a chain as (L+R)/2, no longer
+  as L+R: 6.02 dB lower. A saved chain with such a step sounds lower from
+  there on; a gain of 6 dB after it gives the old level.
+- The dry signal of a mono output, with the plugin bypassed too, is (L+R)/2,
+  no longer the left input alone.
+- A bounded wait of the host (unpublish, settle, take_role, a stop, a state
+  to apply) reads the clock: with a timeout of 1 s it ends after 1 s, where
+  it took up to 8 s.
+- Adding one LV2 plugin of a bundle reads that plugin's description and no
+  other's: 47 files for one Calf plugin, about 0.1 s on a Raspberry Pi. New
+  in lv2.h: omx_clap_lv2_entry_of_plugin(bundle, uri, why).
+- A stop asked right after the start is no longer lost: the plugin
+  stops, where it could run on.
+- What a plugin reports from its audio thread no longer waits for the
+  next command: the control loop could miss a wake that came while it
+  took the one before, and every later one with it.
+
+* Wed Dec 23 2026 Pau Aliagas <linuxnow@gmail.com> - 0.43.1-1
+- The contracts of the preset file and of the scan's fields are checked.
+- make contract-ratchet is one run over the whole tree (omx-contract
+  0.32.0).
+
+* Tue Dec 22 2026 Pau Aliagas <linuxnow@gmail.com> - 0.43.0-1
+- omx-clap/host.h and the LV2 adapter include plugin-hostd-
+  protocol/resource_hints.h, where the resource hints live now, and omx-
+  clap.pc names plugin-hostd-protocol: a consumer that builds with these
+  headers needs its devel package.
+- An LV2 plugin can say it reads MPE: lv2:portProperty
+  <https://www.openmixer.org/ns/midi#mpe> on its MIDI input (docs/note-
+  dialects.md, PROPOSED; LV2 has no term of its own). The note port then
+  offers and prefers CLAP_NOTE_DIALECT_MIDI_MPE, so omx-clap-host sends an
+  MPE zone raw instead of folding it onto the master channel (#354).
+- track_info refuses a name with U+007F or a control character from U+0080
+  to U+009F (resp -902), as the declaration says: the grammar and the quoted
+  words of the replies are plugin-hostd-protocol's now
+  (phd_track_info_valid, phd_utf8_valid, phd_word_quoted), which a build
+  needs from 0.25.0.
+
+* Mon Dec 21 2026 Pau Aliagas <linuxnow@gmail.com> - 0.42.3-1
+- An LV2 plugin's numeric patch parameters are named and described (OB-Xf,
+  Surge XT: every control a patch:Parameter): a property with no lv2:symbol
+  is named as lilv names it (lilv_world_get_symbol, as jalv and Zynthian
+  do), param_set, param_get and param_info take that symbol, and
+  omx-clap-scan --fields writes each one as the control the adapter
+  presents, its scale points as <value> <label>. On a Pi, OB-Xf under
+  plugin-hostd: 102 controllers and the UI Synths widget's 93 symbols bound
+  (0 before).
+
 * Sun Dec 20 2026 Pau Aliagas <linuxnow@gmail.com> - 0.42.2-1
 - The release builds the RPMs under the source package's own name, omx-clap:
   0.42.1 built every package and could not stage them. No change to the
@@ -394,6 +476,25 @@ the English source sentence.
   plugin-hostd-protocol's declared one (its domain search-paths, through
   search_paths.h), so a plugin in a multiarch LV2 folder or /usr/local/lib/clap is
   found by the host's own default search as plugin-hostd finds it (CSD-02).
+- A sampler loads its sample every time (#351): the input buffers a run
+  scheduled work from are held until the worker has serviced its requests,
+  so drumkv1 and samplv1 no longer read a path a later block wrote over
+  (about one load in ten stayed silent).
+- An LV2 control port with lv2:sampleRate reaches the plugin in Hz: its
+  range and default are the declared ones times the rate the plugin is
+  created at, which omx-clap-host says through omx_clap_lv2_rate_set (swh
+  bandpass_a_iir's centre ran at 0.11 Hz instead of 5403.6 Hz).
+- A refusal hosting.features.missing names the features it is missing, in
+  the clap.log line, omx_clap_lv2_last_refusal_detail and omx-clap-host's
+  add reply; the code is unchanged.
+- bufsz:powerOf2BlockLength is handed under a fixed block whose length is a
+  power of two, so the MOD pitch shifters and cabsim-IR-loader are admitted
+  and run where they were refused.
+- A state_save that fails answers its own code, -110
+  reply.host.state-save-failed, where it answered the load's -105.
+- A sample in a data directory is portable with its data root
+  (OMX_CLAP_PATH_ROOTS, omx_clap_lv2_path_roots): a saved state stores it as
+  <name>/<path>, and a load resolves it under the root as it is then.
 
 * Thu Dec 10 2026 Pau Aliagas <linuxnow@gmail.com> - 0.39.1-1
 - omx-clap-devel requires pkgconfig(libcrypto) and libomx-clap-dev depends on
@@ -403,6 +504,32 @@ the English source sentence.
 * Wed Dec 09 2026 Pau Aliagas <linuxnow@gmail.com> - 0.39.0-1
 - Wave devel-wave-2026-12-07-n36, one train: Open-Mixer/omx-clap-core #262
   #325
+- An LV2 plugin's numeric patch parameters carry their pg:group as the CLAP
+  parameter's module and are listed in Zynthian's generic order; a data
+  bundle beside a plugin gives the order its TTL lacks (#326).
+- omx-clap-host installs omx-lv2-supplements.lv2, which lists the sample
+  files of LSP Sampler x1 and Multi-Sampler as patch:writable paths, so they
+  load through patch_set (plugin-hostd#417).
+- A state is portable with its folder: state_save <dir> stores an LV2
+  plugin's file under <dir> relative to it, and state_load resolves it
+  against the folder it loads from (omx_clap_lv2_state_folder_set).
+- MPE: omx-clap-host's note trace (OMX_CLAP_NOTE_TRACE, #322), and a zone
+  reaches a MIDI plugin that declares no MPE merged onto the zone's master
+  channel (omx_clap_mpe_merge).
+- The in-process stage's fault trap (#319): a SIGSEGV or SIGBUS inside an
+  instance's own guard pages, or a SIGFPE, faults that stage for good and it
+  carries dry; any other fault still ends the process
+  (omx_fault_trap_install; omx-fault.lv2 ships as a test fixture).
+- patch_get of a file or text property answers the value the plugin holds,
+  asked of it by patch:Get for up to 200 ms; Sfizz's answer is read
+  (plugin-hostd#396).
+- An instrument heading a chain hears what reaches its declared audio input,
+  as in a client of its own; only a layered instrument is handed silence
+  (#310).
+- MIDI 2.0 input (plugin-hostd#363): omx_clap_ump_in_ids and
+  omx_clap_host_ump_in read a Universal MIDI Packet through the same note
+  ids and MPE zones as MIDI 1.0, each plugin in its own dialect, and
+  omx-clap-host reads it with --ump-input.
 
 * Thu Dec 03 2026 Pau Aliagas <linuxnow@gmail.com> - 0.38.2-1
 - The LV2 worker thread sleeps until a request is scheduled, no 1 ms poll
@@ -435,6 +562,10 @@ the English source sentence.
   description, never to the 64x64 limits. A 2-in/2-out instance with no note
   port: 293 776 -> 45 552 B of heap. Consumers rebuild against the ABI 23
   headers.
+- Nothing of plugin-hostd is fetched, built or run here any more: the
+  end-to-end tests speak the line protocol through
+  tests/lib/protocol_client.sh, the hostd pin and chain tests moved to
+  plugin-hostd, and make test-no-hostd-build-dep refuses each piece back.
 
 * Sat Nov 28 2026 Pau Aliagas <linuxnow@gmail.com> - 0.36.1-1
 - param_of: a CLAP parameter is named by the symbol its parameter contract
@@ -466,6 +597,26 @@ the English source sentence.
   refused (#232, omx_clap_chain_process_ports); the CLAP headers are named
   without a floor no channel meets; CI builds a pull request into devel, and
   a dispatch off main, on plugin-hostd's devel and the staging channel (#234).
+- The vocabulary pass: omx-clap 0.35.1 (#221) and V23d (#223) merged into
+  the wave; every domain stays at the package version.
+- The replies of note_input, idle_hold, note_drops and note_out_drops are
+  typed and named (#49): idle_hold by OMX_CLAP_REPLIES, the other three by
+  plugin-hostd-protocol's table, their one home; tests/host-replies-check.py
+  holds both.
+- No hand-kept version floor (owner ruling 2026-11-24): packaging/deps.txt
+  is gone, every dependency is named without a version and what a package
+  needs at run time is generated; make test-no-floors refuses a floor coming
+  back.
+- The hosting codes have one home, the domain hosting shipped in
+  omx-clap-contract, each code with its doc and English text; omx-contract's
+  reader refuses a second copy (#156).
+- OMX_PARAM_CONTRACT_UNIT_IDS maps dbPerOct to dBPerOct and dbPerS to
+  dBPerS, omx-contract's renamed ids; param_info answers the standard id
+  through omx_clap_param_unit_id.
+- The real-time gate is omx-dsp's omx-rt-gate, run in CI, and the -devel
+  package ships the core's call graphs; it found the LV2 log's vsnprintf, an
+  allocating URID lookup and a system call for the thread id on the audio
+  path, all gone.
 
 * Tue Nov 24 2026 Pau Aliagas <linuxnow@gmail.com> - 0.35.0-1
 - Chain 3: the host verbs check reads plugin-hostd-protocol's words from the

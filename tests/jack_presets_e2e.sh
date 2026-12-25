@@ -12,7 +12,7 @@
 # OMX_CLAP_HOST:   the binary (default ./omx-clap-host)
 # PRESETS_PORT:    the socket port (default 5575)
 # FIXTURES:        the directory of fake_synth.clap (default tests/)
-# LV2_BUNDLES:     the directory holding omx-host-fixture.lv2, built (default build/lv2)
+# LV2_BUNDLES:     the directory holding omx-host-fixture.lv2, omx-path-fixture.lv2 and omx-property-fixture.lv2, built (default build/lv2)
 # OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP: the resp of reply.host.no-param-contract, plugin-hostd-protocol's domain host,
 #                  read from its <plugin-hostd-protocol/vocabulary.h> by make test-jack-presets
 
@@ -28,7 +28,8 @@ bundles=${LV2_BUNDLES:-$root/build/lv2}
 
 if [ -z "${PRESETS_INSIDE:-}" ]; then
     for f in "$host" "$fixtures/fake_synth.clap" "$fixtures/fake_mover.clap" "$fixtures/fake_ext.clap" \
-             "$bundles/omx-host-fixture.lv2/omx-host-fixture.so"; do
+             "$bundles/omx-host-fixture.lv2/omx-host-fixture.so" "$bundles/omx-path-fixture.lv2/omx-path-fixture.so" \
+             "$bundles/omx-property-fixture.lv2/omx-property-fixture.so"; do
         [ -e "$f" ] || { echo "missing $f" >&2; exit 2; }
     done
     PRESETS_INSIDE=1 OMX_CLAP_HOST=$host PRESETS_PORT=$port LV2_BUNDLES=$bundles \
@@ -78,6 +79,8 @@ for _ in $(seq 50); do [ -S "$runtime/pipewire-0" ] && break; sleep 0.1; done
 # real directory, the one other hosts name it by, and loads by either
 mkdir -p "$runtime/world" "$runtime/user/my-fixture.lv2"
 ln -s "$bundles/omx-host-fixture.lv2" "$runtime/world/omx-host-fixture.lv2"
+ln -s "$bundles/omx-path-fixture.lv2" "$runtime/world/omx-path-fixture.lv2"
+ln -s "$bundles/omx-property-fixture.lv2" "$runtime/world/omx-property-fixture.lv2"
 ln -s "$runtime/user" "$runtime/user-link"
 cat >"$runtime/user/my-fixture.lv2/manifest.ttl" <<'TTL'
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
@@ -210,6 +213,8 @@ r = ask('preset_load 1 file:' + (runtime + '/user presets/none.fspreset').replac
 check(r != 'resp 0', 'a file: key the plugin reports through on_error is not answered resp 0 (%s)' % r)
 
 lv2 = 'urn:openmixer:test:host-fixture'
+own = os.path.realpath(runtime + '/world/omx-host-fixture.lv2')
+check(ask('bundle_add ' + own) == 'resp 0', "bundle_add takes a plugin's own bundle before the plugin is added, reached by a link in the world")
 check(ask('add %s 2' % lv2) == 'resp 2', 'the LV2 fixture is added through the adapter')
 check(ask('preset_list 2') == 'resp 3', "preset_list counts the bundle's two presets for the fixture, not the CV twin's, and the user's one")
 rows = [ask('preset_get 2 %d' % i) for i in range(3)]
@@ -229,6 +234,117 @@ check(r == {'name': 'quiet', 'loadKey': '%s-preset:quiet' % lv2, 'location': 'pl
 r = shown('preset_show 2 ' + mine)
 check(r == {'name': 'mine', 'loadKey': mine, 'location': 'plugin'}, "preset_show of the user's LV2 preset: its URI is its key: %s" % r)
 check(ask('preset_load 2 %s-preset:none' % lv2) != 'resp 0', 'an LV2 key the bundle does not hold is refused')
+
+# a preset bundle written after the host started: unknown until bundle_add names it, and then it lists and loads
+def bundle(name, label, gain):
+    """a user's preset bundle of the fixture, as an LV2 host writes one: its directory and its preset's URI"""
+    where = '%s/late/%s.lv2' % (runtime, name)
+    os.makedirs(where)
+    prefixes = ('@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n'
+                '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n')
+    applies = 'a pset:Preset ; lv2:appliesTo <%s>' % lv2
+    open(where + '/manifest.ttl', 'w').write('%s<p.ttl> %s ; rdfs:seeAlso <p.ttl> .\n' % (prefixes, applies))
+    open(where + '/p.ttl', 'w').write('%s<> %s ; rdfs:label "%s" ; lv2:port [ lv2:symbol "gain_db" ; pset:value %s ] .\n'
+                                      % (prefixes, applies, label, gain))
+    return where, 'file://%s/p.ttl' % where
+gain = lambda: float(ask('param_get 2 gain_db').split()[-1])
+def listed(n):
+    return [ask('preset_get %d %d' % (n, i)) for i in range(int(ask('preset_list %d' % n).split()[1]))]
+where, late = bundle('late', 'late', '-9.0')
+check(ask('preset_load 2 ' + late) == 'resp -104 PRESET_NOT_OFFERED', 'a bundle written after the start is not known yet')
+r = ask('bundle_add ' + where)
+check(r == 'resp 0', 'bundle_add takes a bundle (%s)' % r)
+check('resp 0 %s late' % late in listed(2), 'its preset is listed: %s' % listed(2))
+r = ask('preset_load 2 ' + late)
+check(r == 'resp 0' and abs(gain() + 9) < 1e-4, 'and loads: %s, gain %s' % (r, gain()))
+check(ask('bundle_add ' + where) == 'resp 0' and len(listed(2)) == 4, 'the same bundle added again is listed once: %s' % listed(2))
+check(ask('bundle_add ' + runtime + '/user/my-fixture.lv2') == 'resp 0' and len(listed(2)) == 4,
+      'nor is one the LV2 path reached through a link, added by its own name: %s' % listed(2))
+for bad in ('relative.lv2', runtime + '/none.lv2', runtime + '/user'):
+    check(ask('bundle_add ' + bad) == 'resp -902', 'bundle_add of what is no bundle is refused: ' + bad)
+
+# preset_save of an LV2 plugin is a standard preset bundle, <dir>/<file name>.lv2, never a file of ours
+home = runtime + '/user presets'
+check(ask('param_set 2 gain_db -15') == 'resp 0', 'gain set to -15')
+r = save(2, home + '/warm', 'Warm Pad')
+check(r == 'resp 0', 'preset_save of the LV2 plugin (%s)' % r)
+check(not os.path.exists(home + '/warm'), 'it writes no org.openmixer.preset: %s' % os.listdir(home))
+wrote = sorted(os.listdir(home + '/warm.lv2')) if os.path.isdir(home + '/warm.lv2') else None
+check(wrote == ['manifest.ttl', 'warm.ttl'], 'the bundle warm.lv2 holds its manifest and its preset: %s' % wrote)
+row = [r.split(' ', 3) for r in listed(2) if r.endswith(' Warm Pad')]
+check(len(row) == 1 and row[0][2].endswith('/warm.lv2/warm.ttl'), 'the saved preset is listed at once, by its label: %s' % row)
+warm = row[0][2] if row else 'none'
+check(ask('param_set 2 gain_db -3') == 'resp 0' and abs(gain() + 3) < 1e-4, 'gain moved to -3')
+r = ask('preset_load 2 ' + warm)
+check(r == 'resp 0' and abs(gain() + 15) < 1e-4, 'and loads back without a restart: %s, gain %s' % (r, gain()))
+check(ask('param_set 2 gain_db -18') == 'resp 0' and save(2, home + '/warm', 'Warmer') == 'resp 0', 'a save over the bundle')
+check(ask('preset_load 2 %s-preset:quiet' % lv2) == 'resp 0', 'another preset loaded')
+r = ask('preset_load 2 ' + warm)
+check(r == 'resp 0' and abs(gain() + 18) < 1e-4, 'the preset is the later save: %s, gain %s' % (r, gain()))
+names = [r.split(' ', 3)[3] for r in listed(2) if warm in r]
+check(names == ['Warmer'], 'listed once, by its new label: %s' % names)
+open(home + '/taken.lv2', 'w').write('a file')
+check(save(2, home + '/taken', 'X').startswith('resp -104 '), 'a bundle whose name a file has is refused')
+check(open(home + '/taken.lv2').read() == 'a file', 'and the file is untouched')
+# the plugin's own bundle named again now that it is open, by the name the world's link hides
+check(ask('bundle_add ' + own) == 'resp 0' and len(listed(2)) == 5, "a plugin's bundle added again changes nothing: %s" % listed(2))
+r = ask('add %s 7' % lv2)
+check(r == 'resp 7' and ask('remove 7') == 'resp 0', 'and the plugin is still added: %s' % r)
+
+# a plugin whose state is a file (makePath): the bundle holds the file and names it relative to itself, so it can be moved
+paths = 'urn:openmixer:test:path-fixture'
+check(ask('add %s 7' % paths) == 'resp 7' and ask('param_set 7 level 2.5') == 'resp 0', 'a plugin with a file in its state')
+r = save(7, home + '/take', 'Take')
+held = {os.path.relpath(os.path.join(at, n), home + '/take.lv2'): open(os.path.join(at, n)).read()
+        for at, _, names in os.walk(home + '/take.lv2') for n in names}
+files = {n: text for n, text in held.items() if not n.endswith('.ttl')}
+check(r == 'resp 0' and list(files.values()) == ['2.5\n'], 'its preset bundle holds the file (%s): %s' % (r, files))
+turtle = ''.join(text for n, text in held.items() if n.endswith('.ttl'))
+check(files and all('<%s>' % n in turtle for n in files) and runtime not in turtle, 'named relative to the bundle: %s' % turtle)
+key = [row.split(' ', 3)[2] for row in listed(7) if row.endswith(' Take')]
+check(ask('param_set 7 level 1') == 'resp 0' and key and ask('preset_load 7 ' + key[0]) == 'resp 0'
+      and float(ask('param_get 7 level').split()[-1]) == 2.5, 'and it loads back: %s' % key)
+# this plugin's own bundle named again now that the add opened it, by the name the world's link hides
+check(ask('bundle_add ' + os.path.realpath(runtime + '/world/omx-path-fixture.lv2')) == 'resp 0', "a plugin's open bundle is taken")
+r = ask('add %s 8' % paths)
+check(r == 'resp 8' and ask('remove 8') == 'resp 0', 'and the plugin is still added: %s' % r)
+# and a file that cannot be kept in the bundle refuses the save: a preset never names a file it does not hold
+os.makedirs(home + '/lost.lv2')
+open(home + '/lost.lv2/takes', 'w').write('in the way')
+check(save(7, home + '/lost', 'Lost').startswith('resp -104 '), 'a save whose file cannot be copied is refused')
+check(ask('remove 7') == 'resp 0', 'removed')
+
+# a file named by a path property, on a plugin whose patch port declares no rsz:minimumSize (eg-params' way): it is set,
+# named by its whole path in the preset (the user's own file, never copied), and comes back on load
+nosize, gainfile = 'urn:openmixer:test:property-fixture#nosize', 'urn:openmixer:test:property-fixture#gainfile'
+first, second = runtime + '/first.txt', runtime + '/second.txt'
+open(first, 'w').write('-12\n')
+open(second, 'w').write('-6\n')
+names = lambda: ask('patch_get 7 ' + gainfile)
+check(ask('add %s 7' % nosize) == 'resp 7', 'a plugin with a path property and no rsz:minimumSize')
+r = ask('patch_set 7 %s %s' % (gainfile, first))
+check(r == 'resp 0' and names() == 'resp 0 ' + first, 'its path is set (%s) and the plugin names it: %s' % (r, names()))
+r = save(7, home + '/sample', 'Sample')
+turtle = ''.join(open(home + '/sample.lv2/' + n).read() for n in sorted(os.listdir(home + '/sample.lv2'))) if r == 'resp 0' else ''
+check('<file://%s>' % first in turtle, 'its preset names the file (%s): %s' % (r, turtle))
+key = [row.split(' ', 3)[2] for row in listed(7) if row.endswith(' Sample')]
+check(ask('patch_set 7 %s %s' % (gainfile, second)) == 'resp 0' and names() == 'resp 0 ' + second, 'another file set: %s' % names())
+r = ask('preset_load 7 ' + key[0]) if key else 'not listed'
+check(r == 'resp 0' and names() == 'resp 0 ' + first, 'the preset brings the first back (%s): %s' % (r, names()))
+check(ask('remove 7') == 'resp 0', 'removed')
+
+# a preset 0.43.0 and earlier saved for an LV2 plugin as an org.openmixer.preset file still loads by its path
+fingerprint = ask('pin_layout 2').split(' ', 2)[2]
+turtle = ('@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n'
+          '<%s> a pset:Preset ; lv2:appliesTo <%s> ; lv2:port [ lv2:symbol "gain_db" ; pset:value -7.5 ] .\n' % (lv2, lv2))
+old = {'format': 'org.openmixer.preset/2', 'id': lv2 + '@2026-12-01T00:00:00Z', 'name': 'Old',
+       'createdAt': '2026-12-01T00:00:00Z', 'modifiedAt': '2026-12-01T00:00:00Z',
+       'plugin': {'id': lv2, 'version': '', 'fingerprint': fingerprint}, 'carries': 'params+state',
+       'params': [{'symbol': 'gain_db', 'unit': '', 'value': -7.5}],
+       'state': {'encoding': 'base64', 'context': 'lv2', 'bytes': base64.b64encode(turtle.encode()).decode()}}
+open(home + '/old', 'w').write(json.dumps(old))
+r = ask('preset_load 2 ' + (home + '/old').replace(' ', '%20'))
+check(r == 'resp 0' and abs(gain() + 7.5) < 1e-4, 'an LV2 preset saved in the earlier JSON form still loads: %s, gain %s' % (r, gain()))
 
 # a preset file of ours: fake_mover, parameters and no state
 check(ask('add clap:%s#org.omx-clap-host.test.mover 3' % mover) == 'resp 3', 'the mover is added')

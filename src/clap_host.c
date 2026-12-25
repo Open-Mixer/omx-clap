@@ -53,6 +53,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <omx-contract/check.h>
 #include <omx-clap/host.h>
 #include <omx-clap/meters.h>
 #include "idle_hold.h"
@@ -681,6 +682,17 @@ static uint64_t now_ns(void)
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+
+/** The clock `us` microseconds from now: what a bounded wait compares now_ns() with. A wait that summed its nominal sleeps
+ * instead ran long by the sleeps' own excess (a usleep of 10 us lasts 60 to 80 us: a 1 s unpublish took 8 s).
+ * PRE: none. POST: the deadline is `us` microseconds past a reading of the clock taken here. */
+static uint64_t deadline_ns(unsigned us)
+{
+    const uint64_t deadline = now_ns() + (uint64_t)us * 1000u;
+
+    OMXC_POST(deadline - (uint64_t)us * 1000u <= now_ns());
+    return deadline;
 }
 
 /* timer-support: a slot of the instance, its first call one period from now; the tick calls on_timer when it is due */
@@ -2419,20 +2431,21 @@ static void publish_latency(struct omx_clap_instance *in)
 }
 
 /* no cycle came to stop the stage: the control thread stops it in the cycle's place */
+/** The stage asked to stop and waited for, on the clock, up to OMX_HOSTED_STAGE_ROLE_TIMEOUT_US; past it the control thread
+ * takes the role and stops the plugin itself (no cycle is calling the stage).
+ * PRE: in != NULL.
+ * POST: 0, the stage no longer STOPPING. */
 static int wait_stopped(struct omx_clap_instance *in)
 {
-    uint32_t expected = OMX_CLAP_PROCESSING;
-    unsigned waited = 0;
+    uint32_t st;
+    uint64_t deadline;
 
-    if (!atomic_compare_exchange_strong(&in->stage.state, &expected, OMX_CLAP_STOPPING))
+    OMXC_PRE(in != NULL);
+    deadline = deadline_ns(OMX_HOSTED_STAGE_ROLE_TIMEOUT_US);
+    omx_clap_request_stop(&in->stage);
+    while ((st = atomic_load(&in->stage.state)) == OMX_CLAP_STOPPING)
     {
-        expected = OMX_CLAP_ARMED;
-        atomic_compare_exchange_strong(&in->stage.state, &expected, OMX_CLAP_STOPPED);
-    }
-
-    while (atomic_load(&in->stage.state) == OMX_CLAP_STOPPING)
-    {
-        if (waited >= OMX_HOSTED_STAGE_ROLE_TIMEOUT_US)
+        if (now_ns() >= deadline)
         {
             struct omx_clap_role role;
 
@@ -2440,11 +2453,12 @@ static int wait_stopped(struct omx_clap_instance *in)
             if (role.state == OMX_CLAP_STOPPING && in->plugin->stop_processing)
                 omx_abi_g(OMX_ABI_GUARD_OF(in), "stop_processing", (const void *)in->plugin->stop_processing, OMX_ABI_A(in->plugin), 0, 0, 0, 0, 0);
             omx_clap_host_release_role(in, &role, OMX_CLAP_STOPPED);
-            return 0;
+            st = OMX_CLAP_STOPPED;
+            break;
         }
         usleep(OMX_HOSTED_STAGE_ROLE_POLL_US);
-        waited += OMX_HOSTED_STAGE_ROLE_POLL_US;
     }
+    OMXC_POST(st != OMX_CLAP_STOPPING);
     return 0;
 }
 
@@ -2881,8 +2895,14 @@ int omx_clap_host_entry_resource_hints(const clap_plugin_entry_t *entry, const c
     return binary_resource_hints(bin, id, sample_rate, hints, why);
 }
 
+/** The resource hints of the open instance and why they were refused, as omx-clap/host.h says.
+ * PRE: `in` is NULL or an open instance, whose refused declaration states no hint (asserted).
+ * POST: -1 exactly when the declaration was refused, 1 exactly when it states a hint (asserted). */
 int omx_clap_host_resource_hints(const struct omx_clap_instance *in, omx_resource_hints_t *hints, const char **why)
 {
+    int rc;
+
+    assert(!in || !in->resource_hints_why || in->resource_hints.declared == 0);
     if (hints)
     {
         if (in)
@@ -2892,11 +2912,9 @@ int omx_clap_host_resource_hints(const struct omx_clap_instance *in, omx_resourc
     }
     if (why)
         *why = in ? in->resource_hints_why : NULL;
-    if (!in)
-        return 0;
-    if (in->resource_hints_why)
-        return -1;
-    return in->resource_hints.declared != 0;
+    rc = !in ? 0 : in->resource_hints_why ? -1 : in->resource_hints.declared != 0;
+    assert((rc == -1) == (in && in->resource_hints_why) && (rc == 1) == (in && in->resource_hints.declared != 0));
+    return rc;
 }
 
 const char *omx_clap_resource_hint_word(uint32_t index)
@@ -3607,29 +3625,33 @@ const char *omx_clap_host_fault_code(const struct omx_clap_instance *in)
 ************************************************************************************************************************
 */
 
+/** Take the audio role (host.h): the stage held or already the control thread's, the cycle under way waited out.
+ * PRE: in != NULL, role != NULL.
+ * POST: the cycle under way has ended and none calls the plugin until the role is given back (one that arrives meanwhile
+ * passes the lane through); `*role` holds what to give back; the control thread holds the audio role. */
 void omx_clap_host_take_role(struct omx_clap_instance *in, struct omx_clap_role *role)
 {
-    uint32_t state = atomic_load(&in->stage.state);
-    unsigned waited = 0;
+    uint32_t state, under_way;
+    uint64_t started;
 
+    OMXC_PRE(in != NULL && role != NULL);
+    state = atomic_load(&in->stage.state);
+    started = now_ns();
     // a stage that is not running is the control thread's already; a running or armed one is held, so the cycle that
     // arrives meanwhile passes the lane through
     while (state != OMX_CLAP_IDLE && state != OMX_CLAP_STOPPED && state != OMX_CLAP_HELD
            && !atomic_compare_exchange_weak(&in->stage.state, &state, OMX_CLAP_HELD))
         ;
     // the cycle under way is waited out however long it runs: the plugin is never called from two threads at once. Past
-    // OMX_HOSTED_STAGE_ROLE_TIMEOUT_US the wait is said once, when it ends
-    while (atomic_load(&in->stage.in_cycle))
-    {
+    // OMX_HOSTED_STAGE_ROLE_TIMEOUT_US on the clock the wait is said once, when it ends
+    while ((under_way = atomic_load(&in->stage.in_cycle)) != 0u)
         usleep(OMX_HOSTED_STAGE_ROLE_POLL_US);
-        waited += OMX_HOSTED_STAGE_ROLE_POLL_US;
-    }
-    if (waited >= OMX_HOSTED_STAGE_ROLE_TIMEOUT_US)
+    if (now_ns() - started >= (uint64_t)OMX_HOSTED_STAGE_ROLE_TIMEOUT_US * 1000u)
     {
         char line[96];
 
         snprintf(line, sizeof(line), "the control thread waited %u ms for process() to return before calling the plugin",
-                 waited / 1000u);
+                 (unsigned)((now_ns() - started) / 1000000u));
         log_to_ring(in, line);
     }
 
@@ -3638,6 +3660,8 @@ void omx_clap_host_take_role(struct omx_clap_instance *in, struct omx_clap_role 
     role->held = in->audio_role_held;
     in->audio_thread = pthread_self();
     in->audio_role_held = 1;
+    // what this function read, never `in_cycle` again: a cycle that passes the held stage sets it for a moment
+    OMXC_POST(under_way == 0u);
 }
 
 void omx_clap_host_release_role(struct omx_clap_instance *in, const struct omx_clap_role *role, uint32_t state)
@@ -3920,21 +3944,31 @@ void omx_clap_host_arm(struct omx_clap_instance *in)
     omx_clap_arm(&in->stage);
 }
 
+/** Unpublish (host.h): the stop asked of the RT and waited for on the clock, `timeout_us` at most, polling every `poll_us`.
+ * PRE: in != NULL.
+ * POST: 0 with the stage IDLE and the audio role released; -1 with the stage STOPPING when last looked at, `timeout_us`
+ * passed on the clock since the call: a cycle may still answer. */
 int omx_clap_host_unpublish(struct omx_clap_instance *in, unsigned poll_us, unsigned timeout_us)
 {
-    unsigned waited = 0;
+    uint32_t st;
+    uint64_t deadline;
 
+    OMXC_PRE(in != NULL);
+    deadline = deadline_ns(timeout_us);
     omx_clap_request_stop(&in->stage);
-    while (!omx_clap_stopped(&in->stage))
+    while ((st = atomic_load(&in->stage.state)) != OMX_CLAP_STOPPED && st != OMX_CLAP_IDLE)
     {
-        if (waited >= timeout_us)
+        if (now_ns() >= deadline)
+        {
+            OMXC_POST(st == OMX_CLAP_STOPPING);
             return -1;
+        }
         usleep(poll_us);
-        waited += poll_us;
     }
     in->audio_role_held = 0;
     set_role_predicate(in, NULL, NULL);
     atomic_store_explicit(&in->stage.state, OMX_CLAP_IDLE, memory_order_release);
+    OMXC_POST(st == OMX_CLAP_STOPPED || st == OMX_CLAP_IDLE);
     return 0;
 }
 
@@ -3970,10 +4004,14 @@ static int activate_after_deactivate(struct omx_clap_instance *in, double rate, 
     return omx_clap_host_activate(in, rate, max_block, why) == 0 ? 0 : -1;
 }
 
+/** Restart (host.h): stopped, deactivated, activated at the same rate and block, armed again; a rescan leaves it inactive.
+ * PRE: in != NULL.
+ * POST: 0 with the instance active and armed; OMX_CLAP_RESTART_RESCANNED with it inactive; or -1, not restarted. */
 int omx_clap_host_restart(struct omx_clap_instance *in)
 {
     int ret;
 
+    OMXC_PRE(in != NULL);
     const double rate = in->rate;
     const uint32_t max_block = in->max_block;
     const pthread_t thread = in->audio_thread;
@@ -3984,6 +4022,8 @@ int omx_clap_host_restart(struct omx_clap_instance *in)
     atomic_store_explicit(&in->restart_requested, 0u, memory_order_relaxed);
     if (wait_stopped(in) != 0)
         return -1;
+    // the values a cycle has not taken yet are the plugin's before the deactivate drops the queue they wait in
+    omx_clap_host_param_deliver(in);
     omx_clap_host_stop(in);
     omx_clap_host_deactivate(in);
     // a rescan in that deactivate leaves it inactive, its audio role kept for the activate after the re-read
@@ -3994,6 +4034,7 @@ int omx_clap_host_restart(struct omx_clap_instance *in)
     in->audio_role_held = held;
     if (ret == 0)
         omx_clap_arm(&in->stage);
+    OMXC_POST(ret == 0 ? in->active : !in->active);
     return ret;
 }
 
@@ -4342,20 +4383,29 @@ void omx_clap_host_param_deliver(struct omx_clap_instance *in)
     omx_clap_host_release_role(in, &role, role.state);
 }
 
+/** Settle (host.h): the queued writes waited for on the clock, `timeout_us` at most; delivered when no cycle took them.
+ * PRE: in != NULL.
+ * POST: on an active instance with params.flush, nothing is queued or a cycle ran since the call. */
 void omx_clap_host_settle(struct omx_clap_instance *in, unsigned timeout_us)
 {
-    const uint32_t runs = atomic_load(&in->stage.h.runs);
-    unsigned waited = 0;
+    uint32_t runs, left;
+    int ran;
+    uint64_t deadline;
 
+    OMXC_PRE(in != NULL);
+    runs = atomic_load(&in->stage.h.runs);
+    deadline = deadline_ns(timeout_us);
     if (!in->active)
         return;
-    while (omx_clap_queue_pending(&in->stage.queue) > 0 && waited < timeout_us)
-    {
+    while ((left = omx_clap_queue_pending(&in->stage.queue)) > 0 && now_ns() < deadline)
         usleep(OMX_HOSTED_STAGE_ROLE_POLL_US);
-        waited += OMX_HOSTED_STAGE_ROLE_POLL_US;
-    }
-    if (omx_clap_queue_pending(&in->stage.queue) > 0 && atomic_load(&in->stage.h.runs) == runs)
+    ran = atomic_load(&in->stage.h.runs) != runs;
+    if (left > 0 && !ran)
+    {
         omx_clap_host_param_deliver(in);
+        left = omx_clap_queue_pending(&in->stage.queue);
+    }
+    OMXC_POST(!in->params || !in->params->flush || left == 0 || ran);
 }
 
 int omx_clap_host_param_read(struct omx_clap_instance *in, clap_id id, double *value)
@@ -4433,44 +4483,61 @@ int omx_clap_host_state_save(struct omx_clap_instance *in, void *buf, size_t cap
     return 0;
 }
 
-/* state.load and preset-load's from_location are main-thread calls and a plugin may answer false while it processes, as
+static void properties_flush(struct omx_clap_instance *in);
+
+/** state.load and preset-load's from_location are main-thread calls and a plugin may answer false while it processes, as
  * most of omx-plugins do, so a running instance is taken out of processing first: the cycles pass its lane through, with the plugin active and its
  * tails kept (a deactivate would lose them, and an LV2 plugin's activate loads its default state). 1 when it was: it runs
- * again with state_load_done. A cycle may turn ARMED into PROCESSING while wait_stopped looks, hence the loop. */
+ * again with state_load_done. A value or a property set queued before the load is given to the plugin before it, never put
+ * over what it loads.
+ * PRE: in != NULL.
+ * POST: 1 when it was processing, else 0; an active instance is out of processing. */
 static int state_load_begin(struct omx_clap_instance *in)
 {
-    uint32_t st = atomic_load(&in->stage.state);
+    uint32_t st;
     int stopped = 0;
 
-    while (in->active && (st == OMX_CLAP_ARMED || st == OMX_CLAP_PROCESSING || st == OMX_CLAP_STOPPING))
+    OMXC_PRE(in != NULL);
+    st = atomic_load(&in->stage.state);
+    if (in->active && (st == OMX_CLAP_ARMED || st == OMX_CLAP_PROCESSING || st == OMX_CLAP_STOPPING))
     {
         wait_stopped(in);
         stopped = 1;
         st = atomic_load(&in->stage.state);
     }
+    omx_clap_host_param_deliver(in);
+    if (in->extra_in)
+        properties_flush(in);
+    OMXC_POST(!in->active || (st != OMX_CLAP_ARMED && st != OMX_CLAP_PROCESSING && st != OMX_CLAP_STOPPING));
     return stopped;
 }
 
-/* the instance taken out of processing for a load runs again, and the load is applied once its plugin has run once since:
+/** The instance taken out of processing for a load runs again, and the load is applied once its plugin has run once since:
  * a plugin may take a preset or a state and apply it on its audio thread (Surge XT does, its loaded() said at once). The
  * plugin is woken, so a sleeping one runs the next block, and armed; the first cycle after that turns it PROCESSING and
  * calls process(), so PROCESSING with no cycle under way is that cycle done. 0 when it was, or when the instance was not
  * processing (nothing runs it until it is, and nothing here can tell); OMX_CLAP_HOST_NOT_APPLIED when
- * OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US passed first (omx-clap#24). */
+ * OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US passed on the clock first (omx-clap#24).
+ * PRE: in != NULL.
+ * POST: 0, or OMX_CLAP_HOST_NOT_APPLIED with the wait passed on the clock. */
 static int state_load_done(struct omx_clap_instance *in, int stopped)
 {
-    unsigned waited = 0;
+    uint64_t deadline;
 
+    OMXC_PRE(in != NULL);
     if (!stopped)
         return 0;
+    deadline = deadline_ns(OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US);
     atomic_store_explicit(&in->sleep.wake, 1u, memory_order_relaxed);
     omx_clap_arm(&in->stage);
     while (atomic_load(&in->stage.state) != OMX_CLAP_PROCESSING || atomic_load(&in->stage.in_cycle))
     {
-        if (waited >= OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US)
+        if (now_ns() >= deadline)
+        {
+            OMXC_POST(now_ns() >= deadline);
             return OMX_CLAP_HOST_NOT_APPLIED;
+        }
         usleep(OMX_HOSTED_STAGE_ROLE_POLL_US);
-        waited += OMX_HOSTED_STAGE_ROLE_POLL_US;
     }
     return 0;
 }
@@ -4590,12 +4657,15 @@ int32_t omx_clap_host_property_get(struct omx_clap_instance *in, clap_id id, cha
     return OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "properties.get_value", in->properties->get_value, in->plugin, id, value, capacity);
 }
 
-/* the ring's sets into the plugin through params.flush while no cycle runs, holding the audio role as parameters are */
+/** The ring's sets into the plugin through params.flush while no cycle runs, holding the audio role as parameters are.
+ * PRE: in != NULL.
+ * POST: none waits for a plugin with params.flush. */
 static void properties_flush(struct omx_clap_instance *in)
 {
     const clap_output_events_t oe = { NULL, drop_event };
     struct omx_clap_role role;
 
+    OMXC_PRE(in != NULL);
     if (!in->params || !in->params->flush)
         return;
     omx_clap_host_take_role(in, &role);
@@ -4615,6 +4685,7 @@ static void properties_flush(struct omx_clap_instance *in)
         in->prop_n = 0;
     }
     in->prop_seen = 0;
+    OMXC_POST(in->prop_n == 0);
     omx_clap_host_release_role(in, &role, role.state);
 }
 

@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# lv2_restate_fixture.c's ports: a mono pair, the gain, a switch and a stepped value. Preset both states the gain as a
+# port value and in the plugin's state; chunk states it in the plugin's state alone, so no port follows it.
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix owl:   <http://www.w3.org/2002/07/owl#> .
+@prefix pset:  <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
+@prefix work:  <http://lv2plug.in/ns/ext/worker#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:openmixer:test:restate-fixture>
+    a lv2:Plugin , lv2:AmplifierPlugin ;
+    doap:name "openmixer restate fixture" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature urid:map ;
+    lv2:extensionData state:interface ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 2 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+        lv2:default 0.8 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 3 ; lv2:symbol "switch" ; lv2:name "Switch" ;
+        lv2:portProperty lv2:toggled ; lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 4 ; lv2:symbol "steps" ; lv2:name "Steps" ;
+        lv2:portProperty lv2:integer ; lv2:default 4 ; lv2:minimum -4 ; lv2:maximum 4
+    ] .
+
+<urn:openmixer:test:restate-fixture#live>
+    a lv2:Plugin , lv2:AmplifierPlugin ;
+    doap:name "openmixer restate fixture (live twin)" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature urid:map ;
+    lv2:optionalFeature work:schedule , state:threadSafeRestore ;
+    lv2:extensionData state:interface , work:interface ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 2 ; lv2:symbol "gain" ; lv2:name "Gain" ;
+        lv2:default 0.8 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 3 ; lv2:symbol "switch" ; lv2:name "Switch" ;
+        lv2:portProperty lv2:toggled ; lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ; lv2:index 4 ; lv2:symbol "steps" ; lv2:name "Steps" ;
+        lv2:portProperty lv2:integer ; lv2:default 4 ; lv2:minimum -4 ; lv2:maximum 4
+    ] .
+
+<urn:openmixer:test:restate-fixture-preset:both>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:restate-fixture> ;
+    rdfs:label "both" ;
+    lv2:port [
+        lv2:symbol "gain" ; pset:value 0.4
+    ] ;
+    state:state [
+        <urn:openmixer:test:restate-fixture#gain> "0.4"^^xsd:float
+    ] .
+
+<urn:openmixer:test:restate-fixture-preset:chunk>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:restate-fixture> ;
+    rdfs:label "chunk" ;
+    state:state [
+        <urn:openmixer:test:restate-fixture#gain> "0.2"^^xsd:float
+    ] .
+
+<urn:openmixer:test:restate-fixture#gain>
+    a rdf:Property , owl:DatatypeProperty ;
+    rdfs:label "gain" ;
+    rdfs:range xsd:float .

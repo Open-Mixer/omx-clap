@@ -32,6 +32,7 @@
 ************************************************************************************************************************
 */
 
+#include <assert.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -51,7 +52,9 @@
 #include "scan_fields.h"
 #include "scan_panel.h"
 
+#include <plugin-hostd-protocol/numbers.h>
 #include <plugin-hostd-protocol/surface.h>
+#include <omx-contract/check.h>
 #include <omx-contract/domain.h>
 
 
@@ -383,8 +386,9 @@ static const prefix_t g_prefixes[] = {
 };
 
 /* the fields asked of an LV2 plugin and of each port: every property TERM (plugin-db's lv2 domain) but lv2:port and
- * lv2:index, the scopes themselves, and the RDF and DOAP predicates the table reads; 1: a resource it names is written by
- * its label (a port group) */
+ * lv2:index, the scopes themselves, and the RDF and DOAP predicates the table reads; rdfs:range is the range of each
+ * parameter the plugin names, written "<parameter> <range>"; 1: a resource it names is written by its label (a port
+ * group) */
 static const struct { const char *curie; int by_label; } g_lv2_fields[] = {
     { "atom:beatTime", 0 },
     { "atom:bufferType", 0 },
@@ -471,6 +475,7 @@ static const struct { const char *curie; int by_label; } g_lv2_fields[] = {
     { "pset:value", 0 },
     { "rdf:type", 0 },
     { "rdfs:comment", 0 },
+    { "rdfs:range", 0 },
     { "rdfs:seeAlso", 0 },
     { "rsz:asLargeAs", 0 },
     { "rsz:minimumSize", 0 },
@@ -536,11 +541,15 @@ static void record_text(const char *scope, const char *field, const char *value)
         record(scope, field, value);
 }
 
+/** One record whose value is a number, %.17g.
+ * PRE: scope and field are not NULL.
+ * POST: none: the stream keeps its own error. */
 static void record_number(const char *scope, const char *field, double value)
 {
     char text[64];
 
-    snprintf(text, sizeof(text), "%.17g", value);
+    OMXC_PRE(scope != NULL && field != NULL);
+    (void)phd_number_print(text, sizeof(text), "%.17g", value);
     record(scope, field, text);
 }
 
@@ -651,13 +660,19 @@ static void clap_meters(const struct omx_clap_instance *in)
     }
 }
 
+/** The records of the parameters: each one's info, its contract, and an enumeration's values with their texts.
+ * PRE: the instance has its plugin.
+ * POST: none: the stream keeps its own error. */
 static void clap_params(const struct omx_clap_instance *in)
 {
-    const clap_plugin_params_t *params = in->params;
-    const uint32_t count = params ? OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "params.count", params->count, in->plugin) : 0;
-    const omx_clap_plugin_param_contract_ext_t *contract = clap_contract(in);
-    uint32_t i;
+    const clap_plugin_params_t *params;
+    const omx_clap_plugin_param_contract_ext_t *contract;
+    uint32_t i, count;
 
+    OMXC_PRE(in != NULL && in->plugin != NULL);
+    params = in->params;
+    count = params ? OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "params.count", params->count, in->plugin) : 0;
+    contract = clap_contract(in);
     for (i = 0; i < count; i++)
     {
         clap_param_info_t info;
@@ -692,7 +707,7 @@ static void clap_params(const struct omx_clap_instance *in)
                 if (!OMX_ABI_BOOL(omx_abi_gd(OMX_ABI_GUARD_OF(in), "params.value_to_text", (const void *)params->value_to_text, OMX_ABI_A(in->plugin), OMX_ABI_A(info.id), OMX_ABI_A(text), OMX_ABI_A(sizeof(text)), v)))
                     continue;
                 text[sizeof(text) - 1] = '\0';
-                snprintf(point, sizeof(point), "%.17g %s", v, text);
+                (void)phd_number_print(point, sizeof(point), "%.17g %s", v, text);
                 record(scope, "clap_plugin_params.value_to_text", point);
             }
         }
@@ -1024,11 +1039,17 @@ static void lv2_uri_text(const char *uri, char *buf, size_t size)
     snprintf(buf, size, "%s", uri);
 }
 
+/** [main] The record of one value lv2_bundle_fields hands back (lv2_field_fn): plugin-scoped for port -1, else
+ * port-scoped; a URI written by its prefix, a URI pair as its two URIs so written and joined by one space.
+ * PRE: `ask` indexes g_lv2_fields and `value` is set.
+ * POST: none (one record written, or none for an empty value or a pair without its space). */
 static void lv2_field(void *ctx, int32_t port, uint32_t ask, enum lv2_field_kind kind, const char *value)
 {
-    char scope[32], text[PATH_MAX + 64];
+    char scope[32], text[2 * (PATH_MAX + 64)], raw[PATH_MAX + 64], second[PATH_MAX + 64];
+    const char *space;
 
     (void)ctx;
+    assert(ask < sizeof(g_lv2_fields) / sizeof(g_lv2_fields[0]) && value);
     if (port < 0)
         snprintf(scope, sizeof(scope), "%s", SCOPE(PLUGIN));
     else
@@ -1036,6 +1057,18 @@ static void lv2_field(void *ctx, int32_t port, uint32_t ask, enum lv2_field_kind
     if (kind == LV2_FIELD_URI)
     {
         lv2_uri_text(value, text, sizeof(text));
+        value = text;
+    }
+    else if (kind == LV2_FIELD_URI_PAIR)
+    {
+        // "<parameter> <range>": each URI written as any other, the two joined by one space
+        space = strchr(value, ' ');
+        if (!space || (size_t)(space - value) >= sizeof(raw))
+            return;
+        snprintf(raw, sizeof(raw), "%.*s", (int)(space - value), value);
+        lv2_uri_text(space + 1, second, sizeof(second));
+        lv2_uri_text(raw, text, sizeof(raw));
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), " %s", second);
         value = text;
     }
     record_text(scope, g_lv2_fields[ask].curie, value);
@@ -1146,7 +1179,7 @@ int scan_fields_list(void)
 
 /* the line that closes the child's dump on the pipe: the parent writes the dump only when it reads this as its end, so
  * a child that leaves early (a plugin that calls exit(0) in its code) gives no dump, not an empty one */
-static const char g_dump_end[] = "# omx-clap-scan --fields end\n";
+static const char DUMP_END[] = "# omx-clap-scan --fields end\n";
 
 /* all of buffer to fd, through a short write and a signal */
 static int write_all(int fd, const char *buffer, size_t size)
@@ -1165,14 +1198,18 @@ static int write_all(int fd, const char *buffer, size_t size)
     return 0;
 }
 
-/* the dump itself, in the child: the plugin's code runs here and only here; the whole dump, its version line first and
- * g_dump_end last, goes to fd once the plugin is done with */
+/** @brief The dump itself, in the child: the plugin's code runs here and only here.
+ * PRE: `target` begins with clap: or lv2:, and `fd` is open for writing.
+ * POST: 0 with the whole dump on `fd`, its version line first and DUMP_END last, once the plugin is done with; 1 when
+ * there is none, and then what `fd` got has no DUMP_END.
+ */
 static int fields_dump(const char *target, int fd)
 {
     char *dump = NULL, head[64];
     size_t size = 0;
     int rc;
 
+    OMXC_PRE(target != NULL && (strncmp(target, "clap:", 5) == 0 || strncmp(target, "lv2:", 4) == 0) && fd >= 0);
     // what the plugin prints goes to stderr; the dump to the pipe, once it is whole
     fflush(stdout);
     g_out = open_memstream(&dump, &size);
@@ -1199,10 +1236,11 @@ static int fields_dump(const char *target, int fd)
     {
         snprintf(head, sizeof(head), "# omx-clap-scan --fields %d\n", FIELDS_VERSION);
         if (write_all(fd, head, strlen(head)) < 0 || write_all(fd, dump, size) < 0
-            || write_all(fd, g_dump_end, sizeof(g_dump_end) - 1) < 0)
+            || write_all(fd, DUMP_END, sizeof(DUMP_END) - 1) < 0)
             rc = 1;
     }
     free(dump);
+    OMXC_POST(rc == 0 || rc == 1);
     return rc;
 }
 
@@ -1252,18 +1290,24 @@ static int fields_timeout(void)
     return *end == '\0' && seconds >= 1 && seconds <= FIELDS_TIMEOUT_MAX_S ? (int)seconds : FIELDS_TIMEOUT_S;
 }
 
-/* the dump is made in a child, as a listing's file is: a plugin that crashes or hangs in its entry, init or a call
- * (tests/crash_plugin.c aborts in clap_entry.init) takes the child, never the scanner. The child hands its dump over a
- * pipe and the parent writes it to stdout only when it is whole, from its version line to g_dump_end: a child that
- * crashes, hangs or leaves early leaves stdout empty, and the reason goes to stderr */
+/** @brief omx-clap-scan --fields <target>. The dump is made in a child, as a listing's file is: a plugin that crashes or
+ * hangs in its entry, init or a call (tests/crash_plugin.c aborts in clap_entry.init) takes the child, never the
+ * scanner. The child hands its dump over a pipe and the parent writes it to stdout only when it is whole, from its
+ * version line to DUMP_END.
+ * PRE: `target` is the command's word.
+ * POST: 0 with the dump on stdout, from its version line on and without DUMP_END; else stdout is empty and the reason
+ * is on stderr: 2 for a word that is no target, SCAN_EX_CONFIG for a refused scan domain, 1 for a plugin that cannot be
+ * read, crashes, hangs or leaves early.
+ */
 int scan_fields(const char *target)
 {
     pid_t pid, waited;
     int status = 0, pipe_fd[2], timeout = fields_timeout();
     char *dump;
-    size_t size = 0, head = 0, end = sizeof(g_dump_end) - 1;
+    size_t size = 0, head = 0, end = sizeof(DUMP_END) - 1;
     char version[64];
 
+    OMXC_PRE(target != NULL);
     if (strncmp(target, "clap:", 5) != 0 && strncmp(target, "lv2:", 4) != 0)
     {
         fprintf(stderr, "omx-clap-scan: --fields takes clap:<path>#<id> or lv2:<uri>, not %s\n", target);
@@ -1324,12 +1368,13 @@ int scan_fields(const char *target)
         return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     }
     head = (size_t)snprintf(version, sizeof(version), "# omx-clap-scan --fields %d\n", FIELDS_VERSION);
-    if (!dump || size < head + end || memcmp(dump, version, head) != 0 || memcmp(dump + size - end, g_dump_end, end) != 0)
+    if (!dump || size < head + end || memcmp(dump, version, head) != 0 || memcmp(dump + size - end, DUMP_END, end) != 0)
     {
         fprintf(stderr, "omx-clap-scan: --fields: %s: the plugin's process ended before its dump was whole\n", target);
         free(dump);
         return 1;
     }
+    OMXC_POST(size - end >= head && dump[size - end - 1] == '\n');
     fwrite(dump, 1, size - end, stdout);
     fflush(stdout);
     free(dump);

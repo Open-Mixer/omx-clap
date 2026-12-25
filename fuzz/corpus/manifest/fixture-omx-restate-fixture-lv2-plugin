@@ -1,0 +1,26 @@
+#http://lv2plug.in/ns/lv2core#Plugin# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The restate fixture of lv2_restate_fixture.c, its live twin and their presets.
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix pset:  <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:openmixer:test:restate-fixture>
+    a lv2:Plugin ;
+    lv2:binary <omx-restate-fixture.so> ;
+    rdfs:seeAlso <omx-restate-fixture.ttl> .
+
+<urn:openmixer:test:restate-fixture#live>
+    a lv2:Plugin ;
+    lv2:binary <omx-restate-fixture.so> ;
+    rdfs:seeAlso <omx-restate-fixture.ttl> .
+
+<urn:openmixer:test:restate-fixture-preset:both>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:restate-fixture> ;
+    rdfs:seeAlso <omx-restate-fixture.ttl> .
+
+<urn:openmixer:test:restate-fixture-preset:chunk>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:restate-fixture> ;
+    rdfs:seeAlso <omx-restate-fixture.ttl> .

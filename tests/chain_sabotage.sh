@@ -104,9 +104,9 @@ arm order-one-walk '/^int omx_clap_chain_order/,/^}/s/^    memcpy(chain->slot, s
 arm mono-to-stereo '/^static void match_width/,/^}/s/^        for (c = 0; c < m; c++)$/        for (c = 0; c < 1u; c++)/' \
     'mono -> stereo reaches both outputs'
 
-# 14. a stereo output is summed into a mono input: the channels after the first dropped from the sum
+# 14. a stereo output is folded into a mono input: the channels after the first dropped from the fold
 arm stereo-to-mono '/^static void match_width/,/^}/s/^        for (k = 1; k < n; k++)$/        for (k = 1; k < 1u; k++)/' \
-    'stereo -> mono is the sum'
+    'stereo -> mono is the fold'
 
 # 15. a member of no channel in heads a chain (#300, an instrument): the old refusal of a source back
 arm source-head '/^int omx_clap_chain_add/,/^}/s/^    if (slot.in_channels > chain->channels/    if (slot.in_channels == 0 || slot.in_channels > chain->channels/' \
@@ -120,13 +120,27 @@ arm source-no-input '/^int omx_clap_chain_process_ports/,/^}/s/|| n_in > chain->
 arm source-sum '/^static void run_source/,/^}/s/to\[c\]\[i\] += chain->match\[c\]\[i\];/(void)0;/' \
     'two instruments layered'
 
-# 18. a mono source after a stereo walk keeps it stereo: summed at the source's own width, the stereo walk L + R into mono
+# 18. a mono source after a stereo walk keeps it stereo: summed at the source's own width, the stereo walk is folded into mono
 arm source-wider '/^static void publish/,/^}/s/width > slot->out_channels ? width : slot->out_channels;/0 ? width : slot->out_channels;/' \
     'a mono layer after a stereo one keeps the walk stereo'
 
 # 19. a chain headed by a source hears no input of its caller's: matched into it as any first member's
 arm source-no-caller-input 's/width = plan->in_channels ? n_in : 0;/width = n_in;/' \
     'the chain.s input is not heard ahead of a source head'
+
+# 20. a fold is the mean of the channels: summed at unity, a sound alike on both gains 6.02 dB. The arm breaks the gain
+# and, with it, the contract that restates it (match_width's POST, which a debug build would trip before the test
+# speaks), so the test is what catches the wrong level
+arm fold-unity '/^static float fold_gain/,/^}/s|gain = 1.0f / (float)n;|gain = 1.0f;|; /^static void match_width/,/^}/s|OMXC_RT_POST(fabsf(gain \* (float)n - 1.0f) < 1e-6f);|OMXC_RT_POST(1);|' \
+    'a tone alike on both channels of two keeps its level: 6.02 dB'
+
+# 21. the mean is of as many channels as there are: the half of a stereo signal for any width (the same contract broken)
+arm fold-half-always '/^static float fold_gain/,/^}/s|gain = 1.0f / (float)n;|gain = 0.5f;|; /^static void match_width/,/^}/s|OMXC_RT_POST(fabsf(gain \* (float)n - 1.0f) < 1e-6f);|OMXC_RT_POST(1);|' \
+    'a tone alike on four channels keeps its level: 6.02 dB'
+
+# 22. two signals that meet at one input are a plain sum: folded as the channels of one, each is halved
+arm source-plain-sum '/^static void run_source/,/^}/s/to\[c\]\[i\] += chain->match\[c\]\[i\];/to[c][i] = 0.5f * (to[c][i] + chain->match[c][i]);/' \
+    'two mono sources that meet are a plain sum'
 
 if [ "$failures" -ne 0 ]; then
     echo "FAIL chain sabotage: $failures arm(s) did not hold"

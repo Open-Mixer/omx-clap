@@ -4,7 +4,7 @@
   "x-omx-contract": "0.23",
   "info": {
     "title": "The LV2 format table: how an LV2 plugin's field dump becomes a scanned descriptor, row by row",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "x-owner": "omx-clap",
     "x-stability": "experimental"
   },
@@ -2698,9 +2698,16 @@
             }
           },
           {
+            "const": "rdfs:range",
+            "title": "rdfs:range",
+            "x-code": 352,
+            "x-from": "https://www.w3.org/TR/rdf-schema/#ch_range",
+            "x-extension": true
+          },
+          {
             "const": "rdfs:seeAlso",
             "title": "rdfs:seeAlso",
-            "x-code": 352,
+            "x-code": 353,
             "x-from": "https://www.w3.org/TR/rdf-schema/#ch_seealso",
             "x-word": {
               "word": "source.from",
@@ -2710,105 +2717,105 @@
           {
             "const": "rsz:asLargeAs",
             "title": "rsz:asLargeAs",
-            "x-code": 353,
+            "x-code": 354,
             "x-term": "LV2_RESIZE_PORT_TERMS#asLargeAs",
             "x-extension": true
           },
           {
             "const": "rsz:minimumSize",
             "title": "rsz:minimumSize",
-            "x-code": 354,
+            "x-code": 355,
             "x-term": "LV2_RESIZE_PORT_TERMS#minimumSize",
             "x-extension": true
           },
           {
             "const": "rsz:resize",
             "title": "rsz:resize",
-            "x-code": 355,
+            "x-code": 356,
             "x-term": "LV2_RESIZE_PORT_TERMS#resize",
             "x-extension": true
           },
           {
             "const": "rsz:resize-port.lv2",
             "title": "rsz:resize-port.lv2",
-            "x-code": 356,
+            "x-code": 357,
             "x-term": "LV2_RESIZE_PORT_TERMS#resize-port.lv2",
             "x-extension": true
           },
           {
             "const": "state:State",
             "title": "state:State",
-            "x-code": 357,
+            "x-code": 358,
             "x-term": "LV2_STATE_TERMS#State",
             "x-extension": true
           },
           {
             "const": "state:StateChanged",
             "title": "state:StateChanged",
-            "x-code": 358,
+            "x-code": 359,
             "x-term": "LV2_STATE_TERMS#StateChanged",
             "x-extension": true
           },
           {
             "const": "state:freePath",
             "title": "state:freePath",
-            "x-code": 359,
+            "x-code": 360,
             "x-term": "LV2_STATE_TERMS#freePath",
             "x-extension": true
           },
           {
             "const": "state:interface",
             "title": "state:interface",
-            "x-code": 360,
+            "x-code": 361,
             "x-term": "LV2_STATE_TERMS#interface",
             "x-extension": true
           },
           {
             "const": "state:loadDefaultState",
             "title": "state:loadDefaultState",
-            "x-code": 361,
+            "x-code": 362,
             "x-term": "LV2_STATE_TERMS#loadDefaultState",
             "x-extension": true
           },
           {
             "const": "state:makePath",
             "title": "state:makePath",
-            "x-code": 362,
+            "x-code": 363,
             "x-term": "LV2_STATE_TERMS#makePath",
             "x-extension": true
           },
           {
             "const": "state:mapPath",
             "title": "state:mapPath",
-            "x-code": 363,
+            "x-code": 364,
             "x-term": "LV2_STATE_TERMS#mapPath",
             "x-extension": true
           },
           {
             "const": "state:state",
             "title": "state:state",
-            "x-code": 364,
+            "x-code": 365,
             "x-term": "LV2_STATE_TERMS#state",
             "x-extension": true
           },
           {
             "const": "state:state.lv2",
             "title": "state:state.lv2",
-            "x-code": 365,
+            "x-code": 366,
             "x-term": "LV2_STATE_TERMS#state.lv2",
             "x-extension": true
           },
           {
             "const": "state:threadSafeRestore",
             "title": "state:threadSafeRestore",
-            "x-code": 366,
+            "x-code": 367,
             "x-term": "LV2_STATE_TERMS#threadSafeRestore",
             "x-extension": true
           },
           {
             "const": "time:Position",
             "title": "time:Position",
-            "x-code": 367,
+            "x-code": 368,
             "x-term": "LV2_TIME_TERMS#Position",
             "x-word": {
               "word": "needs.transport",
@@ -2818,56 +2825,56 @@
           {
             "const": "time:Rate",
             "title": "time:Rate",
-            "x-code": 368,
+            "x-code": 369,
             "x-term": "LV2_TIME_TERMS#Rate",
             "x-extension": true
           },
           {
             "const": "time:Time",
             "title": "time:Time",
-            "x-code": 369,
+            "x-code": 370,
             "x-term": "LV2_TIME_TERMS#Time",
             "x-extension": true
           },
           {
             "const": "time:bar",
             "title": "time:bar",
-            "x-code": 370,
+            "x-code": 371,
             "x-term": "LV2_TIME_TERMS#bar",
             "x-extension": true
           },
           {
             "const": "time:barBeat",
             "title": "time:barBeat",
-            "x-code": 371,
+            "x-code": 372,
             "x-term": "LV2_TIME_TERMS#barBeat",
             "x-extension": true
           },
           {
             "const": "time:beat",
             "title": "time:beat",
-            "x-code": 372,
+            "x-code": 373,
             "x-term": "LV2_TIME_TERMS#beat",
             "x-extension": true
           },
           {
             "const": "time:beatUnit",
             "title": "time:beatUnit",
-            "x-code": 373,
+            "x-code": 374,
             "x-term": "LV2_TIME_TERMS#beatUnit",
             "x-extension": true
           },
           {
             "const": "time:beatsPerBar",
             "title": "time:beatsPerBar",
-            "x-code": 374,
+            "x-code": 375,
             "x-term": "LV2_TIME_TERMS#beatsPerBar",
             "x-extension": true
           },
           {
             "const": "time:beatsPerMinute",
             "title": "time:beatsPerMinute",
-            "x-code": 375,
+            "x-code": 376,
             "x-term": "LV2_TIME_TERMS#beatsPerMinute",
             "x-word": {
               "word": "needs.tempo",
@@ -2877,42 +2884,42 @@
           {
             "const": "time:frame",
             "title": "time:frame",
-            "x-code": 376,
+            "x-code": 377,
             "x-term": "LV2_TIME_TERMS#frame",
             "x-extension": true
           },
           {
             "const": "time:framesPerSecond",
             "title": "time:framesPerSecond",
-            "x-code": 377,
+            "x-code": 378,
             "x-term": "LV2_TIME_TERMS#framesPerSecond",
             "x-extension": true
           },
           {
             "const": "time:position",
             "title": "time:position",
-            "x-code": 378,
+            "x-code": 379,
             "x-term": "LV2_TIME_TERMS#position",
             "x-extension": true
           },
           {
             "const": "time:speed",
             "title": "time:speed",
-            "x-code": 379,
+            "x-code": 380,
             "x-term": "LV2_TIME_TERMS#speed",
             "x-extension": true
           },
           {
             "const": "time:time.lv2",
             "title": "time:time.lv2",
-            "x-code": 380,
+            "x-code": 381,
             "x-term": "LV2_TIME_TERMS#time.lv2",
             "x-extension": true
           },
           {
             "const": "ui:CocoaUI",
             "title": "ui:CocoaUI",
-            "x-code": 381,
+            "x-code": 382,
             "x-term": "LV2_UI_TERMS#CocoaUI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#CocoaUI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2921,7 +2928,7 @@
           {
             "const": "ui:Gtk3UI",
             "title": "ui:Gtk3UI",
-            "x-code": 382,
+            "x-code": 383,
             "x-term": "LV2_UI_TERMS#Gtk3UI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#Gtk3UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2930,7 +2937,7 @@
           {
             "const": "ui:GtkUI",
             "title": "ui:GtkUI",
-            "x-code": 383,
+            "x-code": 384,
             "x-term": "LV2_UI_TERMS#GtkUI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#GtkUI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2939,7 +2946,7 @@
           {
             "const": "ui:PortNotification",
             "title": "ui:PortNotification",
-            "x-code": 384,
+            "x-code": 385,
             "x-term": "LV2_UI_TERMS#PortNotification",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#PortNotification out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2948,7 +2955,7 @@
           {
             "const": "ui:PortProtocol",
             "title": "ui:PortProtocol",
-            "x-code": 385,
+            "x-code": 386,
             "x-term": "LV2_UI_TERMS#PortProtocol",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#PortProtocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2957,7 +2964,7 @@
           {
             "const": "ui:Qt4UI",
             "title": "ui:Qt4UI",
-            "x-code": 386,
+            "x-code": 387,
             "x-term": "LV2_UI_TERMS#Qt4UI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#Qt4UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2966,7 +2973,7 @@
           {
             "const": "ui:Qt5UI",
             "title": "ui:Qt5UI",
-            "x-code": 387,
+            "x-code": 388,
             "x-term": "LV2_UI_TERMS#Qt5UI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#Qt5UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2975,7 +2982,7 @@
           {
             "const": "ui:UI",
             "title": "ui:UI",
-            "x-code": 388,
+            "x-code": 389,
             "x-term": "LV2_UI_TERMS#UI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2984,7 +2991,7 @@
           {
             "const": "ui:WindowsUI",
             "title": "ui:WindowsUI",
-            "x-code": 389,
+            "x-code": 390,
             "x-term": "LV2_UI_TERMS#WindowsUI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#WindowsUI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -2993,7 +3000,7 @@
           {
             "const": "ui:X11UI",
             "title": "ui:X11UI",
-            "x-code": 390,
+            "x-code": 391,
             "x-term": "LV2_UI_TERMS#X11UI",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#X11UI out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3002,7 +3009,7 @@
           {
             "const": "ui:backgroundColor",
             "title": "ui:backgroundColor",
-            "x-code": 391,
+            "x-code": 392,
             "x-term": "LV2_UI_TERMS#backgroundColor",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#backgroundColor out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3011,7 +3018,7 @@
           {
             "const": "ui:binary",
             "title": "ui:binary",
-            "x-code": 392,
+            "x-code": 393,
             "x-term": "LV2_UI_TERMS#binary",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#binary out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3020,7 +3027,7 @@
           {
             "const": "ui:fixedSize",
             "title": "ui:fixedSize",
-            "x-code": 393,
+            "x-code": 394,
             "x-term": "LV2_UI_TERMS#fixedSize",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#fixedSize out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3029,7 +3036,7 @@
           {
             "const": "ui:floatProtocol",
             "title": "ui:floatProtocol",
-            "x-code": 394,
+            "x-code": 395,
             "x-term": "LV2_UI_TERMS#floatProtocol",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#floatProtocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3038,7 +3045,7 @@
           {
             "const": "ui:foregroundColor",
             "title": "ui:foregroundColor",
-            "x-code": 395,
+            "x-code": 396,
             "x-term": "LV2_UI_TERMS#foregroundColor",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#foregroundColor out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3047,7 +3054,7 @@
           {
             "const": "ui:idleInterface",
             "title": "ui:idleInterface",
-            "x-code": 396,
+            "x-code": 397,
             "x-term": "LV2_UI_TERMS#idleInterface",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#idleInterface out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3056,7 +3063,7 @@
           {
             "const": "ui:makeSONameResident",
             "title": "ui:makeSONameResident",
-            "x-code": 397,
+            "x-code": 398,
             "x-term": "LV2_UI_TERMS#makeSONameResident",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#makeSONameResident out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3065,7 +3072,7 @@
           {
             "const": "ui:noUserResize",
             "title": "ui:noUserResize",
-            "x-code": 398,
+            "x-code": 399,
             "x-term": "LV2_UI_TERMS#noUserResize",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#noUserResize out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3074,7 +3081,7 @@
           {
             "const": "ui:notifyType",
             "title": "ui:notifyType",
-            "x-code": 399,
+            "x-code": 400,
             "x-term": "LV2_UI_TERMS#notifyType",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#notifyType out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3083,7 +3090,7 @@
           {
             "const": "ui:parent",
             "title": "ui:parent",
-            "x-code": 400,
+            "x-code": 401,
             "x-term": "LV2_UI_TERMS#parent",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#parent out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3092,7 +3099,7 @@
           {
             "const": "ui:peakProtocol",
             "title": "ui:peakProtocol",
-            "x-code": 401,
+            "x-code": 402,
             "x-term": "LV2_UI_TERMS#peakProtocol",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#peakProtocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3101,7 +3108,7 @@
           {
             "const": "ui:plugin",
             "title": "ui:plugin",
-            "x-code": 402,
+            "x-code": 403,
             "x-term": "LV2_UI_TERMS#plugin",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#plugin out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3110,7 +3117,7 @@
           {
             "const": "ui:portIndex",
             "title": "ui:portIndex",
-            "x-code": 403,
+            "x-code": 404,
             "x-term": "LV2_UI_TERMS#portIndex",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#portIndex out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3119,7 +3126,7 @@
           {
             "const": "ui:portMap",
             "title": "ui:portMap",
-            "x-code": 404,
+            "x-code": 405,
             "x-term": "LV2_UI_TERMS#portMap",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#portMap out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3128,7 +3135,7 @@
           {
             "const": "ui:portNotification",
             "title": "ui:portNotification",
-            "x-code": 405,
+            "x-code": 406,
             "x-term": "LV2_UI_TERMS#portNotification",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#portNotification out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3137,7 +3144,7 @@
           {
             "const": "ui:portSubscribe",
             "title": "ui:portSubscribe",
-            "x-code": 406,
+            "x-code": 407,
             "x-term": "LV2_UI_TERMS#portSubscribe",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#portSubscribe out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3146,7 +3153,7 @@
           {
             "const": "ui:protocol",
             "title": "ui:protocol",
-            "x-code": 407,
+            "x-code": 408,
             "x-term": "LV2_UI_TERMS#protocol",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#protocol out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3155,7 +3162,7 @@
           {
             "const": "ui:requestValue",
             "title": "ui:requestValue",
-            "x-code": 408,
+            "x-code": 409,
             "x-term": "LV2_UI_TERMS#requestValue",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#requestValue out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3164,7 +3171,7 @@
           {
             "const": "ui:resize",
             "title": "ui:resize",
-            "x-code": 409,
+            "x-code": 410,
             "x-term": "LV2_UI_TERMS#resize",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#resize out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3173,7 +3180,7 @@
           {
             "const": "ui:scaleFactor",
             "title": "ui:scaleFactor",
-            "x-code": 410,
+            "x-code": 411,
             "x-term": "LV2_UI_TERMS#scaleFactor",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#scaleFactor out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3182,7 +3189,7 @@
           {
             "const": "ui:showInterface",
             "title": "ui:showInterface",
-            "x-code": 411,
+            "x-code": 412,
             "x-term": "LV2_UI_TERMS#showInterface",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#showInterface out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3191,7 +3198,7 @@
           {
             "const": "ui:touch",
             "title": "ui:touch",
-            "x-code": 412,
+            "x-code": 413,
             "x-term": "LV2_UI_TERMS#touch",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#touch out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3200,7 +3207,7 @@
           {
             "const": "ui:ui",
             "title": "ui:ui",
-            "x-code": 413,
+            "x-code": 414,
             "x-term": "LV2_UI_TERMS#ui",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#ui out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3209,7 +3216,7 @@
           {
             "const": "ui:ui.lv2",
             "title": "ui:ui.lv2",
-            "x-code": 414,
+            "x-code": 415,
             "x-term": "LV2_UI_TERMS#ui.lv2",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#ui.lv2 out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3218,7 +3225,7 @@
           {
             "const": "ui:updateRate",
             "title": "ui:updateRate",
-            "x-code": 415,
+            "x-code": 416,
             "x-term": "LV2_UI_TERMS#updateRate",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#updateRate out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3227,7 +3234,7 @@
           {
             "const": "ui:windowTitle",
             "title": "ui:windowTitle",
-            "x-code": 416,
+            "x-code": 417,
             "x-term": "LV2_UI_TERMS#windowTitle",
             "x-dropped": {
               "ruling": "LV2_UI_TERMS#windowTitle out-of-scope: The console draws every panel: no plugin UI runs in the console (GUI ruling 2026-10-19; native windows only in the standalone omx-clap-host, FreeMixer/omx-clap#180)."
@@ -3236,35 +3243,35 @@
           {
             "const": "units:Conversion",
             "title": "units:Conversion",
-            "x-code": 417,
+            "x-code": 418,
             "x-term": "LV2_UNITS_TERMS#Conversion",
             "x-extension": true
           },
           {
             "const": "units:Unit",
             "title": "units:Unit",
-            "x-code": 418,
+            "x-code": 419,
             "x-term": "LV2_UNITS_TERMS#Unit",
             "x-extension": true
           },
           {
             "const": "units:bar",
             "title": "units:bar",
-            "x-code": 419,
+            "x-code": 420,
             "x-term": "LV2_UNITS_TERMS#bar",
             "x-extension": true
           },
           {
             "const": "units:beat",
             "title": "units:beat",
-            "x-code": 420,
+            "x-code": 421,
             "x-term": "LV2_UNITS_TERMS#beat",
             "x-extension": true
           },
           {
             "const": "units:bpm",
             "title": "units:bpm",
-            "x-code": 421,
+            "x-code": 422,
             "x-term": "LV2_UNITS_TERMS#bpm",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3274,7 +3281,7 @@
           {
             "const": "units:cent",
             "title": "units:cent",
-            "x-code": 422,
+            "x-code": 423,
             "x-term": "LV2_UNITS_TERMS#cent",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3284,14 +3291,14 @@
           {
             "const": "units:cm",
             "title": "units:cm",
-            "x-code": 423,
+            "x-code": 424,
             "x-term": "LV2_UNITS_TERMS#cm",
             "x-extension": true
           },
           {
             "const": "units:coef",
             "title": "units:coef",
-            "x-code": 424,
+            "x-code": 425,
             "x-term": "LV2_UNITS_TERMS#coef",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3301,14 +3308,14 @@
           {
             "const": "units:conversion",
             "title": "units:conversion",
-            "x-code": 425,
+            "x-code": 426,
             "x-term": "LV2_UNITS_TERMS#conversion",
             "x-extension": true
           },
           {
             "const": "units:db",
             "title": "units:db",
-            "x-code": 426,
+            "x-code": 427,
             "x-term": "LV2_UNITS_TERMS#db",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3318,7 +3325,7 @@
           {
             "const": "units:degree",
             "title": "units:degree",
-            "x-code": 427,
+            "x-code": 428,
             "x-term": "LV2_UNITS_TERMS#degree",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3328,14 +3335,14 @@
           {
             "const": "units:factor",
             "title": "units:factor",
-            "x-code": 428,
+            "x-code": 429,
             "x-term": "LV2_UNITS_TERMS#factor",
             "x-extension": true
           },
           {
             "const": "units:frame",
             "title": "units:frame",
-            "x-code": 429,
+            "x-code": 430,
             "x-term": "LV2_UNITS_TERMS#frame",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3345,7 +3352,7 @@
           {
             "const": "units:hz",
             "title": "units:hz",
-            "x-code": 430,
+            "x-code": 431,
             "x-term": "LV2_UNITS_TERMS#hz",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3355,42 +3362,42 @@
           {
             "const": "units:inch",
             "title": "units:inch",
-            "x-code": 431,
+            "x-code": 432,
             "x-term": "LV2_UNITS_TERMS#inch",
             "x-extension": true
           },
           {
             "const": "units:khz",
             "title": "units:khz",
-            "x-code": 432,
+            "x-code": 433,
             "x-term": "LV2_UNITS_TERMS#khz",
             "x-extension": true
           },
           {
             "const": "units:km",
             "title": "units:km",
-            "x-code": 433,
+            "x-code": 434,
             "x-term": "LV2_UNITS_TERMS#km",
             "x-extension": true
           },
           {
             "const": "units:m",
             "title": "units:m",
-            "x-code": 434,
+            "x-code": 435,
             "x-term": "LV2_UNITS_TERMS#m",
             "x-extension": true
           },
           {
             "const": "units:mhz",
             "title": "units:mhz",
-            "x-code": 435,
+            "x-code": 436,
             "x-term": "LV2_UNITS_TERMS#mhz",
             "x-extension": true
           },
           {
             "const": "units:midiNote",
             "title": "units:midiNote",
-            "x-code": 436,
+            "x-code": 437,
             "x-term": "LV2_UNITS_TERMS#midiNote",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3400,14 +3407,14 @@
           {
             "const": "units:mile",
             "title": "units:mile",
-            "x-code": 437,
+            "x-code": 438,
             "x-term": "LV2_UNITS_TERMS#mile",
             "x-extension": true
           },
           {
             "const": "units:min",
             "title": "units:min",
-            "x-code": 438,
+            "x-code": 439,
             "x-term": "LV2_UNITS_TERMS#min",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3417,14 +3424,14 @@
           {
             "const": "units:mm",
             "title": "units:mm",
-            "x-code": 439,
+            "x-code": 440,
             "x-term": "LV2_UNITS_TERMS#mm",
             "x-extension": true
           },
           {
             "const": "units:ms",
             "title": "units:ms",
-            "x-code": 440,
+            "x-code": 441,
             "x-term": "LV2_UNITS_TERMS#ms",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3434,7 +3441,7 @@
           {
             "const": "units:oct",
             "title": "units:oct",
-            "x-code": 441,
+            "x-code": 442,
             "x-term": "LV2_UNITS_TERMS#oct",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3444,7 +3451,7 @@
           {
             "const": "units:pc",
             "title": "units:pc",
-            "x-code": 442,
+            "x-code": 443,
             "x-term": "LV2_UNITS_TERMS#pc",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3454,21 +3461,21 @@
           {
             "const": "units:prefixConversion",
             "title": "units:prefixConversion",
-            "x-code": 443,
+            "x-code": 444,
             "x-term": "LV2_UNITS_TERMS#prefixConversion",
             "x-extension": true
           },
           {
             "const": "units:render",
             "title": "units:render",
-            "x-code": 444,
+            "x-code": 445,
             "x-term": "LV2_UNITS_TERMS#render",
             "x-extension": true
           },
           {
             "const": "units:s",
             "title": "units:s",
-            "x-code": 445,
+            "x-code": 446,
             "x-term": "LV2_UNITS_TERMS#s",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3478,7 +3485,7 @@
           {
             "const": "units:semitone12TET",
             "title": "units:semitone12TET",
-            "x-code": 446,
+            "x-code": 447,
             "x-term": "LV2_UNITS_TERMS#semitone12TET",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3488,21 +3495,21 @@
           {
             "const": "units:symbol",
             "title": "units:symbol",
-            "x-code": 447,
+            "x-code": 448,
             "x-term": "LV2_UNITS_TERMS#symbol",
             "x-extension": true
           },
           {
             "const": "units:to",
             "title": "units:to",
-            "x-code": 448,
+            "x-code": 449,
             "x-term": "LV2_UNITS_TERMS#to",
             "x-extension": true
           },
           {
             "const": "units:unit",
             "title": "units:unit",
-            "x-code": 449,
+            "x-code": 450,
             "x-term": "LV2_UNITS_TERMS#unit",
             "x-word": {
               "word": "controls[].travel.unit",
@@ -3512,35 +3519,35 @@
           {
             "const": "units:units.lv2",
             "title": "units:units.lv2",
-            "x-code": 450,
+            "x-code": 451,
             "x-term": "LV2_UNITS_TERMS#units.lv2",
             "x-extension": true
           },
           {
             "const": "urid:map",
             "title": "urid:map",
-            "x-code": 451,
+            "x-code": 452,
             "x-term": "LV2_URID_TERMS#map",
             "x-extension": true
           },
           {
             "const": "urid:unmap",
             "title": "urid:unmap",
-            "x-code": 452,
+            "x-code": 453,
             "x-term": "LV2_URID_TERMS#unmap",
             "x-extension": true
           },
           {
             "const": "urid:urid.lv2",
             "title": "urid:urid.lv2",
-            "x-code": 453,
+            "x-code": 454,
             "x-term": "LV2_URID_TERMS#urid.lv2",
             "x-extension": true
           },
           {
             "const": "urimap:uri-map.lv2",
             "title": "urimap:uri-map.lv2",
-            "x-code": 454,
+            "x-code": 455,
             "x-term": "LV2_URI_MAP_TERMS#uri-map.lv2",
             "x-dropped": {
               "ruling": "LV2_URI_MAP_TERMS#uri-map.lv2 out-of-scope: LV2 deprecates the uri-map extension (owl:deprecated on http://lv2plug.in/ns/ext/uri-map); a consumer that reads it does so to refuse it."
@@ -3549,21 +3556,21 @@
           {
             "const": "work:interface",
             "title": "work:interface",
-            "x-code": 455,
+            "x-code": 456,
             "x-term": "LV2_WORKER_TERMS#interface",
             "x-extension": true
           },
           {
             "const": "work:schedule",
             "title": "work:schedule",
-            "x-code": 456,
+            "x-code": 457,
             "x-term": "LV2_WORKER_TERMS#schedule",
             "x-extension": true
           },
           {
             "const": "work:worker.lv2",
             "title": "work:worker.lv2",
-            "x-code": 457,
+            "x-code": 458,
             "x-term": "LV2_WORKER_TERMS#worker.lv2",
             "x-extension": true
           }

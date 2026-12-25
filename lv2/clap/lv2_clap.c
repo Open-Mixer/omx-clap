@@ -33,6 +33,9 @@
 *                   calls it from the bypass-off verb on the control thread, never from process()
 *   process         the host's input copied into the instance's own buffers, worker responses drained, the parameter
 *                   events written into the control ports, run, end_run, the flush-to-zero bits, the output copied out
+*   state.load      and a preset: an active plugin takes the state between two blocks, or beside run() where it declares
+*                   state:threadSafeRestore, with no LV2 deactivate and no restart, so a note that sounds goes on; a
+*                   block that comes meanwhile does not reach it, and what it brought plays in the next (process_held_out)
 *   deactivate      the worker stopped and joined, LV2 deactivate
 *
 * Parameters. The clap_id of a control parameter is its port index. An input control port is a parameter; the plugin's
@@ -47,8 +50,8 @@
 * audio port; an input the host hands no buffer reads silence. docs/lv2-compatibility.md says why not parameter
 * modulation.
 *
-* MIDI. An LV2 MIDI input is one clap.note-ports input, dialects MIDI (preferred) and CLAP, and an LV2 MIDI output one
-* output, dialect MIDI. Each CLAP_EVENT_MIDI and CLAP_EVENT_MIDI_SYSEX of a process() call is written into the input before
+* MIDI. An LV2 MIDI input is one clap.note-ports input, dialects MIDI (preferred) and CLAP, and MIDI MPE (then preferred)
+* when the port declares the MPE port property (docs/note-dialects.md); an LV2 MIDI output one output, dialect MIDI. Each CLAP_EVENT_MIDI and CLAP_EVENT_MIDI_SYSEX of a process() call is written into the input before
 * that call's run(), at its frame, as a midi:MidiEvent of the message's length: a channel program change or channel
 * pressure carries two bytes, every other channel message three, a system message the length its status says, a sysex its
 * own bytes. A CLAP note on or off is the MIDI note on or off of its channel and key, a choke a note off of velocity 0; one
@@ -61,7 +64,7 @@
 * read unchanged for latency_hold_ms of blocks does the shim call host->request_restart, and the restart's activate
 * takes it. A value that moves and comes back inside the hold costs nothing. That restart is CLAP's only: its deactivate
 * leaves the LV2 instance active and its activate keeps it, with no LV2 deactivate or activate between, unless the rate,
-* the block lengths or a held state load ask for the full activate.
+* the block lengths or a state the running plugin could not take ask for the full activate.
 *
 * The entry. CLAP's get_factory names no entry, so each loaded bundle takes one of OMX_CLAP_LV2_BUNDLES slots, each with
 * a get_factory of its own.
@@ -77,6 +80,7 @@
 */
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <assert.h>
 #include <stdio.h>
@@ -88,6 +92,9 @@
 #include <clap/ext/state.h>
 #include <clap/factory/preset-discovery.h>
 #include <clap/ext/note-ports.h>
+
+#include <omx-contract/check.h>
+#include <plugin-hostd-protocol/numbers.h>
 
 #include <omx-clap/host_limits.h>
 #include <omx-clap/hosted_stage_limits.h>
@@ -123,7 +130,9 @@
 ************************************************************************************************************************
 */
 
-/* one loaded bundle's entry and factory */
+/** One loaded bundle's entry and factory.
+ * @invariant `slot-holds-its-list`: a slot in use has its bundle and room for each of its plugins, and lists at most all of
+ * them; a free one has nothing. */
 struct slot
 {
     clap_plugin_entry_t entry;
@@ -132,7 +141,8 @@ struct slot
     omx_clap_resource_hints_factory_t hints;    ///< org.openmixer.resource-hints-factory.draft/0: each plugin's TTL hints
     struct lv2_bundle *bundle;
     unsigned refs;
-    clap_plugin_descriptor_t *descs;
+    clap_plugin_descriptor_t *descs;    ///< room for every plugin of the bundle, filled in the order they are listed
+    _Atomic uint32_t listed;            ///< how many of them the factory presents (slot_list), any thread reads it
 };
 
 /* one CLAP plugin over one LV2 instance */
@@ -376,24 +386,23 @@ static bool params_get_value(const clap_plugin_t *plugin, clap_id id, double *va
     return true;
 }
 
+/** The text of a value: the label of its scale point where the control has one, else the number.
+ * PRE: the plugin is an LV2 one of this library, and out holds size bytes.
+ * POST: true: out is a text of fewer than size bytes. */
 static bool params_value_to_text(const clap_plugin_t *plugin, clap_id id, double value, char *out, uint32_t size)
 {
-    const struct shim *s = SHIM_OF(plugin);
-    const int32_t k = control_of_id(s, id);
+    const struct shim *s;
     const struct lv2_control *c;
+    int32_t k;
     uint32_t i;
 
-    if (size == 0)
+    OMXC_PRE(plugin != NULL && (out != NULL || size == 0));
+    s = SHIM_OF(plugin);
+    k = control_of_id(s, id);
+    if (size == 0 || (k < 0 && patch_of_id(s, id) < 0))
         return false;
-    if (k < 0)
-    {
-        if (patch_of_id(s, id) < 0)
-            return false;
-        snprintf(out, size, "%g", value);
-        return true;
-    }
-    c = &s->lv2->controls[k];
-    for (i = 0; i < c->n_points; i++)
+    c = k < 0 ? NULL : &s->lv2->controls[k];
+    for (i = 0; c && i < c->n_points; i++)
     {
         if ((double)c->points[i].value == value)
         {
@@ -401,29 +410,29 @@ static bool params_value_to_text(const clap_plugin_t *plugin, clap_id id, double
             return true;
         }
     }
-    snprintf(out, size, "%g", value);
+    (void)phd_number_print(out, size, "%g", value);
+    OMXC_POST(memchr(out, '\0', size) != NULL);
     return true;
 }
 
+/** The value of a text: the scale point of that label where the control has one, else the number the text starts with.
+ * PRE: the plugin is an LV2 one of this library, and value is not NULL.
+ * POST: none: false is a text that starts with no number, or an unknown parameter. */
 static bool params_text_to_value(const clap_plugin_t *plugin, clap_id id, const char *text, double *value)
 {
-    const struct shim *s = SHIM_OF(plugin);
-    const int32_t k = control_of_id(s, id);
+    const struct shim *s;
     const struct lv2_control *c;
+    int32_t k;
     char *end;
     uint32_t i;
 
-    if (!text)
+    OMXC_PRE(plugin != NULL && value != NULL);
+    s = SHIM_OF(plugin);
+    k = control_of_id(s, id);
+    if (!text || (k < 0 && patch_of_id(s, id) < 0))
         return false;
-    if (k < 0)
-    {
-        if (patch_of_id(s, id) < 0)
-            return false;
-        *value = strtod(text, &end);
-        return end != text;
-    }
-    c = &s->lv2->controls[k];
-    for (i = 0; i < c->n_points; i++)
+    c = k < 0 ? NULL : &s->lv2->controls[k];
+    for (i = 0; c && i < c->n_points; i++)
     {
         if (strcmp(c->points[i].label, text) == 0)
         {
@@ -431,7 +440,7 @@ static bool params_text_to_value(const clap_plugin_t *plugin, clap_id id, const 
             return true;
         }
     }
-    *value = strtod(text, &end);
+    *value = phd_number_read(text, &end);
     return end != text;
 }
 
@@ -477,13 +486,16 @@ static void apply_property(struct shim *s, const omx_clap_event_property_t *e)
     (void)lv2_instance_text_set(s->in, j, e->value, why);
 }
 
-/* every CLAP_EVENT_PARAM_VALUE of the list into the control or patch parameter it names, and every property set into its
- * text property; any other event is not taken */
-static void apply_events(struct shim *s, const clap_input_events_t *events)
+/** Every CLAP_EVENT_PARAM_VALUE of the list into the control or patch parameter it names, and every property set into its
+ * text property; any other event is not taken.
+ * PRE: s != NULL with an instance; `held` says the block or flush under way was held out (lv2_instance_block_enter).
+ * POST: every such value is written, or waits for the next block that is let in. */
+static void apply_events(struct shim *s, const clap_input_events_t *events, int held)
 {
     const uint32_t n = events ? events->size(events) : 0;
     uint32_t i;
 
+    OMXC_RT_PRE(s != NULL && s->in != NULL);
     for (i = 0; i < n; i++)
     {
         const clap_event_header_t *h = events->get(events, i);
@@ -500,11 +512,14 @@ static void apply_events(struct shim *s, const clap_input_events_t *events)
         e = (const clap_event_param_value_t *)h;
         k = control_of_id(s, e->param_id);
         j = k < 0 ? patch_of_id(s, e->param_id) : -1;
-        if (k >= 0)
+        if (k >= 0 && held)
+            lv2_instance_control_hold(s->in, (uint32_t)k, (float)e->value);
+        else if (k >= 0)
             lv2_instance_control_set(s->in, (uint32_t)k, (float)e->value);
         else if (j >= 0)
             lv2_instance_patch_write(s->in, (uint32_t)j, (float)e->value);
     }
+    OMXC_RT_POST(i == n);
 }
 
 /* pprops:trigger: a trigger is set for one block, then back at its default before the next; the host reads it back
@@ -559,10 +574,22 @@ static void emit_patch_changes(struct shim *s, const clap_output_events_t *out)
     }
 }
 
+/** clap.params' flush: on the audio thread when the plugin is active, where a state may be given to the plugin meanwhile, on
+ * the main thread when it is not.
+ * PRE: `plugin` is this shim's, and no process() call is under way.
+ * POST: every value of the list is written, or waits for the next block. */
 static void params_flush(const clap_plugin_t *plugin, const clap_input_events_t *in, const clap_output_events_t *out)
 {
+    struct shim *s = SHIM_OF(plugin);
+    int entered;
+
     (void)out;
-    apply_events(SHIM_OF(plugin), in);
+    OMXC_RT_PRE(s->in != NULL);
+    entered = s->active && lv2_instance_block_enter(s->in);
+    apply_events(s, in, s->active && !entered);
+    if (entered)
+        lv2_instance_block_leave(s->in);
+    OMXC_RT_POST(!entered || s->active);
 }
 
 static const clap_plugin_params_t g_params =
@@ -702,15 +729,73 @@ static const char *port_symbol_at(const struct lv2_plugin *l, bool is_input, uin
     return l->port_symbol[(is_input ? l->cv_in : l->cv_out)[index - 1u - n_aux]];
 }
 
-/* a symbol a host can give a port of its own as it is: an LV2 symbol's letters, digits and underscores, shorter than
- * OMX_CLAP_LV2_PORT_SYMBOL_SIZE, and neither of the names the host's own note ports take */
-static int port_symbol_ok(const char *symbol)
+/** @brief Whether a host can name a port of its own by this symbol as it is.
+ * PRE: none (NULL is no symbol).
+ * POST: 1 when it is an LV2 symbol's letters, digits and underscores, at least one and fewer than
+ * OMX_CLAP_LV2_PORT_SYMBOL_SIZE; 0 otherwise. */
+static int symbol_fits(const char *symbol)
 {
     const size_t n = symbol ? strlen(symbol) : 0;
+    const int fits = n && n < OMX_CLAP_LV2_PORT_SYMBOL_SIZE
+                     && strspn(symbol, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == n;
 
-    if (!n || n >= OMX_CLAP_LV2_PORT_SYMBOL_SIZE || strspn(symbol, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != n)
-        return 0;
-    return strcmp(symbol, "midi_in") != 0 && strcmp(symbol, "midi_out") != 0;
+    OMXC_POST(!fits || (symbol[0] != '\0' && !strpbrk(symbol, ":/ ")));
+    return fits;
+}
+
+/** @brief Whether a host can give an audio port of its own this symbol.
+ * PRE: none (NULL is no symbol).
+ * POST: 1 when it fits (symbol_fits) and is neither of the names the host's own note ports take when they have no
+ * symbol; 0 otherwise. */
+static int port_symbol_ok(const char *symbol)
+{
+    const int ok = symbol_fits(symbol) && strcmp(symbol, "midi_in") != 0 && strcmp(symbol, "midi_out") != 0;
+
+    OMXC_POST(!ok || strlen(symbol) < OMX_CLAP_LV2_PORT_SYMBOL_SIZE);
+    return ok;
+}
+
+/** @brief Whether `symbol` has the form of a name a host counts its audio ports by, in_1 or aux_out_1_2: such a port may
+ * be there, or come later (a chain's head takes out_<n> for a wider member), whatever the plugin's own ports are named.
+ * PRE: `symbol` is a text.
+ * POST: 1 only when it is one of the four words with digits and underscores after it, so its last byte is one of those;
+ * 0 otherwise. */
+static int symbol_is_counted(const char *symbol)
+{
+    static const char *const prefix[] = { "in_", "out_", "aux_in_", "aux_out_" };
+    uint32_t i;
+
+    OMXC_PRE(symbol != NULL);
+    for (i = 0; i < sizeof(prefix) / sizeof(prefix[0]); i++)
+    {
+        const size_t n = strlen(prefix[i]);
+
+        if (strncmp(symbol, prefix[i], n) == 0 && symbol[n] && !symbol[n + strspn(symbol + n, "0123456789_")])
+        {
+            OMXC_POST(strlen(symbol) > n && strchr("0123456789_", symbol[strlen(symbol) - 1]) != NULL);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief The symbol a host can name the plugin's note port of a side by.
+ * PRE: `l` is an open plugin, its note ports among its ports.
+ * POST: what omx_clap_lv2_note_port_symbol states: a symbol that fits and meets no other port's name, or NULL. */
+static const char *note_port_symbol(const struct lv2_plugin *l, bool is_input)
+{
+    const int32_t port = is_input ? l->midi_in_port : l->midi_out_port;
+    const char *symbol = port >= 0 ? l->port_symbol[port] : NULL;
+    uint32_t i;
+
+    OMXC_PRE(port < 0 || (uint32_t)port < l->n_ports);
+    if (!symbol_fits(symbol) || symbol_is_counted(symbol) || strcmp(symbol, is_input ? "midi_out" : "midi_in") == 0)
+        return NULL;
+    for (i = 0; i < l->n_ports; i++)
+        if (i != (uint32_t)port && l->port_symbol[i] && strcmp(l->port_symbol[i], symbol) == 0)
+            return NULL;
+    OMXC_POST(symbol[0] != '\0' && strlen(symbol) < OMX_CLAP_LV2_PORT_SYMBOL_SIZE);
+    return symbol;
 }
 
 /* whether the plugin's ports can be named by their symbols: all of them or none, so that a symbol never meets the
@@ -853,16 +938,32 @@ static uint32_t note_ports_count(const clap_plugin_t *plugin, bool is_input)
     return is_input ? l->midi_in_port >= 0 : l->midi_out_port >= 0;
 }
 
+/** clap.note-ports get: the one MIDI input or output. The input takes CLAP's own note events too, translated to MIDI;
+ * one whose LV2 port declares the MPE port property (lv2_plugin.midi_in_mpe, docs/note-dialects.md) also takes, and
+ * prefers, MIDI MPE: the host then sends a zone raw, never folded onto its master channel. The output speaks MIDI only.
+ * PRE: `plugin` an adapter's plugin, `info` not NULL.
+ * POST: true with `info` the port's, for index 0 of a direction that has its MIDI port; false, `info` untouched,
+ * otherwise. */
 static bool note_ports_get(const clap_plugin_t *plugin, uint32_t index, bool is_input, clap_note_port_info_t *info)
 {
+    const struct lv2_plugin *l;
+
+    assert(plugin && info);
     if (index != 0 || !note_ports_count(plugin, is_input))
         return false;
+    l = SHIM_OF(plugin)->lv2;
     memset(info, 0, sizeof(*info));
     info->id = 0;
-    // the input takes CLAP's own note events too, translated to MIDI; the output speaks MIDI only
     info->supported_dialects = is_input ? CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP : CLAP_NOTE_DIALECT_MIDI;
     info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
+    if (is_input && l->midi_in_mpe)
+    {
+        info->supported_dialects |= CLAP_NOTE_DIALECT_MIDI_MPE;
+        info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI_MPE;
+    }
     snprintf(info->name, sizeof(info->name), "%s", is_input ? "MIDI in" : "MIDI out");
+    assert((info->supported_dialects & info->preferred_dialect) != 0
+           && (info->preferred_dialect == CLAP_NOTE_DIALECT_MIDI_MPE) == (is_input && l->midi_in_mpe));
     return true;
 }
 
@@ -1225,12 +1326,6 @@ static void plugin_reset(const clap_plugin_t *plugin)
     }
 }
 
-/* [audio] the block's control writes, between the two halves of the run: after the worker responses, before run() */
-static void write_controls(struct shim *s)
-{
-    apply_events(s, s->events);
-}
-
 /* [audio] the latency port's reading against the figure latency.get answers: a different one held for the hold, then
  * one restart asked for */
 static void latency_watch(struct shim *s, uint32_t n)
@@ -1393,6 +1488,61 @@ static inline void output_collect(const struct shim *s, float *dst, uint32_t por
         memcpy(dst, from, n * sizeof(float));
 }
 
+/** [audio] A pass-through plugin's main output, the host's placement and not the plugin's: the main input bit for bit,
+ * silence where there is none.
+ * PRE: the plugin has no audio of its own (lv2->passthrough) and the block has a main output with channels to write.
+ * POST: every channel of the main output is written. */
+static void passthrough_copy(const struct shim *s, const clap_process_t *process)
+{
+    const clap_audio_buffer_t *b = &process->audio_outputs[0];
+    const clap_audio_buffer_t *a = process->audio_inputs_count ? &process->audio_inputs[0] : NULL;
+    const size_t bytes = process->frames_count * sizeof(float);
+    uint32_t leg;
+
+    OMXC_RT_PRE(s->lv2->passthrough && process->audio_outputs_count && b->data32);
+    for (leg = 0; leg < b->channel_count; leg++)
+    {
+        const float *src = a && a->data32 && a->channel_count ? a->data32[leg < a->channel_count ? leg : 0] : NULL;
+
+        if (!src)
+            memset(b->data32[leg], 0, bytes);
+        else if (src != b->data32[leg])
+            memcpy(b->data32[leg], src, bytes);
+    }
+    OMXC_RT_POST(leg == b->channel_count);
+}
+
+/** [audio] A block that came while the plugin takes a state (lv2_instance_block_enter answered 0): no function of the plugin
+ * is called, no port of it connected. Its outputs are silent, except that audio a plugin without audio ports only passes
+ * through goes on, and what it brought is the next block's: its values, and its MIDI at frame 0, in the order it came.
+ * PRE: s is active, and lv2_instance_block_enter answered 0 for this block.
+ * POST: every channel the host handed for output is written; no message or value of the block is lost. */
+static void process_held_out(struct shim *s, const clap_process_t *process)
+{
+    const uint32_t n = process->frames_count, ports = process->audio_outputs_count;
+    // a pass-through plugin's main output is the host's to write, and is written as in any block
+    const uint32_t first = ports && process->audio_outputs[0].data32 && s->lv2->passthrough ? 1u : 0u;
+    uint32_t p, c;
+
+    OMXC_RT_PRE(s->active && s->in != NULL);
+    if (first)
+        passthrough_copy(s, process);
+    apply_events(s, process->in_events, 1);
+    // the frame a message is held at when its block is not the one that plays it (frame_in)
+    s->frames = 1u;
+    if (s->lv2->midi_in_port >= 0)
+        midi_in_events(s, process->in_events);
+    for (p = first; p < ports; p++)
+        for (c = 0; process->audio_outputs[p].data32 && c < process->audio_outputs[p].channel_count; c++)
+            if (process->audio_outputs[p].data32[c])
+                memset(process->audio_outputs[p].data32[c], 0, n * sizeof(float));
+    OMXC_RT_POST(s->frames == 1u && p >= ports);
+}
+
+/** [audio] One block (the head of this file): the inputs placed, the MIDI and the values written, run, the outputs collected.
+ * PRE: `plugin` is this shim's, `process` names what the host handed.
+ * POST: CONTINUE with every output written, by the plugin, or by process_held_out when the plugin takes a state; ERROR
+ * with nothing run, for a plugin that is not active, or a block length it was not activated for. */
 static clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_process_t *process)
 {
     struct shim *s = SHIM_OF(plugin);
@@ -1401,6 +1551,7 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
     uint32_t leg;
     int direct;
 
+    OMXC_RT_PRE(plugin != NULL && process != NULL);
     if (!s->active || s->broken || n > s->max_frames)
         return CLAP_PROCESS_ERROR;
     direct = lv2_instance_direct(s->in);
@@ -1412,6 +1563,12 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
         if (!atomic_exchange_explicit(&s->counters_moved, 1u, memory_order_relaxed))
             s->host->request_callback(s->host);
         return CLAP_PROCESS_ERROR;
+    }
+    // before the first port is connected: beside restore() not even connect_port may run
+    if (!lv2_instance_block_enter(s->in))
+    {
+        process_held_out(s, process);
+        return CLAP_PROCESS_CONTINUE;
     }
     for (leg = 0; leg < s->lv2->in_legs; leg++)
     {
@@ -1453,7 +1610,7 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
     if (s->lv2->midi_in_port >= 0)
         midi_in_events(s, process->in_events);
     lv2_instance_run_begin(s->in);
-    write_controls(s);
+    apply_events(s, s->events, 0);                  // after the worker's responses, before run()
     lv2_instance_run_end(s->in, n);
     s->ran = 1;
     s->events = NULL;
@@ -1470,19 +1627,7 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
     s->out_events = NULL;
     if (process->audio_outputs_count && process->audio_outputs[0].data32 && s->lv2->passthrough)
     {
-        // the host's placement: the main input passes to the main output bit for bit, silence where there is none
-        const clap_audio_buffer_t *b = &process->audio_outputs[0];
-        const clap_audio_buffer_t *a = process->audio_inputs_count ? &process->audio_inputs[0] : NULL;
-
-        for (leg = 0; leg < b->channel_count; leg++)
-        {
-            const float *src = a && a->data32 && a->channel_count ? a->data32[leg < a->channel_count ? leg : 0] : NULL;
-
-            if (!src)
-                memset(b->data32[leg], 0, n * sizeof(float));
-            else if (src != b->data32[leg])
-                memcpy(b->data32[leg], src, n * sizeof(float));
-        }
+        passthrough_copy(s, process);
     }
     else if (process->audio_outputs_count && process->audio_outputs[0].data32)
     {
@@ -1517,9 +1662,11 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
             memcpy(dst, lv2_instance_cv_out(s->in, leg), n * sizeof(float));
     }
     latency_watch(s, n);
+    lv2_instance_block_leave(s->in);
     lv2_instance_counters(s->in, &c);
     if (memcmp(&c, &s->logged, sizeof(c)) != 0 && !atomic_exchange_explicit(&s->counters_moved, 1u, memory_order_relaxed))
         s->host->request_callback(s->host);
+    OMXC_RT_POST(s->ran && s->frames == n);
     return CLAP_PROCESS_CONTINUE;
 }
 
@@ -1593,58 +1740,65 @@ static bool state_save(const clap_plugin_t *plugin, const clap_ostream_t *stream
     return done == n;
 }
 
-/* a state is held and applied at the next activate: a load while active asks the host for the restart that is that activate */
+/** What a state or a preset did (lv2_instance_state_take's answer), as the host is told it. An active plugin has taken it,
+ * with no deactivate, so a note that sounds goes on; only one that could not take it asks for the restart that applies it.
+ * PRE: rc is that answer, `why` its reason when it is -1.
+ * POST: true, a restart asked for when rc is 1 and the plugin is active; false with `why` in the host's log for -1. */
+static bool state_taken(struct shim *s, int rc, const char *why)
+{
+    OMXC_PRE(rc >= -1 && rc <= 1);
+    if (rc < 0)
+        host_log(s->host, CLAP_LOG_ERROR, why);
+    else if (rc == 1 && s->active)
+        s->host->request_restart(s->host);
+    OMXC_POST(s->in != NULL);
+    return rc >= 0;
+}
+
+/** clap.state's load: the text of the stream as the plugin's state, taken at once by an active plugin.
+ * PRE: `plugin` is this shim's and `stream` answers read; the main thread.
+ * POST: true with the state applied, or held for the next activate; false with the reason in the host's log and the
+ * plugin's state unchanged. */
 static bool state_load(const clap_plugin_t *plugin, const clap_istream_t *stream)
 {
     struct shim *s = SHIM_OF(plugin);
     char why[LV2_CORE_WHY_MAX], *text = NULL;
-    bool ok;
+    int rc;
 
+    OMXC_PRE(plugin != NULL && stream != NULL);
     if (!read_all(stream, &text))
     {
         host_log(s->host, CLAP_LOG_ERROR, LV2_CODE_STATE_UNREADABLE);
         return false;
     }
-    // a plugin that declares state:threadSafeRestore takes it while it runs: no restart
-    if (s->active && lv2_instance_state_restore_live(s->in, text, why) == 0)
-    {
-        free(text);
-        return true;
-    }
-    ok = lv2_instance_state_load(s->in, text, why) == 0;
+    rc = lv2_instance_state_take(s->in, text, why);
     free(text);
-    if (!ok)
-    {
-        host_log(s->host, CLAP_LOG_ERROR, why);
-        return false;
-    }
-    if (s->active)
-        s->host->request_restart(s->host);
-    return true;
+    OMXC_POST(rc != 0 || why[0] == '\0');
+    return state_taken(s, rc, why);
 }
 
 static const clap_plugin_state_t g_state = { state_save, state_load };
 
-/* a preset of the bundle, named by its URI (the location is the bundle's own, so it is not read): held as a load is */
+/** A preset of the bundle, named by its URI (the location is the bundle's own, so it is not read), as state_load takes a
+ * state.
+ * PRE: `plugin` is this shim's; the main thread.
+ * POST: true with the preset applied, or held for the next activate; false with the reason in the host's log. */
 static bool preset_from_location(const clap_plugin_t *plugin, uint32_t kind, const char *location, const char *key)
 {
     struct shim *s = SHIM_OF(plugin);
     char why[LV2_CORE_WHY_MAX];
+    int rc;
 
     (void)location;
+    OMXC_PRE(plugin != NULL);
     if (kind != CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN || !key)
     {
         host_log(s->host, CLAP_LOG_ERROR, LV2_CODE_PRESET_NOT_FOUND);
         return false;
     }
-    if (lv2_instance_preset_load(s->in, key, why) != 0)
-    {
-        host_log(s->host, CLAP_LOG_ERROR, why);
-        return false;
-    }
-    if (s->active)
-        s->host->request_restart(s->host);
-    return true;
+    rc = lv2_instance_preset_load(s->in, key, why);
+    OMXC_POST(rc != 0 || why[0] == '\0');
+    return state_taken(s, rc, why);
 }
 
 static const clap_plugin_preset_load_t g_preset_load = { preset_from_location };
@@ -1808,16 +1962,59 @@ static bool hints_factory_get(const omx_clap_resource_hints_factory_t *factory, 
     return stated;
 }
 
-static uint32_t factory_count(const clap_plugin_factory_t *factory)
+/** The slot's invariant, for the end of every function that writes one.
+ * PRE: `slot` is one of g_slots.
+ * POST: none: a slot that breaks it ends the process. */
+static void slot_check(const struct slot *slot)
 {
-    return lv2_bundle_count(slot_of_factory(factory)->bundle);
+    const uint32_t listed = atomic_load_explicit(&slot->listed, memory_order_relaxed);
+
+    OMXC_PRE(slot >= g_slots && slot < g_slots + OMX_CLAP_LV2_BUNDLES);
+    OMXC_INVARIANT(slot->refs ? slot->bundle && slot->descs && listed <= lv2_bundle_count(slot->bundle)
+                              : !slot->bundle && !slot->descs && listed == 0);
 }
 
+/** [thread-safe] How many plugins the factory presents: those slot_list listed.
+ * PRE: `factory` is a slot's.
+ * POST: at most the plugins of the bundle, each with its descriptor whole. */
+static uint32_t factory_count(const clap_plugin_factory_t *factory)
+{
+    struct slot *slot = slot_of_factory(factory);
+    const uint32_t listed = atomic_load_explicit(&slot->listed, memory_order_acquire);
+
+    OMXC_PRE(slot->bundle);
+    OMXC_POST(listed <= lv2_bundle_count(slot->bundle));
+    return listed;
+}
+
+/** [thread-safe] The descriptor at `index` of the list, the same one for the life of the entry.
+ * PRE: `factory` is a slot's.
+ * POST: NULL past the list. */
 static const clap_plugin_descriptor_t *factory_descriptor(const clap_plugin_factory_t *factory, uint32_t index)
 {
     struct slot *slot = slot_of_factory(factory);
+    const clap_plugin_descriptor_t *desc = index < factory_count(factory) ? &slot->descs[index] : NULL;
 
-    return index < lv2_bundle_count(slot->bundle) ? &slot->descs[index] : NULL;
+    OMXC_PRE(slot->bundle);
+    OMXC_POST(!desc || desc->id);
+    return desc;
+}
+
+/** The descriptor the slot lists for `uri`, or NULL when it does not list it.
+ * PRE: `slot` holds a bundle.
+ * POST: one of `descs`, whose id is `uri`. */
+static const clap_plugin_descriptor_t *slot_descriptor(const struct slot *slot, const char *uri)
+{
+    const uint32_t listed = atomic_load_explicit(&slot->listed, memory_order_acquire);
+    const clap_plugin_descriptor_t *desc = NULL;
+    uint32_t i;
+
+    OMXC_PRE(slot->bundle && uri);
+    for (i = 0; !desc && i < listed; i++)
+        if (strcmp(slot->descs[i].id, uri) == 0)
+            desc = &slot->descs[i];
+    OMXC_POST(!desc || strcmp(desc->id, uri) == 0);
+    return desc;
 }
 
 static void descriptor_fill(clap_plugin_descriptor_t *d, const char *uri, const char *name, int instrument)
@@ -1835,13 +2032,51 @@ static void descriptor_fill(clap_plugin_descriptor_t *d, const char *uri, const 
     d->features = instrument ? g_features_instrument : g_features;
 }
 
+/** [main-thread] The bundle's plugin `uri`, or every plugin of the bundle when it is NULL, into the list the slot's
+ * factory presents. Listing one reads that plugin's description and no other's. The list only grows, and the count goes
+ * up after the descriptor is whole, so another thread reads the list meanwhile.
+ * PRE: `slot` holds a bundle and the room of `descs`.
+ * POST: 0 and the plugin (each of them) is listed once; 1 when the bundle has no plugin `uri`; -1 when memory runs out. */
+static int slot_list(struct slot *slot, const char *uri)
+{
+    const uint32_t count = lv2_bundle_count(slot->bundle);
+    uint32_t i, listed = atomic_load_explicit(&slot->listed, memory_order_relaxed);
+    int found = uri == NULL;
+
+    OMXC_PRE(slot->bundle && slot->descs);
+    for (i = 0; i < count && listed < count; i++)
+    {
+        const char *of = lv2_bundle_uri(slot->bundle, i);
+
+        if (uri && strcmp(of, uri) != 0)
+            continue;
+        found = 1;
+        if (slot_descriptor(slot, of))
+            continue;
+        if (lv2_bundle_describe(slot->bundle, i) != 0)
+            return -1;
+        descriptor_fill(&slot->descs[listed], of, lv2_bundle_name(slot->bundle, i), lv2_bundle_instrument(slot->bundle, i));
+        atomic_store_explicit(&slot->listed, ++listed, memory_order_release);
+    }
+    found = found || slot_descriptor(slot, uri);
+    slot_check(slot);
+    OMXC_POST(uri ? !found || slot_descriptor(slot, uri) : listed == count);
+    return found ? 0 : 1;
+}
+
+/** [main-thread] The bundle's plugin `id` over an LV2 instance of its own. One the factory did not list yet
+ * (omx_clap_lv2_entry_of_plugin listed another) is listed.
+ * PRE: `factory` is a slot's.
+ * POST: the plugin, its descriptor its own and equal to the listed one; or NULL, the refusal logged to the host. */
 static const clap_plugin_t *factory_create(const clap_plugin_factory_t *factory, const clap_host_t *host, const char *id)
 {
     struct slot *slot = slot_of_factory(factory);
+    const clap_plugin_descriptor_t *listed;
     char why[LV2_CORE_WHY_MAX];
     struct lv2_plugin *lv2;
     struct shim *s;
 
+    OMXC_PRE(slot->bundle);
     g_last_refusal[0] = '\0';
     g_last_refusal_detail[0] = '\0';
     if (!host || !id || !clap_version_is_compatible(host->clap_version))
@@ -1853,23 +2088,20 @@ static const clap_plugin_t *factory_create(const clap_plugin_factory_t *factory,
         refuse_naming(host, why, lv2_plugin_missing_features());
         return NULL;
     }
-    s = calloc(1, sizeof(*s));
+    s = slot_list(slot, id) == 0 ? calloc(1, sizeof(*s)) : NULL;
     if (!s)
     {
         lv2_plugin_close(lv2);
         refuse(host, LV2_CODE_NO_REALISATION);
         return NULL;
     }
+    listed = slot_descriptor(slot, id);
     s->lv2 = lv2;
     s->port_symbols = port_symbols_usable(lv2);
     s->host = host;
     descriptor_fill(&s->desc, lv2->uri, lv2->uri, 0);
-    for (uint32_t i = 0; i < lv2_bundle_count(slot->bundle); i++)
-        if (strcmp(lv2_bundle_uri(slot->bundle, i), id) == 0)
-        {
-            s->name = strdup(slot->descs[i].name);
-            s->desc.features = slot->descs[i].features;
-        }
+    s->name = strdup(listed->name);
+    s->desc.features = listed->features;
     if (s->name)
         s->desc.name = s->name;     // the plugin may outlive the entry: its descriptor is its own
     s->plugin.desc = &s->desc;
@@ -1884,6 +2116,7 @@ static const clap_plugin_t *factory_create(const clap_plugin_factory_t *factory,
     s->plugin.process = plugin_process;
     s->plugin.get_extension = plugin_get_extension;
     s->plugin.on_main_thread = plugin_on_main_thread;
+    OMXC_POST(strcmp(s->desc.id, id) == 0 && s->desc.features == listed->features);
     return &s->plugin;
 }
 
@@ -2077,12 +2310,16 @@ int omx_clap_lv2_feature_options(const struct omx_lv2_feature_options *o, char w
     return 0;
 }
 
-const clap_plugin_entry_t *omx_clap_lv2_entry(const char *bundle_path, char why[OMX_CLAP_LV2_WHY_MAX])
+/** [main-thread] The slot of the bundle at `bundle_path`, with one reference more: the one it has, or a free one that
+ * lists nothing yet.
+ * PRE: none (a bundle that cannot be read, or no slot left, is refused).
+ * POST: the slot, or NULL with `why` naming the refusal. */
+static struct slot *slot_ref(const char *bundle_path, char why[OMX_CLAP_LV2_WHY_MAX])
 {
     struct slot *slot = NULL;
     struct lv2_bundle *bundle;
     char core_why[LV2_CORE_WHY_MAX];
-    uint32_t i, n;
+    uint32_t i;
 
     if (!g_configured)
     {
@@ -2101,21 +2338,18 @@ const clap_plugin_entry_t *omx_clap_lv2_entry(const char *bundle_path, char why[
         {
             lv2_bundle_unref(bundle);       // the slot holds the bundle once
             g_slots[i].refs++;
-            why_set(why, "");
-            return &g_slots[i].entry;
+            slot_check(&g_slots[i]);
+            return &g_slots[i];
         }
         if (!slot && !g_slots[i].refs)
             slot = &g_slots[i];
     }
-    n = lv2_bundle_count(bundle);
-    if (!slot || !(slot->descs = calloc(n, sizeof(*slot->descs))))
+    if (!slot || !(slot->descs = calloc(lv2_bundle_count(bundle), sizeof(*slot->descs))))
     {
         lv2_bundle_unref(bundle);
         why_set(why, LV2_CODE_NO_REALISATION);
         return NULL;
     }
-    for (i = 0; i < n; i++)
-        descriptor_fill(&slot->descs[i], lv2_bundle_uri(bundle, i), lv2_bundle_name(bundle, i), lv2_bundle_instrument(bundle, i));
     slot->bundle = bundle;
     slot->refs = 1;
     slot->entry.clap_version = (clap_version_t)CLAP_VERSION_INIT;
@@ -2129,8 +2363,70 @@ const clap_plugin_entry_t *omx_clap_lv2_entry(const char *bundle_path, char why[
     slot->presets.get_descriptor = presets_descriptor;
     slot->presets.create = presets_create;
     slot->hints.get = hints_factory_get;
-    why_set(why, "");
+    slot_check(slot);
+    OMXC_POST(slot->refs == 1 && atomic_load_explicit(&slot->listed, memory_order_relaxed) == 0);
+    return slot;
+}
+
+/** The entry of a bundle whose factory lists `uri`, or all of the bundle when it is NULL: the two public calls.
+ * PRE: none.
+ * POST: the entry with one reference more and `why` empty; or NULL with none taken, `why` empty when the bundle is read
+ * and has no plugin `uri`, a code otherwise. */
+static const clap_plugin_entry_t *entry_listing(const char *bundle_path, const char *uri, char why[OMX_CLAP_LV2_WHY_MAX])
+{
+    struct slot *slot = slot_ref(bundle_path, why);
+    int listed;
+
+    if (!slot)
+        return NULL;
+    listed = slot_list(slot, uri);
+    why_set(why, listed < 0 ? LV2_CODE_NO_REALISATION : "");
+    if (listed != 0)
+    {
+        omx_clap_lv2_entry_release(&slot->entry);
+        return NULL;
+    }
+    OMXC_POST(!uri || slot_descriptor(slot, uri));
     return &slot->entry;
+}
+
+/** [main-thread] The entry of a bundle, every plugin of it listed (lv2.h).
+ * PRE: none (a bundle that cannot be read is refused).
+ * POST: an entry that can be asked for its factory, or NULL with `why`. */
+const clap_plugin_entry_t *omx_clap_lv2_entry(const char *bundle_path, char why[OMX_CLAP_LV2_WHY_MAX])
+{
+    const clap_plugin_entry_t *entry = entry_listing(bundle_path, NULL, why);
+
+    OMXC_POST(!entry || entry->get_factory);
+    return entry;
+}
+
+/** [main-thread] The entry of a bundle, its plugin `uri` listed (lv2.h).
+ * PRE: `uri` is a plugin's.
+ * POST: an entry that can be asked for its factory, or NULL, with `why` empty when the bundle has no such plugin. */
+const clap_plugin_entry_t *omx_clap_lv2_entry_of_plugin(const char *bundle_path, const char *uri, char why[OMX_CLAP_LV2_WHY_MAX])
+{
+    const clap_plugin_entry_t *entry;
+
+    OMXC_PRE(uri);
+    entry = entry_listing(bundle_path, uri, why);
+    OMXC_POST(!entry || entry->get_factory);
+    return entry;
+}
+
+int omx_clap_lv2_entry_preset_uris(const clap_plugin_entry_t *entry, omx_clap_lv2_preset_uri_fn fn, void *ctx)
+{
+    int walked = -1;
+    uint32_t i;
+
+    for (i = 0; entry && i < OMX_CLAP_LV2_BUNDLES; i++)
+        if (g_slots[i].refs && &g_slots[i].entry == entry)
+        {
+            walked = lv2_bundle_preset_uris(g_slots[i].bundle, fn, ctx);
+            break;
+        }
+    OMXC_POST(walked >= -1);
+    return walked;
 }
 
 int omx_clap_lv2_load_data(const char *bundle_path)
@@ -2138,10 +2434,14 @@ int omx_clap_lv2_load_data(const char *bundle_path)
     return g_configured ? lv2_world_load_data(bundle_path) : -1;
 }
 
+/** [main-thread] One reference of the entry given back; the last one frees its slot.
+ * PRE: none (NULL and an entry that is not held are left alone).
+ * POST: the slot is free when nothing holds the entry. */
 void omx_clap_lv2_entry_release(const clap_plugin_entry_t *entry)
 {
     uint32_t i;
 
+    OMXC_PRE(!entry || entry->get_factory);
     for (i = 0; entry && i < OMX_CLAP_LV2_BUNDLES; i++)
     {
         struct slot *slot = &g_slots[i];
@@ -2151,6 +2451,8 @@ void omx_clap_lv2_entry_release(const clap_plugin_entry_t *entry)
         free(slot->descs);
         lv2_bundle_unref(slot->bundle);     // a plugin still open holds its own reference
         memset(slot, 0, sizeof(*slot));
+        slot_check(slot);
+        OMXC_POST(!slot->refs);
         return;
     }
 }
@@ -2170,12 +2472,42 @@ const char *omx_clap_lv2_last_refusal(void)
     return g_last_refusal;
 }
 
+/** Whether `symbol`, the symbol of patch parameter `j`, is a control port's or an earlier patch parameter's: such a one
+ * is not presented by its symbol (lv2-as-clap-adapter §9.1), so one symbol never names two parameters.
+ * PRE: `s` an adapter's plugin with its lv2 plugin, `j` < its patch count, `symbol` not NULL.
+ * POST: true when a control port or a patch parameter before `j` has `symbol` (so never when there is neither); false
+ * otherwise. */
+static bool patch_symbol_taken(const struct shim *s, uint32_t j, const char *symbol)
+{
+    bool taken = false;
+    uint32_t i;
+
+    assert(s && s->lv2 && symbol && j < s->lv2->n_patches);
+    for (i = 0; !taken && i < s->lv2->n_controls; i++)
+        taken = s->lv2->controls[i].symbol && strcmp(s->lv2->controls[i].symbol, symbol) == 0;
+    for (i = 0; !taken && i < j; i++)
+        taken = s->lv2->patches[i].symbol && strcmp(s->lv2->patches[i].symbol, symbol) == 0;
+    assert(!taken || s->lv2->n_controls > 0 || j > 0);
+    return taken;
+}
+
+/** The symbol a host names parameter `id` by (lv2.h).
+ * PRE: none (a NULL plugin, one the adapter did not create, or an id that is no parameter's answers NULL).
+ * POST: a control port's lv2:symbol, or a numeric patch parameter's (its lv2:symbol, else lilv's from its URI) unless
+ * a control port or an earlier patch parameter has it; NULL otherwise. Owned by the adapter, alive with the plugin. */
 const char *omx_clap_lv2_param_symbol(const clap_plugin_t *plugin, clap_id id)
 {
     const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
     const int32_t k = s && s->control_of_port ? control_of_id(s, id) : -1;
+    const int32_t j = s && k < 0 ? patch_of_id(s, id) : -1;
+    const char *symbol = NULL;
 
-    return k >= 0 ? s->lv2->controls[k].symbol : NULL;
+    if (k >= 0)
+        symbol = s->lv2->controls[k].symbol;
+    else if (j >= 0 && s->lv2->patches[j].symbol && !patch_symbol_taken(s, (uint32_t)j, s->lv2->patches[j].symbol))
+        symbol = s->lv2->patches[j].symbol;
+    assert(!symbol || k >= 0 || j >= 0);
+    return symbol;
 }
 
 const char *omx_clap_lv2_port_symbol(const clap_plugin_t *plugin, bool is_input, clap_id port, uint32_t channel)
@@ -2183,6 +2515,18 @@ const char *omx_clap_lv2_port_symbol(const clap_plugin_t *plugin, bool is_input,
     const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
 
     return s && s->port_symbols ? port_symbol_at(s->lv2, is_input, port, channel) : NULL;
+}
+
+/** The lv2:symbol of the plugin's MIDI port of that side, the name a host gives its note port (lv2.h).
+ * PRE: none (a NULL plugin, or one the adapter did not create, answers NULL).
+ * POST: a symbol that is not empty and is shorter than OMX_CLAP_LV2_PORT_SYMBOL_SIZE, or NULL. */
+const char *omx_clap_lv2_note_port_symbol(const clap_plugin_t *plugin, bool is_input)
+{
+    const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
+    const char *symbol = s ? note_port_symbol(s->lv2, is_input) : NULL;
+
+    OMXC_POST(!symbol || (symbol[0] != '\0' && strlen(symbol) < OMX_CLAP_LV2_PORT_SYMBOL_SIZE));
+    return symbol;
 }
 
 const char *omx_clap_lv2_resource_hints_why(const clap_plugin_t *plugin)
@@ -2208,6 +2552,19 @@ uint32_t omx_clap_lv2_saved_dir(const clap_plugin_t *plugin, char *buf, uint32_t
     if (buf && size)
         snprintf(buf, size, "%s", dir);
     return (uint32_t)strlen(dir);
+}
+
+/** The preset saved, as <omx-clap/lv2.h> has it.
+ * PRE: none (a plugin of another maker and the words lv2_instance_preset_save refuses answer -1).
+ * POST: 0 with the preset in the bundle, or -1. */
+int omx_clap_lv2_preset_save(const clap_plugin_t *plugin, const char *bundle_dir, const char *file, const char *label)
+{
+    const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
+
+    const int rc = s && s->in ? lv2_instance_preset_save(s->in, bundle_dir, file, label) : -1;
+
+    OMXC_POST(rc == 0 || rc == -1);
+    return rc;
 }
 
 int omx_clap_lv2_abi_clobber(const clap_plugin_t *plugin, struct omx_abi_clobber *out)

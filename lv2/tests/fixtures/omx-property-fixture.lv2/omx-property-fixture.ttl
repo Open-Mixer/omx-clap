@@ -5,6 +5,7 @@
 @prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
 @prefix doap:  <http://usefulinc.com/ns/doap#> .
 @prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix midi:  <http://lv2plug.in/ns/ext/midi#> .
 @prefix patch: <http://lv2plug.in/ns/ext/patch#> .
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix rsz:   <http://lv2plug.in/ns/ext/resize-port#> .
@@ -93,4 +94,48 @@ fx:label
     ] , [
         a atom:AtomPort , lv2:OutputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
         rsz:minimumSize 8192 ; lv2:designation lv2:control ; lv2:index 3 ; lv2:symbol "patch_out" ; lv2:name "Patch out"
+    ] .
+
+# the #nosize twin: no rsz:minimumSize on either patch port, eg-params' way
+<urn:openmixer:test:property-fixture#nosize>
+    a lv2:Plugin , lv2:AmplifierPlugin ;
+    doap:name "openmixer property fixture, no size" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature urid:map , work:schedule ;
+    lv2:optionalFeature state:mapPath ;
+    lv2:extensionData work:interface , state:interface ;
+    patch:writable fx:gainfile , fx:label ;
+    patch:readable fx:gainfile , fx:label ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a atom:AtomPort , lv2:InputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
+        lv2:designation lv2:control ; lv2:index 2 ; lv2:symbol "patch_in" ; lv2:name "Patch in"
+    ] , [
+        a atom:AtomPort , lv2:OutputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
+        lv2:designation lv2:control ; lv2:index 3 ; lv2:symbol "patch_out" ; lv2:name "Patch out"
+    ] .
+
+# the #nosize-midi twin: the same, its patch input the MIDI input too
+<urn:openmixer:test:property-fixture#nosize-midi>
+    a lv2:Plugin , lv2:AmplifierPlugin ;
+    doap:name "openmixer property fixture, no size, notes" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    lv2:requiredFeature urid:map , work:schedule ;
+    lv2:optionalFeature state:mapPath ;
+    lv2:extensionData work:interface , state:interface ;
+    patch:writable fx:gainfile , fx:label ;
+    patch:readable fx:gainfile , fx:label ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ; lv2:index 0 ; lv2:symbol "in" ; lv2:name "In"
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ; lv2:index 1 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a atom:AtomPort , lv2:InputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message , midi:MidiEvent ;
+        lv2:designation lv2:control ; lv2:index 2 ; lv2:symbol "patch_in" ; lv2:name "Patch in"
+    ] , [
+        a atom:AtomPort , lv2:OutputPort ; atom:bufferType atom:Sequence ; atom:supports patch:Message ;
+        lv2:designation lv2:control ; lv2:index 3 ; lv2:symbol "patch_out" ; lv2:name "Patch out"
     ] .

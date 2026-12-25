@@ -31,6 +31,7 @@
 ************************************************************************************************************************
 */
 
+#include <assert.h>
 #include <ctype.h>
 #include <limits.h>
 #include <getopt.h>
@@ -41,8 +42,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <omx-contract/check.h>
 #include <plugin-hostd-protocol/mod_host.h>
 #include <plugin-hostd-protocol/dispatch.h>
+#include <plugin-hostd-protocol/numbers.h>
 #include <plugin-hostd-protocol/socket.h>
 #include <plugin-hostd-protocol/commands.h>
 // hello, request tags and error words are the protocol library's from 0.3.0: protocol_add_hello() registers them
@@ -63,6 +66,7 @@
 #include <plugin-hostd-protocol/surface.h>
 #include <plugin-hostd-protocol/utils.h>
 #include <omx-clap/chain.h>
+#include "home_env.h"
 #include "quiet_death.h"
 #include "ump_input.h"
 
@@ -116,7 +120,7 @@ static const host_curve_t g_clap_curve = {
     .sample_rate = effects_sample_rate,
 };
 
-static const char g_help_msg[] =
+static const char HELP_MSG[] =
     "add clap:<path>#<plugin_id> <instance_number> [client_name]\n"
     "add lv2:<uri> <instance_number> [client_name]\n"
     "remove <instance_number>\n"
@@ -179,11 +183,18 @@ static void add_cb(proto_t *proto)
         protocol_response_int(resp, proto);
 }
 
+/** @brief cpu_load: the sound server's load, in percent
+ * PRE: proto holds the words of the line.
+ * POST: the line is answered.
+ */
 static void cpu_load_cb(proto_t *proto)
 {
     char buffer[128];
-    sprintf(buffer, "resp 0 %.04f", effects_jack_cpu_load());
+
+    OMXC_PRE(proto != NULL && proto->list != NULL);
+    (void)phd_number_print(buffer, sizeof(buffer), "resp 0 %.04f", effects_jack_cpu_load());
     protocol_response(buffer, proto);
+    OMXC_POST(proto->response != NULL);
 }
 
 /* idle_hold: the CPU idle hold as it stands (#296); idle_hold <off|microseconds>: the target changed at once */
@@ -205,19 +216,40 @@ static void idle_hold_cb(proto_t *proto)
     protocol_response(buffer, proto);
 }
 
+/** @brief set_bpm <beats per minute>
+ * PRE: proto holds the words of the line.
+ * POST: the line is answered.
+ */
 static void set_bpm_cb(proto_t *proto)
 {
-    protocol_response_int(effects_set_bpm(atof(proto->list[1])), proto);
+    OMXC_PRE(proto != NULL && proto->list != NULL && proto->list[1] != NULL);
+    protocol_response_int(effects_set_bpm(phd_number_read(proto->list[1], NULL)), proto);
+    OMXC_POST(proto->response != NULL);
 }
 
+/** @brief set_bpb <beats per bar>
+ * PRE: proto holds the words of the line.
+ * POST: the line is answered.
+ */
 static void set_bpb_cb(proto_t *proto)
 {
-    protocol_response_int(effects_set_bpb(atof(proto->list[1])), proto);
+    OMXC_PRE(proto != NULL && proto->list != NULL && proto->list[1] != NULL);
+    protocol_response_int(effects_set_bpb(phd_number_read(proto->list[1], NULL)), proto);
+    OMXC_POST(proto->response != NULL);
 }
 
+/** @brief transport <rolling> <beats per bar> <beats per minute>
+ * PRE: proto holds the words of the line.
+ * POST: the line is answered.
+ */
 static void transport_cb(proto_t *proto)
 {
-    protocol_response_int(effects_transport(atoi(proto->list[1]), atof(proto->list[2]), atof(proto->list[3])), proto);
+    char *const *word = NULL;
+
+    OMXC_PRE(proto != NULL && proto->list != NULL && proto->list_count > 3);
+    word = proto->list;
+    protocol_response_int(effects_transport(atoi(word[1]), phd_number_read(word[2], NULL), phd_number_read(word[3], NULL)), proto);
+    OMXC_POST(proto->response != NULL);
 }
 
 static void transport_sync_cb(proto_t *proto)
@@ -354,14 +386,20 @@ static void patch_get_cb(proto_t *proto)
                 value, proto);
 }
 
+/** @brief track_info <instance> <name> <colour> [<kind>]: the words are held to the protocol's grammar, then set
+ * PRE: proto holds the words of the line.
+ * POST: the line is answered.
+ */
 static void track_info_cb(proto_t *proto)
 {
     int resp = ERR_INVALID_OPERATION;
 
-    if (host_track_info_valid(proto->list, (int)proto->list_count))
+    OMXC_PRE(proto != NULL && proto->list != NULL);
+    if (phd_track_info_valid(proto->list, (int)proto->list_count))
         resp = effects_track_info(atoi(proto->list[1]), proto->list[2], proto->list[3],
                                   proto->list_count > 4 ? proto->list[4] : NULL);
     protocol_response_int(resp, proto);
+    OMXC_POST(proto->response != NULL);
 }
 
 /* node_label <instance> [<label word> ...]: the words joined by one space are the label, none clears it; a label that
@@ -589,6 +627,16 @@ static void preset_save_cb(proto_t *proto)
         protocol_response_int(resp, proto);
 }
 
+/** bundle_add <bundle>, mod-host's form.
+ * PRE: `proto` is the running callback's.
+ * POST: one response is set, effects_bundle_add's. */
+static void bundle_add_cb(proto_t *proto)
+{
+    OMXC_PRE(proto != NULL && proto->list != NULL);
+    protocol_response_int(effects_bundle_add(proto->list[1]), proto);
+    OMXC_POST(proto->response != NULL);
+}
+
 static void param_info_cb(proto_t *proto)
 {
     char reply[SOCKET_MSG_BUFFER_SIZE];
@@ -642,11 +690,16 @@ static void hide_external_ui_cb(proto_t *proto)
         protocol_response_int(effects_hide_ui(id), proto);
 }
 
+/** @brief help: the commands' text on the host's own stdout; the line gets no reply.
+ * PRE: `proto` is the running callback's.
+ * POST: no response is set. */
 static void help_cb(proto_t *proto)
 {
-    proto->response = 0;
-    printf("%s", g_help_msg);
+    OMXC_PRE(proto != NULL);
+    proto->response = NULL;
+    printf("%s", HELP_MSG);
     fflush(stdout);
+    OMXC_POST(proto->response == NULL);
 }
 
 /* the reply goes out after this returns; the loop ends on the idle call that follows it */
@@ -689,6 +742,10 @@ static void receive_cb(msg_t *msg)
     protocol_parse(msg);
 }
 
+/** The host made ready to serve: its commands registered, the effects started, the control socket open and its wake joined.
+ * PRE: none (a port that cannot be opened is refused).
+ * POST: 0 with the socket served by socket_run and woken by the library's wake, or by a tick when that cannot be made;
+ * or -1 when the effects or the socket cannot start. */
 static int host_init(int socket_port, int feedback_port)
 {
     int wake;
@@ -701,6 +758,7 @@ static int host_init(int socket_port, int feedback_port)
     protocol_add_command(EFFECT_PRESET_LOAD, preset_load_cb);
     protocol_add_command(EFFECT_PRESET_SAVE, preset_save_cb);
     protocol_add_command(PRESET_SHOW_INSTANCE, preset_show_cb);
+    protocol_add_command(BUNDLE_ADD, bundle_add_cb);
     host_dispatch_register(&g_clap_backend);
     host_dispatch_register_curve(&g_clap_curve);
     host_dispatch_register_monitor_output(effects_monitor_output);
@@ -765,6 +823,7 @@ static int host_init(int socket_port, int feedback_port)
         fprintf(stderr, "the control loop's wake cannot be made: it ticks every %d ms\n", IDLE_INTERVAL_MS);
         socket_set_idle_interval(IDLE_INTERVAL_MS);
     }
+    OMXC_POST(wake < 0 || omx_clap_host_wake_fd() == wake);
     return 0;
 }
 
@@ -775,6 +834,11 @@ static int host_init(int socket_port, int feedback_port)
 ************************************************************************************************************************
 */
 
+/** The host: the options read, HOME given from passwd when the environment holds none (home_env.h), then the control
+ * socket served until a terminate, an interrupt, a hangup or quit.
+ * PRE: `argv` holds `argc` arguments, argv[0] the program (asserted).
+ * POST: 0 with the loop ended and every instance and JACK client gone; an option refused, a HOME passwd cannot give or
+ *       a host that cannot start exits EXIT_FAILURE before the loop; --help, --version and --capabilities exit 0. */
 int main(int argc, char **argv)
 {
     static struct option long_options[] = {
@@ -800,6 +864,7 @@ int main(int argc, char **argv)
     int socket_port = SOCKET_DEFAULT_PORT, feedback_port = 0;
     struct sigaction sig;
 
+    assert(argc >= 1 && argv && argv[0]);
     /* no plugin is loaded before this: with no display, Qt is given one that needs none, so a Qt-linked plugin
      * (synthv1) does not abort as it is instantiated; a platform the user set is kept */
     phd_headless_qt();
@@ -907,11 +972,11 @@ int main(int argc, char **argv)
             case 'C':
                 /* what a planner may ask of this host, one word a line, read instead of a version:
                  * chain_expect     a member joins a chain with no JACK client of its own (add ... chain_expect)
-                 * mono_in_stereo   a member of 1 channel in and out runs inside a stereo chain, its input the sum
-                 *                  of both channels and its output given to both (docs/chain.md)
+                 * mono_in_stereo   a member of 1 channel in and out runs inside a stereo chain, its input the
+                 *                  mean of both channels and its output given to both (docs/chain.md)
                  * mixed_width      members of any widths share a chain: each width change between neighbours is
-                 *                  matched (a mono output to both channels, a stereo output summed L+R into a mono
-                 *                  input), and the chain's output is as wide as its last member's (docs/chain.md)
+                 *                  matched (a mono output to both channels, a stereo output folded into a mono input,
+                 *                  (L+R)/2), and the chain's output is as wide as its last member's (docs/chain.md)
                  * chain_members=N  a chain holds at most N members, OMX_CLAP_CHAIN_MEMBERS_MAX; the next one is
                  *                  refused, so a planner opens another chain there (plugin-hostd#390) */
                 printf("chain_expect\nmono_in_stereo\nmixed_width\nchain_members=%u\n", (unsigned)OMX_CLAP_CHAIN_MEMBERS_MAX);
@@ -966,6 +1031,11 @@ int main(int argc, char **argv)
         }
     }
 
+    /* before any plugin is loaded, and before the fork so a refusal reaches whoever started the host: a HOME unset or
+     * empty is set from the user's passwd entry (one line says so), for every plugin alike (home_env.h, #357) */
+    if (home_env_fill(stderr) == HOME_ENV_REFUSED)
+        exit(EXIT_FAILURE);
+
     if (! nofork)
     {
         int pid = fork();
@@ -1017,5 +1087,6 @@ int main(int argc, char **argv)
     effects_finish();
     protocol_remove_commands();
 
+    assert(!atomic_load(&running));
     return 0;
 }

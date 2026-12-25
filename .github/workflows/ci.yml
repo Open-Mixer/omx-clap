@@ -84,11 +84,16 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the Unreleased check reads the history and the release tags
 
       # the file VERSION is the one version the Makefile, the library and the programs carry; every site is listed in
       # version-sites.txt, the list ops devel-bump.py raises
       - name: VERSION is the spec's Version and the newest debian/changelog entry
         uses: Open-Mixer/.github/.github/actions/version-sites@openmixer-v1
+      # a line of CHANGELOG.md's Unreleased that a release tag already contains is a line that release's notes left out
+      - name: CHANGELOG.md's Unreleased holds no line a release already shipped
+        run: make check-unreleased
 
   # the checks every OpenMixer repository runs on what it publishes: commit messages, private references, no local copy
   # of either (the commit-msg hook the shared stub byte for byte), from Open-Mixer/.github and nowhere else
@@ -174,6 +179,17 @@ jobs:
           devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
       - name: omx-contract
         run: dnf builddep -y --setopt=install_weak_deps=False packaging/omx-clap.spec && dnf install -y --setopt=install_weak_deps=False omx-contract
+
+      # no domain's word list is written again (omx-contract docs/restated-words.md): every
+      # words item of the house vocabulary, installed beside omx-contract (each *-contract package of the channel). The
+      # 9 restatements this tree still holds are named on every run and only go down (--known); --sabotage
+      # plants a copy of an item in a scratch file, which must be seen
+      - name: restated-words over every words item, 9 known
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          dnf install -y --setopt=install_weak_deps=False omx-contract $(dnf repoquery -q --available --qf '%{name}\n' '*-contract' | sort -u)
+          omx-contract restated-words . --all --known 9 --sabotage --contract-dir /usr/share/omx-contract/contract.d
       # an ordinary run builds against the channel: name where each omx package came from, refuse one from staging
       # (plugin-hostd-protocol#27: a stale staged contract package outranked the channel)
       # a pull request into devel, or a dispatch off main, builds against the staging channel (devel -> staging -> prod,
@@ -196,8 +212,8 @@ jobs:
       - name: make check-preset-schema
         run: make check-preset-schema
 
-      # the installed omx-contract-ratchet: every touched exported C function and public Python function carries its
-      # doc comment with PRE and POST, its PRE checked; red when one does not (docs in omx-contract). origin/devel is
+      # the installed omx-contract-ratchet: every touched function carries its doc comment with PRE and POST, both
+      # checked; red when one does not (docs in omx-contract). origin/devel is
       # fetched only where the checkout has none: a preflight's checkout already holds the base it runs against (the
       # forge's devel), and fetching another remote's older devel over it was refused as non-fast-forward
       - name: make contract-ratchet
@@ -346,7 +362,7 @@ jobs:
         run: make
 
       # omx-clap-scan --fields against the format tables of omx-contract at OMX_CONTRACT_REF, and --json's resource hints
-      # against its RESOURCE_HINTS (this job has the toolchain and the CLAP and LV2 headers the scanner and the fake
+      # against plugin-hostd-protocol's RESOURCE_HINTS (this job has the toolchain and the CLAP and LV2 headers the scanner and the fake
       # plugins build with)
       - name: omx-clap-scan --fields reads what the format tables declare, --json the resource hints RESOURCE_HINTS declares
         run: |
@@ -945,6 +961,8 @@ jobs:
           fi
 
   # each guard of the no-copy LV2 adapter broken in a copy of the sources, tests/lv2_clap_test's direct section red on it.
+  # Then each guard of a value stated after a restore (tests/lv2_restate_sabotage.sh) and of a note held over a state
+  # (tests/lv2_held_sabotage.sh), on the same tree.
   # A job of its own beside build and test: it needs only the toolchain, the LV2 and CLAP headers and omx-dsp's, and
   # builds the tree it breaks itself, so it starts when build and test does and waits for nothing.
   lv2-direct-sabotage:
@@ -989,6 +1007,12 @@ jobs:
           max: ${{ vars.OMX_RUNNER_CPUS || '3' }}
       - name: The sabotage of the no-copy LV2 adapter
         run: DIRECT_SABOTAGE_JOBS="$OMX_JOBS" make test-lv2-direct-sabotage
+
+      - name: The sabotage of a value stated after a restore
+        run: RESTATE_SABOTAGE_JOBS="$OMX_JOBS" make test-lv2-restate-sabotage
+
+      - name: The sabotage of a note held over a state
+        run: HELD_SABOTAGE_JOBS="$OMX_JOBS" make test-lv2-held-sabotage
 
   rpm:
     name: RPMs (fc${{ matrix.cell.fedora }}, ${{ matrix.cell.arch }}), installed in a clean root
@@ -1516,8 +1540,8 @@ jobs:
       staging: ${{ (startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
       channel-level: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
 
-  # the contract ratchet: every exported function this pull request touches states its PRE and POST and checks its PRE
-  # (make contract-ratchet; omx-contract's omx-contract-ratchet, from the channel, never a copy here), judged against the
+  # the contract ratchet: every function this pull request touches states its PRE and POST and checks both (make
+  # contract-ratchet; omx-contract's omx-contract-ratchet, from the channel, never a copy here), judged against the
   # pull request's base
   contract-ratchet:
     if: github.event_name == 'pull_request'
@@ -1531,7 +1555,7 @@ jobs:
         shell: bash
     steps:
       - name: Install the tools
-        run: dnf install -y --setopt=tsflags=nodocs --setopt=install_weak_deps=False make git nodejs26 python3 dnf5-plugins
+        run: dnf install -y --setopt=tsflags=nodocs --setopt=install_weak_deps=False make git dnf5-plugins
 
       - uses: actions/checkout@v4
         with:
@@ -1550,7 +1574,7 @@ jobs:
       - name: make contract-ratchet
         run: |
           set -euo pipefail
-          dnf install -y --setopt=tsflags=nodocs --setopt=install_weak_deps=False omx-contract omx-contract-devel pkgconf-pkg-config
+          dnf install -y --setopt=tsflags=nodocs --setopt=install_weak_deps=False omx-contract
           git fetch --no-tags origin "${{ github.base_ref }}"
           make contract-ratchet CONTRACT_BASE="origin/${{ github.base_ref }}"
 

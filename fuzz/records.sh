@@ -23,7 +23,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 B=${FUZZ_BUILD:-build/fuzz}/records
 CC=${FUZZ_CC:-clang}
-: "${PROTOCOL_CFLAGS:?records.sh: PROTOCOL_CFLAGS is unset; run it as make fuzz-records}"
+: "${PROTOCOL_CFLAGS?records.sh: PROTOCOL_CFLAGS is unset; run it as make fuzz-records}"
 CFLAGS="-O0 -g -std=gnu99 -D_GNU_SOURCE -w $PROTOCOL_CFLAGS"
 SEP=$(printf '\037')
 mkdir -p "$B/base"
@@ -53,8 +53,8 @@ reader_of() {
 
 # build fuzz_<harness> into <dir>
 build() {
-    $CC $CFLAGS -Isrc -include fuzz/alloc.h -c -o "$2/fuzz_$1.reader.o" "$(reader_of "$1")" &&
-        $CC $CFLAGS -Isrc -Ifuzz -include "$B/record-abort.h" -o "$2/fuzz_$1" "fuzz/fuzz_$1.c" fuzz/alloc.c \
+    $CC $CFLAGS -Iinclude -Isrc -include fuzz/alloc.h -c -o "$2/fuzz_$1.reader.o" "$(reader_of "$1")" &&
+        $CC $CFLAGS -Iinclude -Isrc -Ifuzz -include "$B/record-abort.h" -o "$2/fuzz_$1" "fuzz/fuzz_$1.c" fuzz/alloc.c \
             fuzz/standalone.c "$2/fuzz_$1.reader.o" -lm
 }
 

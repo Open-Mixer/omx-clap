@@ -980,6 +980,18 @@ static void *gap_thread(void *arg)
     return NULL;
 }
 
+/* PRE: g's thread runs cycles. POST: every cycle that began before the call is counted in g->blocks and, if it missed
+ * the member, in g->short_walk. A change of the chain waits for the cycle that reads the old walk to leave, not for the
+ * thread to count it: a thread that loses its core between the two counts it later, in the half that must have none. */
+static void gap_counted(struct gap *g)
+{
+    const uint32_t from = atomic_load(&g->blocks);
+
+    // the first cycle counted after `from` may have begun before the call, the second cannot
+    while (atomic_load(&g->blocks) - from < 2u)
+        usleep(20);
+}
+
 static void t_move_gap(void)
 {
     static const struct spec g3[] = { { K_GAIN, 2.0f }, { K_GAIN, 3.0f }, { K_GAIN, 5.0f } };
@@ -1001,6 +1013,7 @@ static void t_move_gap(void)
                  && omx_clap_chain_add(g.chain, &d, i & 1u ? OMX_CLAP_CHAIN_END : 0u, &ids[2]) == OMX_CLAP_CHAIN_OK;
         usleep(20);
     }
+    gap_counted(&g);
     by_pair = atomic_load(&g.short_walk);
     blocks_pair = atomic_load(&g.blocks);
     // and the same 2000 moves by one order each
@@ -1039,9 +1052,10 @@ static void mono_process(void *ctx, const float *const *in, float *const *out, u
     }
 }
 
-/* a mono member (1 in, 1 out) inside a stereo chain runs as Zynthian routes it as a client of its own: both channels
- * summed into its one input, as JACK sums two links into one port, and its one output given to both channels. The chain
- * equals the members so routed, bit for bit, over blocks of every size; bypassed, the member passes the sum to both */
+/* a mono member (1 in, 1 out) inside a stereo chain: both channels folded into its one input, (L+R)/2, and its one
+ * output given to both channels. The chain equals the members so routed, bit for bit, over blocks of every size;
+ * bypassed, the member passes the fold to both.
+ * PRE: none. POST: every check is printed and a failed one counted */
 static void t_mono_member(void)
 {
     struct omx_clap_chain_config config;
@@ -1089,10 +1103,10 @@ static void t_mono_member(void)
 
             input_block(io.in, n, b);
             omx_clap_chain_process(chain, (const float *const *)io.in, io.a, n);
-            // the members routed one by one: the gain, both of its channels into the mono member, its output to both
+            // the members routed one by one: the gain, its two channels folded into the mono member, its output to both
             stage_process(&r_gain, (const float *const *)io.in, g, n);
             for (i = 0; i < n; i++)
-                m_in[i] = g[0][i] + g[1][i];
+                m_in[i] = 0.5f * (g[0][i] + g[1][i]);
             if (bypassed)
                 memcpy(m_out, m_in, n * sizeof(float));
             else
@@ -1207,8 +1221,9 @@ static float off_by(const float *got, const float *ref, float want, uint32_t n)
 
 /* a chain joins members of different widths and never refuses a width change between neighbours (the guitar board of
  * #232: a mono tuner at the head of stereo effects): a mono output feeds both channels of a stereo input,
- * a stereo output is summed into a mono input, L+R, as JACK sums two links into one port, and a chain of a stereo
- * width hands its caller every channel. Each level is asserted on a steady block of a 1 kHz tone */
+ * a stereo output is folded into a mono input, (L+R)/2, and a chain of a stereo width hands its caller every channel.
+ * Each level is asserted on a steady block of a 1 kHz tone.
+ * PRE: none. POST: every check is printed and a failed one counted */
 static void t_mixed_widths(void)
 {
     struct omx_clap_chain_config config;
@@ -1231,24 +1246,24 @@ static void t_mixed_widths(void)
     for (b = 0; b < n; b++)
         in[0][b] = 0.5f * tone[b], in[1][b] = 0.25f * tone[b];
 
-    // mono -> stereo: the mono member (x 0.5) reads L+R, 0.75, and its output reaches both channels of the stereo one
+    // mono -> stereo: the mono member (x 0.5) reads (L+R)/2, 0.375, and its output reaches both channels of the stereo one
     omx_clap_chain_config_init(&config);
     config.channels = CH;
     CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK, "widths: a chain is created");
     CHECK(wstage_add(chain, &mono, 0) == OMX_CLAP_CHAIN_OK, "widths: a mono member (1 in, 1 out) heads the chain");
     CHECK(wstage_add(chain, &stereo, 0) == OMX_CLAP_CHAIN_OK, "widths: a stereo member (2 in, 2 out) follows it");
     omx_clap_chain_process(chain, (const float *const *)in, out, n);
-    l = off_by(out[0], tone, 0.375f, n), r = off_by(out[1], tone, 0.375f, n);
-    CHECK(l == 0.0f && r == 0.0f, "widths: mono -> stereo reaches both outputs at 0.375 of the tone, (0.5 + 0.25) x 0.5: off by %g left, %g right", l, r);
+    l = off_by(out[0], tone, 0.1875f, n), r = off_by(out[1], tone, 0.1875f, n);
+    CHECK(l == 0.0f && r == 0.0f, "widths: mono -> stereo reaches both outputs at 0.1875 of the tone, (0.5 + 0.25) / 2 x 0.5: off by %g left, %g right", l, r);
     omx_clap_chain_destroy(chain);
 
-    // stereo -> mono: the stereo member's L and R summed into the mono one (x 1), its output to both channels
+    // stereo -> mono: the stereo member's L and R folded into the mono one (x 1), its output to both channels
     CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK, "widths: a chain is created");
     CHECK(wstage_add(chain, &stereo, 0) == OMX_CLAP_CHAIN_OK, "widths: a stereo member heads the chain");
     CHECK(wstage_add(chain, &unity, 0) == OMX_CLAP_CHAIN_OK, "widths: a mono member follows it");
     omx_clap_chain_process(chain, (const float *const *)in, out, n);
-    l = off_by(out[0], tone, 0.75f, n), r = off_by(out[1], tone, 0.75f, n);
-    CHECK(l == 0.0f && r == 0.0f, "widths: stereo -> mono is the sum L+R, 0.5 + 0.25 = 0.75 of the tone: off by %g left, %g right", l, r);
+    l = off_by(out[0], tone, 0.375f, n), r = off_by(out[1], tone, 0.375f, n);
+    CHECK(l == 0.0f && r == 0.0f, "widths: stereo -> mono is the fold, (0.5 + 0.25) / 2 = 0.375 of the tone: off by %g left, %g right", l, r);
     omx_clap_chain_destroy(chain);
 
     // plugins that change width themselves: stereo-mono (out = L + R) then mono-stereo (out = in, -in), as the board's
@@ -1264,14 +1279,14 @@ static void t_mixed_widths(void)
     CHECK(l < 1e-6f && r < 1e-6f, "widths: stereo-mono then mono-stereo: left +0.75, right -0.75 of the tone: off by %g, %g", l, r);
     omx_clap_chain_destroy(chain);
 
-    // and the other way: mono-stereo heads (it reads L+R of the chain's input), the stereo stage after it
+    // and the other way: mono-stereo heads (it reads the fold of the chain's input), the stereo stage after it
     CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK, "widths: a chain is created");
     CHECK(instance_add(chain, to_stereo) == OMX_CLAP_CHAIN_OK, "widths: an instance of 1 in, 2 out heads the chain");
     CHECK(wstage_add(chain, &stereo, 0) == OMX_CLAP_CHAIN_OK, "widths: a stereo member follows it");
     for (b = 0; b < 8; b++)
         omx_clap_chain_process(chain, (const float *const *)in, out, n);
-    l = off_by(out[0], tone, 0.75f, n), r = off_by(out[1], tone, -0.75f, n);
-    CHECK(l < 1e-6f && r < 1e-6f, "widths: mono-stereo then stereo: left +0.75, right -0.75 of the tone: off by %g, %g", l, r);
+    l = off_by(out[0], tone, 0.375f, n), r = off_by(out[1], tone, -0.375f, n);
+    CHECK(l < 1e-6f && r < 1e-6f, "widths: mono-stereo then stereo: left +0.375, right -0.375 of the tone: off by %g, %g", l, r);
     omx_clap_chain_destroy(chain);
     omx_clap_host_close(to_mono);
     omx_clap_host_close(to_stereo);
@@ -1291,18 +1306,18 @@ static void t_mixed_widths(void)
           "widths: a cycle of no output channel, or more outputs than the chain's width, is refused");
     omx_clap_chain_destroy(chain);
 
-    // the reverse: two inputs into a stereo head, one output from the mono member at the end, L + R
+    // the reverse: two inputs into a stereo head, one output from the mono member at the end, (L+R)/2
     CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK, "widths: a chain is created");
     CHECK(wstage_add(chain, &stereo, 0) == OMX_CLAP_CHAIN_OK, "widths: a stereo member heads the chain");
     CHECK(wstage_add(chain, &unity, 0) == OMX_CLAP_CHAIN_OK, "widths: a mono member ends it");
     CHECK(omx_clap_chain_process_ports(chain, (const float *const *)in, 2, out, 1, n) == OMX_CLAP_CHAIN_OK,
           "widths: a cycle of two inputs and one output runs");
-    l = off_by(out[0], tone, 0.75f, n);
-    CHECK(l == 0.0f, "widths: stereo in, mono out: L + R, 0.75 of the tone: off by %g", l);
+    l = off_by(out[0], tone, 0.375f, n);
+    CHECK(l == 0.0f, "widths: stereo in, mono out: (L+R)/2, 0.375 of the tone: off by %g", l);
     omx_clap_chain_destroy(chain);
 
     // a bypassed member that changes width keeps its ports, as it would routed alone: 1 -> 2 gives its input to both
-    // channels, 2 -> 1 sums them; a bypassed member never takes the width change away from its neighbours
+    // channels, 2 -> 1 folds them; a bypassed member never takes the width change away from its neighbours
     {
         struct wstage widen = { 1, 2, 4.0f }, narrow = { 2, 1, 4.0f };
 
@@ -1319,8 +1334,8 @@ static void t_mixed_widths(void)
                   && wstage_add(chain, &unity, 0) == OMX_CLAP_CHAIN_OK,
               "widths: stereo, a bypassed 2 -> 1 (x 4), mono");
         omx_clap_chain_process_ports(chain, (const float *const *)in, 2, out, 1, n);
-        l = off_by(out[0], tone, 0.75f, n);
-        CHECK(l == 0.0f, "widths: the bypassed 2 -> 1 sums L + R, 0.75 of the tone, its gain not run: off by %g", l);
+        l = off_by(out[0], tone, 0.375f, n);
+        CHECK(l == 0.0f, "widths: the bypassed 2 -> 1 folds its two inputs, 0.375 of the tone, its gain not run: off by %g", l);
         omx_clap_chain_destroy(chain);
     }
 
@@ -1339,6 +1354,7 @@ struct source
     float gain;
     const float *tone;
     uint32_t calls;
+    float right;                            // the second channel's gain, 0 for `gain` as on the first
 };
 
 static void source_process(void *ctx, const float *const *in, float *const *out, uint32_t n)
@@ -1350,7 +1366,7 @@ static void source_process(void *ctx, const float *const *in, float *const *out,
     s->calls++;
     for (c = 0; c < s->out; c++)
         for (i = 0; i < n; i++)
-            out[c][i] = s->gain * s->tone[i];
+            out[c][i] = (c == 1 && s->right != 0.0f ? s->right : s->gain) * s->tone[i];
 }
 
 static int source_add(struct omx_clap_chain *chain, struct source *s, uint32_t bypass, uint32_t position)
@@ -1395,13 +1411,14 @@ static float off_by_dc(const float *got, const float *ref, float want, float dc,
  * matched to its width as every width change is. At a chain's head nothing reaches it: the head's client has no input
  * port, so the cycle is handed none (n_in 0, no buffers). A source after another is a layer, both heard (Sfizz and
  * Pianoteq in one chain). Bypassed, a source passes what reaches it, silence at the head. Each level is asserted on a
- * steady block of a 1 kHz tone, and on a constant 0.125 for a chain input */
+ * steady block of a 1 kHz tone, and on a constant 0.125 for a chain input.
+ * PRE: none. POST: every check is printed and a failed one counted */
 static void t_source_head(void)
 {
     struct omx_clap_chain_config config;
     struct omx_clap_chain *chain = NULL;
     struct wstage stereo = { 2, 2, 0.5f }, unity = { 1, 1, 1.0f };
-    struct source mono_src = { 1, 0.5f, NULL, 0 }, stereo_src = { 2, 0.25f, NULL, 0 };
+    struct source mono_src = { 1, 0.5f, NULL, 0, 0.0f }, stereo_src = { 2, 0.25f, NULL, 0, 0.0f };
     struct omx_clap_chain_member_info info;
     float *tone, *in[CH], *out[CH];
     const uint32_t n = 256;
@@ -1501,25 +1518,27 @@ static void t_source_head(void)
     CHECK(l == 0.0f && r == 0.0f, "source: the first bypassed, the second alone, 0.125: off by %g, %g", l, r);
     omx_clap_chain_destroy(chain);
 
-    // a mono source (0.5) after a stereo one (0.25), a layer: the walk stays stereo, 0.75 on both, never L + R into
-    // mono (1.0); then x 0.5, 0.375
+    // a mono source (0.5) after a stereo one (0.25 left, 0.125 right), a layer: the walk stays stereo, 0.75 and 0.625,
+    // never folded into mono (0.6875 on both); then x 0.5, 0.375 and 0.3125
     CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK, "source: a chain is created");
     CHECK(source_add(chain, &stereo_src, 0, OMX_CLAP_CHAIN_END) == OMX_CLAP_CHAIN_OK
               && source_add(chain, &mono_src, 0, OMX_CLAP_CHAIN_END) == OMX_CLAP_CHAIN_OK
               && wstage_add(chain, &stereo, 0) == OMX_CLAP_CHAIN_OK,
           "source: a stereo source, a mono source, a stereo member");
+    stereo_src.right = 0.125f;
     omx_clap_chain_process_ports(chain, NULL, 0, out, 2, n);
-    l = off_by(out[0], tone, 0.375f, n), r = off_by(out[1], tone, 0.375f, n);
-    CHECK(l == 0.0f && r == 0.0f, "source: a mono layer after a stereo one keeps the walk stereo, (0.25 + 0.5) x 0.5 = 0.375: off by %g, %g", l, r);
+    stereo_src.right = 0.0f;
+    l = off_by(out[0], tone, 0.375f, n), r = off_by(out[1], tone, 0.3125f, n);
+    CHECK(l == 0.0f && r == 0.0f, "source: a mono layer after a stereo one keeps the walk stereo, (0.25 + 0.5) x 0.5 = 0.375 left, 0.3125 right: off by %g, %g", l, r);
     omx_clap_chain_destroy(chain);
 
-    // a stereo source (0.25 of the tone) into a mono member (x 1): L + R, 0.5, on the one output
+    // a stereo source (0.25 of the tone) into a mono member (x 1): folded, its own level on the one output
     CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK, "source: a chain is created");
     CHECK(source_add(chain, &stereo_src, 0, OMX_CLAP_CHAIN_END) == OMX_CLAP_CHAIN_OK && wstage_add(chain, &unity, 0) == OMX_CLAP_CHAIN_OK,
           "source: a stereo source, a mono member after it");
     CHECK(omx_clap_chain_process_ports(chain, NULL, 0, out, 1, n) == OMX_CLAP_CHAIN_OK, "source: no input, one output");
-    l = off_by(out[0], tone, 0.5f, n);
-    CHECK(l == 0.0f, "source: a stereo source into a mono member is L + R, 0.5 of the tone: off by %g", l);
+    l = off_by(out[0], tone, 0.25f, n);
+    CHECK(l == 0.0f, "source: a stereo source into a mono member keeps its level, 0.25 of the tone: off by %g", l);
     omx_clap_chain_destroy(chain);
 
     // an empty chain of no input port gives silence; an input channel with no buffers is refused
@@ -1539,6 +1558,72 @@ static void t_source_head(void)
         free(in[c]);
         free(out[c]);
     }
+    free(tone);
+}
+
+/* the fold law: the channels of ONE signal meet in a mono input as their mean, and two signals that meet there are added
+ * as they are. A tone alike on every channel reaches the mono member at its own level (0 dB); on one channel of two it
+ * reaches it at a half (-6.02 dB); of four channels each carries a quarter; opposite channels cancel; two mono sources
+ * of 0.5 are 1.0. Each level is printed in dB beside its check.
+ * PRE: none. POST: every check is printed and a failed one counted */
+static void t_fold(void)
+{
+    static const struct
+    {
+        const char *name;
+        uint32_t channels;
+        float in[4], want;
+    } fold[] = {
+        { "a tone alike on both channels of two keeps its level", 2, { 1.0f, 1.0f }, 1.0f },
+        { "a tone on the left channel alone is a half", 2, { 1.0f, 0.0f }, 0.5f },
+        { "a tone on the right channel alone is a half", 2, { 0.0f, 1.0f }, 0.5f },
+        { "opposite channels cancel", 2, { 1.0f, -1.0f }, 0.0f },
+        { "a tone alike on four channels keeps its level", 4, { 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f },
+        { "a tone on the last channel of four is a quarter", 4, { 0.0f, 0.0f, 0.0f, 1.0f }, 0.25f },
+    };
+    struct omx_clap_chain_config config;
+    struct omx_clap_chain *chain = NULL;
+    struct wstage unity = { 1, 1, 1.0f };
+    struct source a = { 1, 0.5f, NULL, 0, 0.0f }, b = { 1, 0.5f, NULL, 0, 0.0f };
+    float *tone, *in[4], *out;
+    const uint32_t n = 256;
+    uint32_t c, i, k;
+    float off;
+
+    tone = block_new();
+    out = block_new();
+    for (c = 0; c < 4; c++)
+        in[c] = block_new();
+    fill_tone(tone, n, 0, 1.0f);
+    omx_clap_chain_config_init(&config);
+    for (k = 0; k < sizeof(fold) / sizeof(fold[0]); k++)
+    {
+        config.channels = fold[k].channels;
+        CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK && wstage_add(chain, &unity, 0) == OMX_CLAP_CHAIN_OK,
+              "fold: a chain of %u channels with a mono member (x 1)", fold[k].channels);
+        for (c = 0; c < fold[k].channels; c++)
+            for (i = 0; i < n; i++)
+                in[c][i] = fold[k].in[c] * tone[i];
+        omx_clap_chain_process_ports(chain, (const float *const *)in, fold[k].channels, &out, 1, n);
+        off = off_by(out, tone, fold[k].want, n);
+        CHECK(off == 0.0f, "fold: %s: %.2f dB, wanted %.2f dB, off by %g", fold[k].name,
+              20.0 * log10((double)(peak_of(out, n) / peak_of(tone, n))), 20.0 * log10((double)fold[k].want), off);
+        omx_clap_chain_destroy(chain);
+    }
+
+    // two signals at one input: two mono sources of 0.5 of the tone, then the mono member; nothing is lowered
+    a.tone = b.tone = tone;
+    config.channels = CH;
+    CHECK(omx_clap_chain_create(&config, &chain) == OMX_CLAP_CHAIN_OK && source_add(chain, &a, 0, OMX_CLAP_CHAIN_END) == OMX_CLAP_CHAIN_OK
+              && source_add(chain, &b, 0, OMX_CLAP_CHAIN_END) == OMX_CLAP_CHAIN_OK && wstage_add(chain, &unity, 0) == OMX_CLAP_CHAIN_OK,
+          "fold: two mono sources and a mono member");
+    omx_clap_chain_process_ports(chain, NULL, 0, &out, 1, n);
+    off = off_by(out, tone, 1.0f, n);
+    CHECK(off == 0.0f, "fold: two mono sources that meet are a plain sum, 0.5 + 0.5 = 1.0 of the tone: off by %g", off);
+    omx_clap_chain_destroy(chain);
+    for (c = 0; c < 4; c++)
+        free(in[c]);
+    free(out);
     free(tone);
 }
 
@@ -1782,6 +1867,7 @@ int main(int argc, char **argv)
     t_mono_member();
     t_mixed_widths();
     t_source_head();
+    t_fold();
     t_no_copy();
     t_held_fades();
     t_input_written();

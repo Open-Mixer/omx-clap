@@ -59,6 +59,9 @@
 #include <clap/clap.h>
 #include <openssl/evp.h>
 
+#include <omx-contract/check.h>
+#include <plugin-hostd-protocol/numbers.h>
+
 #include <omx-clap/ext.h>
 #include <omx-clap/param_unit_ids.h>
 #include <omx-clap/abi_guard.h>
@@ -111,23 +114,25 @@ static int pc_sha256_hex(struct pc_sha256 *s, char hex[65])
 ************************************************************************************************************************
 */
 
-/* `value` as the shortest decimal that reads back to the same double, in ECMAScript's Number.prototype.toString form
- * (what the canonical serialisation writes, and node's String(n)), -0 written 0: 0 and the length written, or -1 for
- * a value that is not finite or does not fit */
+/** `value` as the shortest decimal that reads back to the same double, in ECMAScript's Number.prototype.toString form
+ * (what the canonical serialisation writes, and node's String(n)), -0 written 0.
+ * PRE: out holds size bytes.
+ * POST: the length written, out a text of that length; -1 for a value that is not finite or does not fit. */
 static int pc_number(double value, char *out, size_t size)
 {
     char e[40], digits[20], text[48];
     int precision, k = 0, n, i, used = 0;
     const char *p;
 
+    OMXC_PRE(out != NULL || size == 0);
     if (!isfinite(value) || size == 0)
         return -1;
     if (value == 0)
         return snprintf(out, size, "0") < (int)size ? 1 : -1;
     for (precision = 1; precision <= 17; precision++)
     {
-        snprintf(e, sizeof(e), "%.*e", precision - 1, value);
-        if (strtod(e, NULL) == value)
+        (void)phd_number_print(e, sizeof(e), "%.*e", precision - 1, value);
+        if (phd_number_read(e, NULL) == value)
             break;
     }
     // e is [-]d[.ddd]e(+|-)xx: its k digits, trailing zeros dropped, are d1d2...dk and the value is 0.d1d2...dk x 10^n
@@ -182,6 +187,7 @@ static int pc_number(double value, char *out, size_t size)
     if ((size_t)used >= size)
         return -1;
     memcpy(out, text, (size_t)used + 1);
+    OMXC_POST(used > 0 && out[used] == '\0');
     return used;
 }
 

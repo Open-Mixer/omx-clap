@@ -32,7 +32,8 @@
 *  - jack: midi_in is made with the type UMP_JACK_PORT_TYPE, which PipeWire's JACK offers and jack2 does not: an add
 *    on a server that refuses the type fails. Each event of the port is a UMP, read through the same layer.
 *  - off (the default): midi_in carries MIDI 1.0 bytes, as before.
-* note_input answers which: alsa-seq:<client>:<port>, or midi_in.
+* midi_in is the note port's usual name: an LV2 plugin's has its own symbol (note_port_name in effects.c).
+* note_input answers which: alsa-seq:<client>:<port>, or the JACK port's name.
 *
 ************************************************************************************************************************
 */

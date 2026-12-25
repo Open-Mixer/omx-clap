@@ -39,6 +39,10 @@ PROTOCOL_CFLAGS = $(shell $(PKG_CONFIG) --cflags plugin-hostd-protocol)
 PROTOCOL_LIBS = $(shell $(PKG_CONFIG) --libs plugin-hostd-protocol)
 # the protocol's one verb table (its arg_types and reply_forms), which tests/host-replies-check.py reads
 PROTOCOL_TABLE = $(shell $(PKG_CONFIG) --variable=table plugin-hostd-protocol)
+# its rule for a number in a text (<plugin-hostd-protocol/numbers.h>) as a gate over C files, and its maker of a language
+# with a decimal comma for a test
+PROTOCOL_NUMBERS = $(shell $(PKG_CONFIG) --variable=numbersratchet plugin-hostd-protocol)
+PROTOCOL_COMMA = $(shell $(PKG_CONFIG) --variable=commalanguage plugin-hostd-protocol)
 # the directory holding plugin-hostd-protocol/*.h: since the naming standard the .pc says -I${includedir}, and pkg-config
 # drops a system directory (/usr/include) from --cflags, so the installed headers are found by includedir, never by -I alone
 PROTOCOL_INCLUDE_DIRS = $(shell $(PKG_CONFIG) --variable=includedir plugin-hostd-protocol)
@@ -51,9 +55,17 @@ PROTOCOL_LIB = $(PROTOCOL_DIR)/libplugin-hostd-protocol.so
 PROTOCOL_CFLAGS = -I$(PROTOCOL_DIR)/include
 PROTOCOL_INCLUDE_DIRS = $(PROTOCOL_DIR)/include
 PROTOCOL_TABLE = $(PROTOCOL_DIR)/protocol/plugin-hostd-protocol.json
+PROTOCOL_NUMBERS = $(PROTOCOL_DIR)/tools/numbers-ratchet.py
+PROTOCOL_COMMA = $(PROTOCOL_DIR)/tools/comma-language.sh
 # the checkout's library is not installed: the binary finds it there through its rpath
 PROTOCOL_LIBS = -L$(PROTOCOL_DIR) -lplugin-hostd-protocol -Wl,-rpath,$(abspath $(PROTOCOL_DIR))
 endif
+
+# omx-clap/host.h includes <plugin-hostd-protocol/resource_hints.h>: every compilation with this library's headers, the
+# core's and the scanner's too, has the protocol's include directory. Headers alone, nothing of the library is linked
+HINTS_CFLAGS = $(PROTOCOL_CFLAGS)
+# the LV2 properties of the resource hints, beside the verb table of an installed protocol, in lv2/ of a checkout
+HINTS_TTL = $(if $(PROTOCOL_DIR),$(PROTOCOL_DIR)/lv2,$(dir $(PROTOCOL_TABLE)))/omx-resource-hints.ttl
 
 # <plugin-db/pin.h>, the layout fingerprint: all a build asks of the pin, with what its SHA-256 links
 PIN_CFLAGS = $(shell $(PKG_CONFIG) --cflags plugin-db)
@@ -125,6 +137,7 @@ DSP_CFLAGS = $(shell $(PKG_CONFIG) --cflags omx-dsp)
 else
 DSP_CFLAGS = -ffp-contract=off -I$(OMX_DSP_DIR)/include -I$(OMX_CONTRACT_DIR)/include
 endif
+DSP_CFLAGS += $(HINTS_CFLAGS)
 
 # default compiler and linker flags; everything is hidden by default, the core's export list is its version script
 CFLAGS += -Iinclude -O3 -g -Wall -Wextra -std=gnu99 -fPIC -fvisibility=hidden -D_GNU_SOURCE -pthread -MMD -MP
@@ -485,8 +498,8 @@ test-fields: $(SCAN_PROG) tests/fake.clap tests/fake_synth.clap tests/fake_ext.c
 	  && if python3 tests/scan-fields-check.py ./$(SCAN_PROG) $(LV2_DOMAIN_DOC) $(abspath tests/fake.clap) $(abspath tests/fake_synth.clap) $(LV2_FIXTURE_DIR) $$d >/dev/null 2>&1; then echo "FAIL sabotage: the fields passed over an lv2 table without the rdfs:seeAlso row"; rm -rf $$d; exit 1; else echo "ok   sabotage: the fields are red over an lv2 table without the rdfs:seeAlso row"; rm -rf $$d; fi
 	python3 tests/scan-domain-check.py ./$(SCAN_PROG) $(abspath tests/fake.clap) $(abspath contract.d) $(abspath tests/fake_compressor.clap)
 	python3 -I tests/domain-x-since-check.py --self-test $(abspath contract.d)
-	python3 tests/resource-hints-check.py ./$(SCAN_PROG) $(abspath tests/fake_ext.clap) $(OMX_CONTRACT_DIR)
-	python3 tests/resource-hints-check.py --self-test ./$(SCAN_PROG) $(abspath tests/fake_ext.clap) $(OMX_CONTRACT_DIR)
+	python3 tests/resource-hints-check.py ./$(SCAN_PROG) $(abspath tests/fake_ext.clap) $(PROTOCOL_DOMAINS)/resource/resource.json $(HINTS_TTL)
+	python3 tests/resource-hints-check.py --self-test ./$(SCAN_PROG) $(abspath tests/fake_ext.clap) $(PROTOCOL_DOMAINS)/resource/resource.json $(HINTS_TTL)
 
 # the numbers the host answers, plugin-hostd-protocol's <plugin-hostd-protocol/errors.h> (tests/host-reply-codes-check.py)
 HOST_ERRORS_H = $(firstword $(wildcard $(addsuffix /plugin-hostd-protocol/errors.h,$(PROTOCOL_INCLUDE_DIRS))))
@@ -579,6 +592,20 @@ version-check:
 	if [ "$$spec" = "$(VERSION)" ] && [ "$$deb" = "$(VERSION)" ]; then echo "ok   VERSION $(VERSION) is the spec's Version and the newest debian/changelog entry"; \
 	else echo "FAIL VERSION says $(VERSION), the spec says $$spec, debian/changelog says $$deb"; exit 1; fi
 
+# CHANGELOG.md's Unreleased holds no line a release tag already contains: the release moves them into debian/changelog
+# and the spec (tests/unreleased_check.py; it reads git history and tags, so it runs in CI's version job, never in a
+# package build). RELEASE_TAG=<ref> judges the commit a release is about to tag (there Unreleased must be empty).
+# The sabotage arm: the shipped-line test dropped from a copy of the check, its self-test must go red.
+.PHONY: check-unreleased check-unreleased-sabotage
+check-unreleased: check-unreleased-sabotage
+	python3 tests/unreleased_check.py --self-test
+	python3 tests/unreleased_check.py $(if $(RELEASE_TAG),--tag $(RELEASE_TAG)) .
+check-unreleased-sabotage:
+	@d=$$(mktemp -d) && sed 's/== 0:  # SHIPPED-TEST/== 0 and False:  # SHIPPED-TEST/' tests/unreleased_check.py > $$d/check.py \
+	  && if ! grep -q 'and False:  # SHIPPED-TEST' $$d/check.py; then echo "FAIL sabotage: the shipped-line test was not found to drop"; rm -rf $$d; exit 1; fi \
+	  && if python3 $$d/check.py --self-test >/dev/null 2>&1; then echo "FAIL sabotage: the self-test passed with the shipped-line test dropped"; rm -rf $$d; exit 1; \
+	  else echo "ok   sabotage: the self-test is red with the shipped-line test dropped"; rm -rf $$d; fi
+
 # clean rule
 .PHONY: docs
 # the C API reference by doxygen, from the installed headers' docstrings; build-time only
@@ -632,6 +659,10 @@ TEST_PLAIN = test-ci-runs-test-list \
     test-ump-input \
     test-effects-meter \
     test-effects-param-symbol \
+    test-effects-preset-find \
+    test-effects-lv2-add-reads \
+    test-host-words \
+    test-host-numbers \
     test-window \
     test-meter-rate-source \
     test-live-list \
@@ -643,6 +674,7 @@ TEST_PLAIN = test-ci-runs-test-list \
     test-clap-coverage-ports \
     test-clap-doc-check \
     test-thread-pool \
+    test-wake-orders \
     test-properties \
     test-properties-sabotage \
     test-supplements \
@@ -657,13 +689,22 @@ TEST_MAIN_ONLY = test-layouts-sabotage \
     test-rt-gate-wake-sabotage \
     test-cycle-gate-sabotage \
     test-effects-meter-sabotage \
+    test-effects-lv2-add-reads-sabotage \
+    test-effects-preset-find-sabotage \
     test-window-sabotage \
     test-thread-pool-sabotage \
+    test-wake-orders-sabotage \
     test-jack-params-ready-sabotage \
     test-transport-sabotage \
-    test-ump-sabotage
+    test-ump-sabotage \
+    test-dry-fold-sabotage \
+    test-releases-sabotage \
+    test-lv2-mpe-sabotage \
+    test-unpublish-clock-sabotage \
+    test-role-storm-sabotage \
+    test-host-numbers-sabotage
 # the target starts a user, net, pid and mount namespace of its own: CI probes that the runner allows one first
-TEST_NS = test-socket test-control-wake test-control-wake-sabotage
+TEST_NS = test-socket test-control-wake test-control-wake-sabotage test-home-env test-home-env-sabotage
 # run on a desk, in no CI step: the targets of tests/desk_only.tsv, each with the narrowest piece of it a CI step runs
 # and why the rest cannot run in CI (each loads omx-delay, a plugin of omx-plugins, which this repository's CI does not
 # install: tests/no-upward-deps-check.sh). tests/ci_runs_test_list.py holds every other test-* and check-* target, and
@@ -770,14 +811,43 @@ test-install-contract-probe:
 	sh tests/install-contract-probe.sh
 
 # no default plugin search list of our own: src/scan.c and src/lv2_locate.c read plugin-hostd-protocol's declared one (CSD-02);
-# the ratchet holds it, its self-test plants a list and expects red
-PROTOCOL_INCLUDE_DIR = $(firstword $(PROTOCOL_INCLUDE_DIRS))
+# plugin-hostd-protocol's installed ratchet (pc variable searchpathsratchet, or SEARCH_PATHS_RATCHET) holds the whole tree,
+# its self-test and a list planted in a copy of src/scan.c red (W6)
 .PHONY: test-search-paths-once
 test-search-paths-once:
-	python3 tests/search_paths_once.py --self-test $(PROTOCOL_INCLUDE_DIR)
-	python3 tests/search_paths_once.py $(PROTOCOL_INCLUDE_DIR)
+	python3 tests/search_paths_once.py --self-test
+	python3 tests/search_paths_once.py
 
-test: test-no-backcompat test-bench-jalv-cwd test-search-paths-once
+# a number is read from a text and printed into one through <plugin-hostd-protocol/numbers.h> alone: a plugin may give the
+# process a language with a decimal comma. The protocol's gate over every source and header of the host, the core, the
+# scanner and the LV2 adapter, its self-test, and an atof planted in a copy of src/main.c found
+NUMBERS_JUDGED = $(sort $(SRC) $(CORE_SRC) $(SCAN_SRC) $(LV2_CORE_SRC) $(LV2_CLAP_SRC) $(wildcard src/*.h include/omx-clap/*.h lv2/core/*.h lv2/clap/*.h))
+.PHONY: test-numbers-once
+test-numbers-once:
+	python3 $(PROTOCOL_NUMBERS) --self-test
+	python3 $(PROTOCOL_NUMBERS) $(NUMBERS_JUDGED)
+	@mkdir -p build/numbers-once
+	@sed 's/effects_set_bpm(phd_number_read(proto->list\[1\], NULL))/effects_set_bpm(atof(proto->list[1]))/' src/main.c > build/numbers-once/main.c
+	@if cmp -s src/main.c build/numbers-once/main.c; then echo "test-numbers-once: nothing was planted in the copy of src/main.c" >&2; exit 1; fi
+	@if python3 $(PROTOCOL_NUMBERS) build/numbers-once/main.c >/dev/null 2>&1; then echo "test-numbers-once: an atof planted in a copy of src/main.c was not found" >&2; exit 1; fi
+	@echo "test-numbers-once: an atof planted in a copy of src/main.c is found"
+
+# the host object's extensions and the data roots' variable and bound are the items OMX_CLAP_HOST_EXTENSIONS and
+# OMX_CLAP_PATH_ROOTS of the domain omx-clap: include/omx-clap/host_extensions.h and src/path_roots.h are their render,
+# held to it, and a changed item turns the check red (CSD-07, CSD-09)
+.PHONY: test-host-extensions
+test-host-extensions:
+	python3 tools/host-extensions.py --self-test
+	python3 tools/host-extensions.py --check
+
+# every item this package declares is listed in ownership/owned.txt, declared by omx-clap, and by no other owner's installed
+# domain (tools/check-ownership.py, omx-contract's ownership gate for the definitions omx-clap installs; W8)
+.PHONY: check-ownership
+check-ownership:
+	python3 tools/check-ownership.py --self-test
+	python3 tools/check-ownership.py
+
+test: test-no-backcompat test-bench-jalv-cwd test-search-paths-once test-numbers-once test-host-extensions check-ownership
 
 test: test-no-upward-deps test-no-floors test-install-contract-probe test-no-hostd-build-dep test-dev-so-runtime-dep test-pc-range-parity test-identity-align
 
@@ -788,7 +858,7 @@ test: test-no-upward-deps test-no-floors test-install-contract-probe test-no-hos
 check-preset-schema:
 	python3 tests/preset_format.py --self-test
 
-test-fake: test-clap-inventory test-search-paths-once
+test-fake: test-clap-inventory test-search-paths-once test-numbers-once test-host-extensions check-ownership
 test-fake: test-no-upward-deps test-no-floors test-install-contract-probe test-no-hostd-build-dep test-dev-so-runtime-dep test-pc-range-parity test-identity-align
 test-fake: test-no-backcompat
 test-fake: test-hosted-clamp test-codes test-scan-json tests/clap_state_busy_test tests/fake_state.clap tests/clap_host_test tests/idle_hold_test tests/fake.clap tests/fake_synth.clap tests/fake_mover.clap tests/fault-17.clap test-scan-fake test-core test-stage test-msgring test-transport test-raw test-quiet-death test-xrun-report test-lv2-locate test-param-contract test-preset-file test-host-transport test-chain tests/clap_ext_test tests/fake_ext.clap tests/clap_unoffered_test tests/resource_hints_test tests/fake_panel.clap test-thread-pool test-panel-words
@@ -996,6 +1066,22 @@ test-properties-sabotage: tests/clap_properties_test.c tests/clap_properties_tes
 	    build/props-sab-rootload/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 	! ./build/props-sab-rootload/test $(abspath build/lv2) > build/props-sab-rootload/log 2>&1
 	grep -q '^FAIL rooted: the state plays at -12.00 dB under the moved root' build/props-sab-rootload/log
+	@# the longest text (eg-params: no rsz:minimumSize): a patch buffer with room for a number only refuses the path; a shared
+	@# port's buffer with room for the patch messages or the notes, not both, keeps it for later. The first is held by lv2_plugin_text_limit's
+	@# POST too, which would end the program before the test's own line: the arm takes it out
+	mkdir -p build/props-sab-textroom build/props-sab-sharedroom
+	sed -e 's|(p->n_texts ? TEXT_EVENT_BYTES + LV2_CORE_TEXT_MAX : 0u)|0u|' -e '/OMXC_POST(!p->n_texts /d' lv2/core/lv2_instance.c > build/props-sab-textroom/lv2_instance.c
+	! cmp -s lv2/core/lv2_instance.c build/props-sab-textroom/lv2_instance.c
+	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-textroom/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) \
+	    build/props-sab-textroom/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
+	! ./build/props-sab-textroom/test $(abspath build/lv2) > build/props-sab-textroom/log 2>&1
+	grep -q '^FAIL nosize: a path of 4095 bytes is taken (hosting.patch.too-large)' build/props-sab-textroom/log
+	sed -e 's|^        in->midi_bytes += patch_cap(p);$$|        in->midi_bytes = patch_cap(p) > in->midi_bytes ? patch_cap(p) : in->midi_bytes;|' lv2/core/lv2_instance.c > build/props-sab-sharedroom/lv2_instance.c
+	! cmp -s lv2/core/lv2_instance.c build/props-sab-sharedroom/lv2_instance.c
+	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-sharedroom/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) \
+	    build/props-sab-sharedroom/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
+	! ./build/props-sab-sharedroom/test $(abspath build/lv2) > build/props-sab-sharedroom/log 2>&1
+	grep -q '^FAIL notes: that block took the path beside its' build/props-sab-sharedroom/log
 	@# plugin-hostd#396: a report read only from a patch:Set or patch:Put; a patch output only one that lists patch:Message
 	@# alone; no patch:Get of an asked property. Each leaves the #asked twin's value the host's write or never the plugin's
 	mkdir -p build/props-sab-verb build/props-sab-only build/props-sab-ask
@@ -1012,7 +1098,7 @@ test-properties-sabotage: tests/clap_properties_test.c tests/clap_properties_tes
 	    $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 	! ./build/props-sab-only/test $(abspath build/lv2) > build/props-sab-only/log 2>&1
 	grep -q '^FAIL asked: the plugin answered the activate.s patch:Get on an output that lists more than patch:Message' build/props-sab-only/log
-	sed -e 's|^        if (!atomic_load_explicit(&in->texts\[j\].ask, memory_order_acquire) \|\| used + 24u + PATCH_PROP_BYTES > in->atom_cap)$$|        if (1)|' \
+	sed -e 's|^        if (!atomic_load_explicit(&in->texts\[j\].ask, memory_order_acquire) \|\| used + 24u + PATCH_PROP_BYTES > room)$$|        if (1)|' \
 	    lv2/core/lv2_instance.c > build/props-sab-ask/lv2_instance.c
 	! cmp -s lv2/core/lv2_instance.c build/props-sab-ask/lv2_instance.c
 	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-ask/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) build/props-sab-ask/lv2_instance.c \
@@ -1092,6 +1178,69 @@ test-chain-sabotage:
 .PHONY: test-resource-hints-sabotage
 test-resource-hints-sabotage:
 	./tests/resource_hints_sabotage.sh
+
+# each link of the LV2 MPE declaration broken in a copy of the sources, lv2_clap_test red on the check that names it
+# (docs/note-dialects.md, #354)
+.PHONY: test-lv2-mpe-sabotage
+test-lv2-mpe-sabotage:
+	./tests/lv2_mpe_sabotage.sh
+
+# the unpublish timeout on the clock (0.43.1): each arm breaks omx_clap_host_unpublish in a copy of src/clap_host.c, builds
+# clap_host_test on the copy and sees it red on the unpublish-clock check that names the guard. slow: the deadline eight
+# times the timeout asked, the overrun a summed sleep count gave; unanswered: a stop a cycle answered is not seen before
+# the timeout passes
+.PHONY: test-unpublish-clock-sabotage
+test-unpublish-clock-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS) src/abi_guard.S tests/fake.clap tests/fake_synth.clap
+	mkdir -p build/unpublish-clock-sabotage
+	for arm in slow unanswered; do \
+	    case $$arm in \
+	    slow) sed -e '/^int omx_clap_host_unpublish(/,/^}/ s|deadline_ns(timeout_us)|deadline_ns(timeout_us * 8u)|' src/clap_host.c ;; \
+	    unanswered) sed -e '/^int omx_clap_host_unpublish(/,/^}/ s#while (\(.*OMX_CLAP_IDLE\))$$#while ((\1) || now_ns() < deadline)#' src/clap_host.c ;; \
+	    esac > build/unpublish-clock-sabotage/clap_host.c; \
+	    ! cmp -s src/clap_host.c build/unpublish-clock-sabotage/clap_host.c || { echo "sabotage $$arm changed nothing"; exit 1; }; \
+	    rm -f build/unpublish-clock-sabotage/test; \
+	    $(CC) $(INCS) $(CFLAGS) -Isrc -Werror -o build/unpublish-clock-sabotage/test $< $(filter-out src/clap_host.c,$(CORE_SRC)) \
+	        build/unpublish-clock-sabotage/clap_host.c src/abi_guard.S $(CRYPTO_LIBS) $(PIN_LIBS) -ldl -lpthread -lm || \
+	        { echo "sabotage $$arm: the copy did not build"; exit 1; }; \
+	    if ./build/unpublish-clock-sabotage/test - $(abspath tests/fake.clap) $(abspath tests/fake_synth.clap) > build/unpublish-clock-sabotage/$$arm.log 2>&1; \
+	        then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    case $$arm in \
+	    slow) grep -q '^FAIL unpublish clock: .* lasts that on the clock' build/unpublish-clock-sabotage/$$arm.log ;; \
+	    unanswered) grep -q '^FAIL unpublish clock: a cycle ran after the stop' build/unpublish-clock-sabotage/$$arm.log ;; \
+	    esac || { echo "sabotage $$arm: no unpublish clock FAIL line"; exit 1; }; \
+	    echo "sabotage $$arm: red as it should ($$(grep -c '^FAIL' build/unpublish-clock-sabotage/$$arm.log) FAIL lines)"; \
+	done
+
+# what the control thread promises while cycles run (test_role_storm): each arm breaks one promise in a copy of the sources
+# and clap_host_test goes red on it. role, answer: a check reads again what a cycle writes after the function has looked (the
+# role taken and a cycle passing the held stage, a stop answered right after the last look), which ends the program; lost:
+# the stop is not tried again when the first cycle turned the armed stage PROCESSING meanwhile, so the wait ends on a stage
+# nobody stops
+.PHONY: test-role-storm-sabotage
+test-role-storm-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS) src/abi_guard.S tests/fake.clap tests/fake_synth.clap
+	mkdir -p build/role-storm-sabotage/omx-clap
+	for arm in role answer lost; do \
+	    cp src/clap_host.c build/role-storm-sabotage/clap_host.c; cp include/omx-clap/stage.h build/role-storm-sabotage/omx-clap/stage.h; \
+	    case $$arm in \
+	    role) sed -i -e '/^void omx_clap_host_take_role(/,/^}/ s#OMXC_POST(under_way == 0u);#OMXC_POST(!atomic_load(\&in->stage.in_cycle));#' build/role-storm-sabotage/clap_host.c ;; \
+	    answer) sed -i -e '/^int omx_clap_host_unpublish(/,/^}/ s#OMXC_POST(st == OMX_CLAP_STOPPING);#OMXC_POST(atomic_load(\&in->stage.state) == OMX_CLAP_STOPPING);#' build/role-storm-sabotage/clap_host.c ;; \
+	    lost) sed -i -e '/^static inline void omx_clap_request_stop(/,/^}/ s#memory_order_acquire));$$#memory_order_acquire) \&\& 0);#' build/role-storm-sabotage/omx-clap/stage.h ;; \
+	    esac; \
+	    ! { cmp -s src/clap_host.c build/role-storm-sabotage/clap_host.c && cmp -s include/omx-clap/stage.h build/role-storm-sabotage/omx-clap/stage.h; } || \
+	        { echo "sabotage $$arm changed nothing"; exit 1; }; \
+	    rm -f build/role-storm-sabotage/test; \
+	    $(CC) -Ibuild/role-storm-sabotage $(INCS) $(CFLAGS) -Isrc -Werror -o build/role-storm-sabotage/test $< $(filter-out src/clap_host.c,$(CORE_SRC)) \
+	        build/role-storm-sabotage/clap_host.c src/abi_guard.S $(CRYPTO_LIBS) $(PIN_LIBS) -ldl -lpthread -lm || \
+	        { echo "sabotage $$arm: the copy did not build"; exit 1; }; \
+	    if ./build/role-storm-sabotage/test - $(abspath tests/fake.clap) $(abspath tests/fake_synth.clap) > build/role-storm-sabotage/$$arm.log 2>&1; \
+	        then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    case $$arm in \
+	    role) grep -aq 'contract: POST failed: !atomic_load.* omx_clap_host_take_role)' build/role-storm-sabotage/$$arm.log ;; \
+	    answer) grep -aq 'contract: POST failed: atomic_load.* omx_clap_host_unpublish)' build/role-storm-sabotage/$$arm.log ;; \
+	    lost) grep -aq 'contract: POST failed: st == OMX_CLAP_STOPPING .* omx_clap_host_unpublish)' build/role-storm-sabotage/$$arm.log ;; \
+	    esac || { echo "sabotage $$arm: red, and not on what it broke"; exit 1; }; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
 
 # the raw CLAP open a probe or an oracle runs, against the fake effect and the plugin whose init fails
 test-raw: tests/clap_raw_test tests/fake.clap tests/fault-2.clap
@@ -1252,6 +1401,53 @@ test-ump-sabotage: tests/clap_stage_test.c include/omx-clap/stage.h include/omx-
 	    echo "sabotage $$arm: red as it should ($$(grep -c '^FAIL' build/ump-sabotage/$$arm.log) FAIL lines)"; \
 	done
 
+# the dry of a mono output is the fold of its inputs, (L+R)/2 (omx_clap_dry_fold): each arm breaks it in a copy of stage.h
+# and tests/clap_stage_test goes red on its dry mono checks: the gain 1 (L+R, the old level), the wide path's dry the
+# first input alone, the ring fed the first input (the delayed dry), the two-leg lane never folded, omx_clap_io_lane's
+# one leg the first input
+test-dry-fold-sabotage: tests/clap_stage_test.c include/omx-clap/stage.h include/omx-clap/hosted_stage.h src/abi_guard.S
+	mkdir -p build/dry-fold-sabotage/omx-clap
+	for arm in gain left ring lane io; do \
+	    case $$arm in \
+	    gain) sed -e 's|const float gain = 1.0f / (float)n_in;|const float gain = 1.0f;|' include/omx-clap/stage.h ;; \
+	    left) sed -e 's|omx_clap_dry_fold(ins, n_in, outs\[0\], 0u, n);|memcpy(outs[0], ins[0], n * sizeof(float));|' include/omx-clap/stage.h ;; \
+	    ring) sed -e 's|omx_clap_dry_fold(ins, n_in, held, done, m);|memcpy(held, ins[0] + done, m * sizeof(float));|' include/omx-clap/stage.h ;; \
+	    lane) sed -e 's|return r != NULL \&\& r == s->h.out_r \&\&|return r != NULL \&\& r == NULL \&\&|' include/omx-clap/stage.h ;; \
+	    io) sed -e 's|omx_clap_dry_fold(inputs, s->h.n_in, outputs\[0\], 0u, n);|memcpy(outputs[0], inputs[0], n * sizeof(float));|' include/omx-clap/stage.h ;; \
+	    esac > build/dry-fold-sabotage/omx-clap/stage.h; \
+	    ! cmp -s include/omx-clap/stage.h build/dry-fold-sabotage/omx-clap/stage.h || { echo "sabotage $$arm changed nothing"; exit 1; }; \
+	    rm -f build/dry-fold-sabotage/test; \
+	    $(CC) -Ibuild/dry-fold-sabotage -Iinclude -Isrc $(CLAP_CFLAGS) $(CFLAGS) -Werror $(WRAP_ALLOC) -o build/dry-fold-sabotage/test $< src/abi_guard.S -lm || \
+	        { echo "sabotage $$arm: the copy did not build"; exit 1; }; \
+	    if ./build/dry-fold-sabotage/test > build/dry-fold-sabotage/$$arm.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -q '^FAIL tests/clap_stage_test.c.*dry mono' build/dry-fold-sabotage/$$arm.log || { echo "sabotage $$arm: no dry mono FAIL line"; exit 1; }; \
+	    echo "sabotage $$arm: red as it should ($$(grep -c '^FAIL' build/dry-fold-sabotage/$$arm.log) FAIL lines)"; \
+	done
+
+# a release that comes while the plugin is out of processing waits for the next block (omx_clap_notes_end): each arm breaks
+# it in a copy of stage.h and tests/clap_stage_test goes red on t_releases_wait: every note forgotten, every note kept,
+# the kept ones left at their frame, kept after a block that ran too, and each body without it
+test-releases-sabotage: tests/clap_stage_test.c include/omx-clap/stage.h include/omx-clap/hosted_stage.h src/abi_guard.S
+	mkdir -p build/releases-sabotage/omx-clap
+	for arm in forget all frame twice run ports direct; do \
+	    case $$arm in \
+	    forget) sed -e 's|if (!omx_clap_note_is_release(\&s->notes\[i\]))|if (1)|' include/omx-clap/stage.h ;; \
+	    all) sed -e 's|if (!omx_clap_note_is_release(\&s->notes\[i\]))|if (0)|' include/omx-clap/stage.h ;; \
+	    frame) sed -e 's|s->notes\[kept++\].header.time = 0;|kept++;|' include/omx-clap/stage.h ;; \
+	    twice) sed -e 's/n = st == OMX_CLAP_PROCESSING || st == OMX_CLAP_STOPPING ? 0u : s->n_notes;/n = s->n_notes; (void)st;/' include/omx-clap/stage.h ;; \
+	    run) sed -e '/^static inline void omx_clap_run_transport_status/,/^}/s|omx_clap_notes_end(s);|s->n_notes = s->n_sysex = 0;|' include/omx-clap/stage.h ;; \
+	    ports) sed -e '/^static inline void omx_clap_run_ports_transport/,/^}/s|omx_clap_notes_end(s);|s->n_notes = s->n_sysex = 0;|' include/omx-clap/stage.h ;; \
+	    direct) sed -e '/^static inline int omx_clap_run_direct_status/,/^}/s|omx_clap_notes_end(s);|s->n_notes = s->n_sysex = 0;|' include/omx-clap/stage.h ;; \
+	    esac > build/releases-sabotage/omx-clap/stage.h; \
+	    ! cmp -s include/omx-clap/stage.h build/releases-sabotage/omx-clap/stage.h || { echo "sabotage $$arm changed nothing"; exit 1; }; \
+	    rm -f build/releases-sabotage/test; \
+	    $(CC) -Ibuild/releases-sabotage -Iinclude -Isrc $(CLAP_CFLAGS) $(CFLAGS) -Werror $(WRAP_ALLOC) -o build/releases-sabotage/test $< src/abi_guard.S -lm || \
+	        { echo "sabotage $$arm: the copy did not build"; exit 1; }; \
+	    if ./build/releases-sabotage/test > build/releases-sabotage/$$arm.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -q '^FAIL tests/clap_stage_test.c.*: run[a-z_]*: ' build/releases-sabotage/$$arm.log || { echo "sabotage $$arm: no FAIL line of the releases"; exit 1; }; \
+	    echo "sabotage $$arm: red as it should ($$(grep -c '^FAIL' build/releases-sabotage/$$arm.log) FAIL lines)"; \
+	done
+
 # the sabotage of each guard: a report with no once-a-second limit, one that writes a count already written, one that
 # loses a count to a plain increment: each reds the test. The plain increment is a load, the test's rendezvous and a
 # store, so the test forces the interleaving that loses a note instead of hoping the scheduler finds it
@@ -1329,6 +1525,124 @@ test-effects-param-symbol: tests/effects_param_symbol_test tests/fake.clap
 
 tests/effects_param_symbol_test: tests/effects_param_symbol_test.c src/effects.c src/effects.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
+
+# an LV2 add reads its own plugin's description and no other of the bundle's, through the host's own effects.c
+test-effects-lv2-add-reads: tests/effects_lv2_add_reads_test build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
+	rm -rf build/effects-lv2-add-reads && mkdir -p build/effects-lv2-add-reads
+	./tests/effects_lv2_add_reads_test build/lv2 build/effects-lv2-add-reads
+
+tests/effects_lv2_add_reads_test: tests/effects_lv2_add_reads_test.c src/effects.c src/effects.h include/omx-clap/host.h include/omx-clap/lv2.h lv2/tests/lv2_test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -Ilv2/tests -o $@ $< $(EFFECTS_METER_LINK)
+
+# each arm goes red on the line that names it: whole, the entry describes every plugin of the bundle, as it did; twice, a
+# plugin that is listed is listed again; any, a bundle without the plugin answers for it
+test-effects-lv2-add-reads-sabotage: tests/effects_lv2_add_reads_test.c src/effects.c lv2/clap/lv2_clap.c build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(PROTOCOL_LIB)
+	rm -rf build/effects-lv2-add-reads-sabotage
+	for arm in whole twice any; do \
+	    dir=build/effects-lv2-add-reads-sabotage/$$arm; \
+	    mkdir -p $$dir/work; \
+	    case $$arm in \
+	    whole) line="FAIL and the add opens 0 files of the bundle's other plugins"; \
+	        edit='s|^    listed = slot_list(slot, uri);|    slot_list(slot, NULL); listed = slot_list(slot, uri);|' ;; \
+	    twice) line='FAIL it lists the 40 others, each with its name and its class'; \
+	        edit='s|^        if (slot_descriptor(slot, of))|        if (0)|' ;; \
+	    any) line='contract: POST failed: !uri || slot_descriptor(slot, uri)'; \
+	        edit='s|^    return found ? 0 : 1;|    return 0;|' ;; \
+	    esac; \
+	    sed -e "$$edit" lv2/clap/lv2_clap.c > $$dir/lv2_clap.c; \
+	    if cmp -s lv2/clap/lv2_clap.c $$dir/lv2_clap.c; then echo "sabotage $$arm changed nothing"; exit 1; fi; \
+	    $(CC) -Ilv2/clap -Iinclude -Isrc -Ilv2/core -DOMX_ABI_LV2 $(LV2_CFLAGS) $(CFLAGS) -c -o $$dir/lv2_clap.o $$dir/lv2_clap.c || exit 1; \
+	    $(EFFECTS_METER_CC) -Ilv2/tests -o $$dir/test tests/effects_lv2_add_reads_test.c $$dir/lv2_clap.o $(EFFECTS_METER_LINK) || exit 1; \
+	    if ./$$dir/test build/lv2 $$dir/work > $$dir/out.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -qF "$$line" $$dir/out.log || { echo "sabotage $$arm: no line that names it"; tail -5 $$dir/out.log; exit 1; }; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
+
+# a preset loaded by its URI opens that preset's file alone, whatever the bundle holds, through the host's own effects.c with
+# the lilv that counts the files it reads (build/lv2/lilv-count.so); the listing still reads each one for its label
+test-effects-preset-find: tests/effects_preset_find_test build/lv2/lilv-count.so build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
+	rm -rf build/effects-preset-find && mkdir -p build/effects-preset-find
+	./tests/effects_preset_find_test build/lv2 build/effects-preset-find
+
+tests/effects_preset_find_test: tests/effects_preset_find_test.c src/effects.c src/effects.h include/omx-clap/host.h include/omx-clap/lv2.h lv2/tests/lv2_test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -Ilv2/tests -o $@ $< $(EFFECTS_METER_LINK)
+
+# each arm goes red on the line that names it: reads, the walk by URI reads each preset's file, as the listing it replaced
+# did; link, the key compared as it came, its directory not resolved; labels, the listing gives a preset's URI for its label
+test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.c lv2/core/lv2_world.c build/lv2/lilv-count.so build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(PROTOCOL_LIB)
+	rm -rf build/effects-preset-find-sabotage
+	for arm in reads link labels; do \
+	    dir=build/effects-preset-find-sabotage/$$arm; \
+	    mkdir -p $$dir/src $$dir/tests $$dir/work; \
+	    cp src/*.h src/effects.c lv2/core/lv2_world.c $$dir/src/; cp tests/effects_preset_find_test.c $$dir/tests/; \
+	    case $$arm in \
+	    reads) line='the last preset by its URI: 1 preset files read'; \
+	        sed -i -e 's|^            walked++;|            L.lilv_world_load_resource(g.world, preset); walked++;|' $$dir/src/lv2_world.c ;; \
+	    link) line='a preset by a file: URI through a link: the load answers'; \
+	        sed -i -e 's|^    lv2_uri_canonical(key, want, sizeof(want));|    snprintf(want, sizeof(want), "%s", key);|' $$dir/src/effects.c ;; \
+	    labels) line='every one of them with its label'; \
+	        sed -i -e 's|^        label = first_string(labels);|        label = NULL;|' $$dir/src/lv2_world.c ;; \
+	    esac; \
+	    if cmp -s src/effects.c $$dir/src/effects.c && cmp -s lv2/core/lv2_world.c $$dir/src/lv2_world.c; then echo "sabotage $$arm changed nothing"; exit 1; fi; \
+	    $(CC) -Iinclude -Isrc -Ilv2/core -DOMX_ABI_LV2 $(LV2_CFLAGS) $(CFLAGS) -Wno-unused-function -c -o $$dir/lv2_world.o $$dir/src/lv2_world.c || exit 1; \
+	    $(CC) -I$$dir/src -Iinclude -Isrc -Ilv2/core -Ilv2/clap $(LV2_CFLAGS) $(INCS) $(CFLAGS) -Ilv2/tests -o $$dir/test $$dir/tests/effects_preset_find_test.c $$dir/lv2_world.o $(EFFECTS_METER_LINK) || exit 1; \
+	    if ./$$dir/test build/lv2 $$dir/work > $$dir/out.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -q "^FAIL $$line" $$dir/out.log || { echo "sabotage $$arm: no FAIL line that names it"; grep '^FAIL' $$dir/out.log; exit 1; }; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
+
+# the words of the host's own verbs are plugin-hostd-protocol's: track_info's name, and the quoted words of the replies, read back
+# by strarr_split; through the host's own main.c and effects.c
+test-host-words: tests/host_words_test
+	./tests/host_words_test
+
+tests/host_words_test: tests/host_words_test.c src/main.c src/effects.c src/effects.h src/host_verbs.h src/layout_pin.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -Wno-missing-field-initializers -o $@ $< $(EFFECTS_METER_LINK)
+
+# every number of the host and of the scanner, in and out, when a plugin gives the process a language with a decimal comma
+# (tests/host_numbers_test.c over the host's own two ports, tests/host_numbers.sh). Exit 2, NOT RUN, where the machine can
+# make no such language
+HOST_NUMBERS_NEEDS = tests/fake_mover.clap tests/fake_curve.clap build/lv2/omx-held-fixture.lv2/omx-held-fixture.so $(SCAN_PROG)
+# the scanner reads the scan domain at start-up: this tree's, installed or not
+test-host-numbers test-host-numbers-sabotage: export OMX_CONTRACT_PATH = $(abspath contract.d)
+test-host-numbers: tests/host_numbers_test $(HOST_NUMBERS_NEEDS)
+	sh tests/host_numbers.sh $(PROTOCOL_COMMA) ./tests/host_numbers_test ./$(SCAN_PROG)
+
+tests/host_numbers_test: tests/host_numbers_test.c src/main.c src/effects.c src/effects.h src/host_verbs.h src/layout_pin.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -Wno-missing-field-initializers -o $@ $< $(EFFECTS_METER_LINK)
+
+# the sabotage: a numbers.h that reads and prints in the process's language, given to one source at a time, each whose
+# numbers the test asks for; each reds the test on a line that names it. Both programs are linked from their objects here,
+# the core's with them, so that the arm's object stands in the place of the good one
+NUMBERS_ARMS = tests/host_numbers_test src/preset_file src/clap_host lv2/clap/lv2_clap src/scan src/scan_fields
+NUMBERS_ARM_CC = $(CC) -Ibuild/host-numbers-sabotage/include -Iinclude -Isrc -Ilv2/core -Ilv2/clap $(LV2_CFLAGS) $(DOMAIN_CFLAGS) $(INCS) $(CFLAGS)
+NUMBERS_OBJ = src/preset_file.o src/window.o src/ump_input.o src/lv2_locate.o $(LV2_CORE_OBJ) $(LV2_CLAP_OBJ) $(CORE_OBJ)
+NUMBERS_LIBS = $(CRYPTO_LIBS) $(PROTOCOL_LIBS) $(PIN_LIBS) $(DOMAIN_LIBS) $(LDFLAGS) $(LIBS) $(X11_LIBS) $(ALSA_LIBS)
+test-host-numbers-sabotage: $(HOST_NUMBERS_NEEDS) $(NUMBERS_OBJ) $(SCAN_OBJ) $(PROTOCOL_LIB) tests/host_numbers_test.c src/main.c src/effects.c
+	rm -rf build/host-numbers-sabotage
+	mkdir -p build/host-numbers-sabotage/include/plugin-hostd-protocol
+	sed 's|= uselocale(point);|= uselocale((locale_t)0);|' $(firstword $(wildcard $(addsuffix /plugin-hostd-protocol/numbers.h,$(PROTOCOL_INCLUDE_DIRS)))) > build/host-numbers-sabotage/include/plugin-hostd-protocol/numbers.h
+	test $$(grep -c '= uselocale((locale_t)0);' build/host-numbers-sabotage/include/plugin-hostd-protocol/numbers.h) = 2
+	$(EFFECTS_METER_CC) -Wno-missing-field-initializers -c -o build/host-numbers-sabotage/host.o tests/host_numbers_test.c
+	for arm in $(NUMBERS_ARMS); do \
+	    dir=build/host-numbers-sabotage/$$(basename $$arm); mkdir -p $$dir; abi=; host=build/host-numbers-sabotage/host.o; \
+	    case $$arm in \
+	    tests/*) line='FAIL comma language: test_transport'; host=$$dir/arm.o ;; \
+	    src/preset_file) line='FAIL the file preset.json is the same' ;; \
+	    src/clap_host) line='FAIL comma language: param_info 4 makeup' ;; \
+	    lv2/*) line='FAIL comma language: test_text'; abi=-DOMX_ABI_LV2 ;; \
+	    src/scan) line="FAIL the scanner's --json is the same" ;; \
+	    src/scan_fields) line="FAIL the scanner's --fields is the same" ;; \
+	    esac; \
+	    $(NUMBERS_ARM_CC) $$abi -Wno-missing-field-initializers -c -o $$dir/arm.o $$arm.c || exit 1; \
+	    $(CC) $(CFLAGS) -o $$dir/host $$host $$(echo '$(NUMBERS_OBJ) ' | sed "s|$$arm\.o |$$dir/arm.o |") $(NUMBERS_LIBS) || exit 1; \
+	    $(CC) $(CFLAGS) -o $$dir/scan $$(echo '$(SCAN_OBJ) $(LV2_CORE_OBJ) $(LV2_CLAP_OBJ) $(CORE_OBJ) ' | sed "s|$$arm\.o |$$dir/arm.o |") $(NUMBERS_LIBS) || exit 1; \
+	    sh tests/host_numbers.sh $(PROTOCOL_COMMA) $$dir/host $$dir/scan > $$dir/out.log 2>&1; rc=$$?; \
+	    if [ $$rc = 2 ]; then grep 'NOT RUN' $$dir/out.log; exit 2; fi; \
+	    if [ $$rc = 0 ]; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -qF "$$line" $$dir/out.log || { echo "sabotage $$arm: no line that names it"; grep -a '^FAIL' $$dir/out.log | head -5; exit 1; }; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
 
 # the sabotage of each guard, in a copy of the sources: a reduction that is not stepped by elapsed time, a clip word that
 # is not latched, a clear that clears nothing, a stopped monitor that is still read, a monitor that outlives its
@@ -1676,8 +1990,9 @@ test-jack-window: $(PROG) tests/fake_gui.clap tests/fake.clap tests/jack_meter_s
 test-jack-window-wl: $(PROG) $(NOX11_PROG) tests/fake_gui_wl.clap tests/fake.clap tests/jack_meter_source tests/jack_synth_probe
 	OMX_CLAP_HOST_NOX11=$(NOX11_PROG) ./tests/jack_window_wl_e2e.sh
 
-# an instrument over jack in the same kind of namespace: MIDI into midi_in, the level that comes out, the silence after the note off
-test-jack-synth: $(PROG) tests/fake_synth.clap tests/fake.clap tests/jack_synth_probe
+# an instrument over jack in the same kind of namespace: MIDI into midi_in, the level that comes out, the silence after the
+# note off, and a note that goes on through a preset load
+test-jack-synth: $(PROG) tests/fake_synth.clap tests/fake.clap tests/jack_synth_probe build/lv2/omx-held-fixture.lv2/omx-held-fixture.so
 	OMX_REPLY_HOST_NOTE_QUEUE_FULL_RESP='$(call host_declared,OMX_REPLY_HOST_NOTE_QUEUE_FULL_RESP)' ./tests/jack_synth_e2e.sh
 
 # MPE under a private JACK2 server on the dummy driver (#322): a lower zone, two notes on member channels bent
@@ -1693,6 +2008,16 @@ tests/jack_mpe_probe: tests/jack_mpe_probe.c
 # transport probe, then with -t the JACK transport located, started and stopped by tests/jack_transport_ctl
 test-jack-transport: $(PROG) tests/fake_transport.clap tests/jack_transport_ctl
 	./tests/jack_transport_e2e.sh
+
+# the host started with no HOME (#357, #358), in the same kind of namespace with a passwd of its own: HOME unset or
+# empty is set from passwd before any plugin, one line says so, and a passwd with no home refuses the start by name.
+# The reader aborts at instantiate with no HOME, so it lives outside build/lv2, where no other test meets it
+test-home-env: $(PROG) build/lv2-home/omx-home-reader.lv2/omx-home-reader.so
+	./tests/home_env_e2e.sh
+
+# each piece of the fallback broken in a copy of the tree (the call, the setenv, the refusal), test-home-env red on it
+test-home-env-sabotage: $(PROG) build/lv2-home/omx-home-reader.lv2/omx-home-reader.so
+	./tests/home_env_sabotage.sh
 
 tests/fake_transport.clap: tests/fake_transport.c
 	$(CC) $(CLAP_CFLAGS) $(CFLAGS) -Werror -shared -o $@ $<
@@ -1745,6 +2070,26 @@ test-control-wake: $(PROG) tests/fake.clap tests/fake_compressor.clap tests/fake
 .PHONY: test-control-wake-sabotage
 test-control-wake-sabotage: $(PROG) tests/fake.clap tests/fake_compressor.clap tests/fake_mover.clap
 	./tests/control_wake_sabotage.sh
+
+# the wake's unit alone: in every order of a wake's two steps and a take's two no wake is lost and the loop comes to rest
+WRAP_WAKE = -fno-lto -Wl,--wrap=read,--wrap=write
+WAKE_ORDERS_DEPS = tests/control_wake_test.c tests/test_util.h src/control_wake.c src/control_wake.h include/omx-clap/host.h
+.PHONY: test-wake-orders test-wake-orders-sabotage
+test-wake-orders: tests/control_wake_test
+	./tests/control_wake_test
+
+tests/control_wake_test: $(WAKE_ORDERS_DEPS)
+	$(CC) -Iinclude -Isrc $(CLAP_CFLAGS) $(CFLAGS) -Werror $(WRAP_WAKE) -o $@ $< src/control_wake.c -lpthread -lm
+
+# its sabotage: the take no longer looks for a wake that fell between its two steps, and the order CEWR goes red
+test-wake-orders-sabotage: $(WAKE_ORDERS_DEPS)
+	mkdir -p build/wake-orders-sabotage
+	sed -e 's|^    if (atomic_load_explicit(&g_pending, memory_order_acquire))$$|    if (0)|' src/control_wake.c > build/wake-orders-sabotage/control_wake.c
+	! cmp -s src/control_wake.c build/wake-orders-sabotage/control_wake.c
+	$(CC) -Iinclude -Isrc $(CLAP_CFLAGS) $(CFLAGS) -Werror $(WRAP_WAKE) -o build/wake-orders-sabotage/test $< build/wake-orders-sabotage/control_wake.c -lpthread -lm
+	! ./build/wake-orders-sabotage/test > build/wake-orders-sabotage/log 2>&1
+	grep -q '^FAIL CEWR: the next wake wakes the loop' build/wake-orders-sabotage/log || { cat build/wake-orders-sabotage/log; exit 1; }
+	@echo "ok   a wake between the take's two steps given up, the test goes red on it"
 
 # the meters over jack in the same kind of namespace: monitor_output on each derived symbol and the output_set lines the
 # feedback socket carries, a constant input fed by jack_meter_source
@@ -1983,11 +2328,12 @@ test-clap-doc-check:
 # every CLAP plugin installed on this machine added on this tree's omx-clap-host, in a private namespace with a PipeWire
 # of its own: the answer per plugin and the extensions it asked for that the host did not offer. Desk only, never in CI
 CLAP_COVERAGE_OUT = build/clap-coverage
-CLAP_COVERAGE_DIRS = /usr/lib64/clap,/usr/lib/clap
+# the folders scanned: unset, the declared CLAP list (domain search-paths, read by clap_coverage.py)
+CLAP_COVERAGE_DIRS =
 .PHONY: test-clap-coverage-self clap-coverage
 clap-coverage: $(PROG) $(SCAN_PROG)
 	mkdir -p $(CLAP_COVERAGE_OUT)
-	nice -n 10 python3 -I tests/clap_coverage.py scan --dirs $(CLAP_COVERAGE_DIRS) --out $(CLAP_COVERAGE_OUT)
+	nice -n 10 python3 -I tests/clap_coverage.py scan $(if $(CLAP_COVERAGE_DIRS),--dirs $(CLAP_COVERAGE_DIRS)) --out $(CLAP_COVERAGE_OUT)
 	nice -n 10 python3 -I tests/clap_coverage.py host --sandbox --out $(CLAP_COVERAGE_OUT) --omx-clap-host ./$(PROG)
 	python3 -I tests/clap_coverage.py classify --out $(CLAP_COVERAGE_OUT)
 
@@ -2014,6 +2360,8 @@ LV2_BUNDLES = build/lv2/omx-host-fixture.lv2/omx-host-fixture.so build/lv2/omx-w
               build/lv2/omx-cv-fixture.lv2/omx-cv-fixture.so \
               build/lv2/omx-event-fixture.lv2/omx-event-fixture.so \
               build/lv2/omx-ll-midi-fixture.lv2/omx-ll-midi-fixture.so \
+              build/lv2/omx-restate-fixture.lv2/omx-restate-fixture.so \
+              build/lv2/omx-held-fixture.lv2/omx-held-fixture.so \
               build/lv2/omx-layout-fixture.lv2/omx-layout-fixture.so \
               build/lv2/omx-fault.lv2/omx-fault.so
 
@@ -2023,8 +2371,14 @@ test-parity-lv2: $(PROG) tests/jack_parity $(LV2_BUNDLES)
 	./tests/lv2_parity_fixture.sh
 
 # the resource hints' LV2 face (#323), outside build/lv2: the refused bundle is malformed on purpose, and lv2_validate
-# knows no omxres property (omx-contract's omx-resource-hints.ttl does not validate on its own), so neither is validated
+# knows no omxres property (plugin-hostd-protocol's omx-resource-hints.ttl does not validate on its own), so neither is validated
 LV2_HINTS_BUNDLES = build/lv2-hints/omx-hints-fixture.lv2/omx-hints-fixture.so build/lv2-hints/omx-hints-refused.lv2/omx-hints-refused.so
+
+# the HOME reader of test-home-env (#357), outside build/lv2: it aborts at instantiate when HOME is unset or empty
+build/lv2-home/omx-home-reader.lv2/omx-home-reader.so: $(LV2_FIXTURE_DIR)/lv2_home_reader.c $(wildcard $(LV2_FIXTURE_DIR)/omx-home-reader.lv2/*.ttl)
+	@mkdir -p $(@D)
+	cp $(LV2_FIXTURE_DIR)/omx-home-reader.lv2/*.ttl $(@D)/
+	$(CC) $(LV2_FIXTURE_CFLAGS) -o $@ $<
 
 build/lv2-hints/omx-hints-fixture.lv2/omx-hints-fixture.so: $(LV2_FIXTURE_DIR)/lv2_hints_fixture.c $(LV2_FIXTURE_DIR)/lv2_hints_fixture.h $(wildcard $(LV2_FIXTURE_DIR)/omx-hints-fixture.lv2/*.ttl)
 	@mkdir -p $(@D)
@@ -2075,6 +2429,16 @@ build/lv2/omx-event-fixture.lv2/omx-event-fixture.so: $(LV2_FIXTURE_DIR)/lv2_eve
 	@mkdir -p $(@D)
 	cp $(LV2_FIXTURE_DIR)/omx-event-fixture.lv2/*.ttl $(@D)/
 	$(CC) $(LV2_FIXTURE_CFLAGS) -o $@ $< -lm
+
+build/lv2/omx-restate-fixture.lv2/omx-restate-fixture.so: $(LV2_FIXTURE_DIR)/lv2_restate_fixture.c $(LV2_FIXTURE_DIR)/lv2_restate_fixture.h $(wildcard $(LV2_FIXTURE_DIR)/omx-restate-fixture.lv2/*.ttl)
+	@mkdir -p $(@D)
+	cp $(LV2_FIXTURE_DIR)/omx-restate-fixture.lv2/*.ttl $(@D)/
+	$(CC) $(LV2_FIXTURE_CFLAGS) -o $@ $<
+
+build/lv2/omx-held-fixture.lv2/omx-held-fixture.so: $(LV2_FIXTURE_DIR)/lv2_held_fixture.c $(LV2_FIXTURE_DIR)/lv2_held_fixture.h $(wildcard $(LV2_FIXTURE_DIR)/omx-held-fixture.lv2/*.ttl)
+	@mkdir -p $(@D)
+	cp $(LV2_FIXTURE_DIR)/omx-held-fixture.lv2/*.ttl $(@D)/
+	$(CC) $(LV2_FIXTURE_CFLAGS) -o $@ $<
 
 build/lv2/omx-ll-midi-fixture.lv2/omx-ll-midi-fixture.so: $(LV2_FIXTURE_DIR)/lv2_ll_midi_fixture.c $(LV2_FIXTURE_DIR)/lv2_ll_midi_fixture.h lv2/core/lv2_ll_midi.h $(wildcard $(LV2_FIXTURE_DIR)/omx-ll-midi-fixture.lv2/*.ttl)
 	@mkdir -p $(@D)
@@ -2165,7 +2529,7 @@ test-lv2-core: lv2/tests/lv2_run_test lv2/tests/lv2_host_test lv2/tests/lv2_patc
 # the MIDI output path under AddressSanitizer: lv2/core and the echo fixture built with it; a read past the adapter's own
 # buffer is a report that ends the test. Needs libasan, as test-untrusted-asan does.
 LV2_ASAN_DIR = build/lv2-asan
-LV2_ASAN_FLAGS = -fsanitize=address -fno-omit-frame-pointer -g -O1 -fPIC -D_GNU_SOURCE -std=gnu99 -Wall -Wextra -Werror -ffp-contract=off $(LV2_CFLAGS) $(DSP_CFLAGS)
+LV2_ASAN_FLAGS = -DDEBUG -fsanitize=address -fno-omit-frame-pointer -g -O1 -fPIC -D_GNU_SOURCE -std=gnu99 -Wall -Wextra -Werror -ffp-contract=off $(LV2_CFLAGS) $(DSP_CFLAGS)
 
 $(LV2_ASAN_DIR)/omx-midi-echo.lv2/omx-midi-echo.so: $(LV2_FIXTURE_DIR)/lv2_midi_echo.c $(wildcard $(LV2_FIXTURE_DIR)/omx-midi-echo.lv2/*.ttl)
 	@mkdir -p $(@D)
@@ -2202,11 +2566,11 @@ test-lv2-drain-sabotage: lv2/tests/lv2_host_test.c $(LV2_CORE_SRC) lv2/core/lv2_
 	! grep '^FAIL' $(LV2_DRAIN_SAB)/log | grep -qv 'worker drain'
 .PHONY: test-lv2-drain-sabotage
 
-# omx-clap#3: lv2_instance_activate and lv2_instance_run_begin/run_end share activate_lock across the first
-# run after an activate; raced from two threads under the thread sanitizer, a report of a race on in->handle,
+# omx-clap#3: lv2_instance_activate and the first run after it (lv2_instance_run_begin/run_end) meet on the instance's
+# activation handshake; raced from two threads under the thread sanitizer, a report of a race on in->handle,
 # in->audio or the worker rings fails the build instead of passing silently
 LV2_TSAN_DIR = build/lv2-tsan
-LV2_TSAN_FLAGS = -fsanitize=thread -fno-omit-frame-pointer -g -O1 -fPIC -D_GNU_SOURCE -std=gnu99 -Wall -Wextra -Werror -Wno-tsan -ffp-contract=off $(LV2_CFLAGS) $(DSP_CFLAGS)
+LV2_TSAN_FLAGS = -DDEBUG -fsanitize=thread -fno-omit-frame-pointer -g -O1 -fPIC -D_GNU_SOURCE -std=gnu99 -Wall -Wextra -Werror -Wno-tsan -ffp-contract=off $(LV2_CFLAGS) $(DSP_CFLAGS)
 
 $(LV2_TSAN_DIR)/lv2_activate_run_race_test: lv2/tests/lv2_activate_run_race_test.c $(LV2_CORE_SRC) lv2/core/lv2_core.h
 	@mkdir -p $(@D)
@@ -2225,7 +2589,7 @@ test-lv2: test-lv2-plain test-lv2-asan test-lv2-tsan
 # build has no libtsan and may not map ThreadSanitizer's address space (#32, tests/package-check-plain.sh)
 test-package: test-fake test-lv2-plain
 
-lv2/tests/lv2_clap_test: lv2/tests/lv2_clap_test.c $(LV2_LIB) $(CORE_SO) lv2/tests/lv2_test_util.h $(LV2_FIXTURE_DIR)/lv2_direct_fixture.h $(LV2_FIXTURE_DIR)/lv2_fakes.h $(LV2_FIXTURE_DIR)/lv2_event_fixture.h $(LV2_FIXTURE_DIR)/lv2_ll_midi_fixture.h $(LV2_FIXTURE_DIR)/lv2_hints_fixture.h
+lv2/tests/lv2_clap_test: lv2/tests/lv2_clap_test.c $(LV2_LIB) $(CORE_SO) lv2/tests/lv2_test_util.h $(LV2_FIXTURE_DIR)/lv2_direct_fixture.h $(LV2_FIXTURE_DIR)/lv2_fakes.h $(LV2_FIXTURE_DIR)/lv2_event_fixture.h $(LV2_FIXTURE_DIR)/lv2_ll_midi_fixture.h $(LV2_FIXTURE_DIR)/lv2_hints_fixture.h $(LV2_FIXTURE_DIR)/lv2_restate_fixture.h $(LV2_FIXTURE_DIR)/lv2_held_fixture.h
 	$(CC) $(LV2_TEST_CFLAGS) $(CLAP_CFLAGS) -o $@ $< $(LV2_LIB) $(CRYPTO_LIBS) $(CORE_LINK_TEST) $(LV2_WRAP) -Wl,--wrap=pthread_create -ldl -lpthread -lm
 
 # the in-process stage's fault trap (include/omx-clap/fault_trap.h, #319) against omx-fault.lv2, every arm in a child of its own: a
@@ -2279,6 +2643,16 @@ test-lv2-clap: lv2/tests/lv2_clap_test $(LV2_BUNDLES) $(LV2_HINTS_BUNDLES) $(LV2
 .PHONY: test-lv2-direct-sabotage
 test-lv2-direct-sabotage:
 	bash tests/lv2_direct_sabotage.sh
+
+# each guard of a value stated after a restore broken in a copy of the sources, tests/lv2_restate_sabotage.sh
+.PHONY: test-lv2-restate-sabotage
+test-lv2-restate-sabotage:
+	bash tests/lv2_restate_sabotage.sh
+
+# each guard of a note held over a state broken in a copy of the sources, tests/lv2_held_sabotage.sh
+.PHONY: test-lv2-held-sabotage
+test-lv2-held-sabotage:
+	bash tests/lv2_held_sabotage.sh
 
 # the adapter's cost per process() call at 96 and 192 kHz, quantum 128: figures printed, nothing judged
 lv2/tests/lv2_cost: lv2/tests/lv2_cost.c $(LV2_LIB) lv2/tests/lv2_test_util.h include/omx-clap/raw.h
@@ -2481,10 +2855,11 @@ fuzz-corpus-check: $(FUZZ_BUILD)/gen-corpus
 test-protocol-client:
 	sh tests/protocol_client_check.sh
 
-# preset_list, preset_get and preset_load over the socket (docs/presets.md): fake_synth's preset-discovery factory and
-# the LV2 fixture bundle through the adapter, in a private PipeWire (tests/jack_presets_e2e.sh)
+# the preset verbs and bundle_add over the socket (docs/presets.md): fake_synth's preset-discovery factory, preset files,
+# and the LV2 fixture bundles through the adapter, in a private PipeWire (tests/jack_presets_e2e.sh)
 .PHONY: test-jack-presets
-test-jack-presets: $(PROG) $(SCAN_PROG) tests/fake_synth.clap tests/fake_mover.clap tests/fake_ext.clap build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
+test-jack-presets: $(PROG) $(SCAN_PROG) tests/fake_synth.clap tests/fake_mover.clap tests/fake_ext.clap build/lv2/omx-host-fixture.lv2/omx-host-fixture.so build/lv2/omx-path-fixture.lv2/omx-path-fixture.so \
+                   build/lv2/omx-property-fixture.lv2/omx-property-fixture.so
 	OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP='$(call host_declared,OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP)' bash tests/jack_presets_e2e.sh
 
 .PHONY: test-state-busy
@@ -2557,12 +2932,12 @@ deps-check:
 	$(DOTGITHUB)/.github/actions/deps-render/render.sh --check .
 
 # The contract ratchet (omx-contract's omx-contract-ratchet, docs/contract-ratchet.md there; never a copy here, #324): every
-# exported function a change touches states PRE: and POST: (or doxygen's @pre and @post) in its doc comment and checks its PRE;
-# judged against the merge base with devel (CONTRACT_BASE=<ref> names another), so only touched code is held to it and
-# nothing is rewritten in bulk. OMX_CONTRACT_RATCHET=<command> runs another build of the tool.
+# function of the tree a change touches, in C, JavaScript and Python, internal ones too, states PRE: and POST: (or doxygen's
+# @pre and @post) in its doc comment and checks both, and a struct that keeps state its @invariant; judged against the merge
+# base with devel (CONTRACT_BASE=<ref> names another), so only touched code is held to it and nothing is rewritten in bulk.
+# OMX_CONTRACT_RATCHET=<command> runs another build of the tool.
 OMX_CONTRACT_RATCHET ?= omx-contract-ratchet
 .PHONY: contract-ratchet
 contract-ratchet:
-	$(OMX_CONTRACT_RATCHET) --self-test c py
-	$(OMX_CONTRACT_RATCHET) c . --src src --src lv2 --src tools
-	$(OMX_CONTRACT_RATCHET) py . --src tools
+	$(OMX_CONTRACT_RATCHET) --self-test
+	$(OMX_CONTRACT_RATCHET) .

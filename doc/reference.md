@@ -288,7 +288,8 @@ Port layout
 A plugin is admitted with exactly one main audio output and at most one
 main audio input, each of up to 64 channels and the two free to differ in
 width (a mono input with a stereo output, a 5.1 pair); every channel of the
-main pair is one jack port, `in_1` to `in_<n>` and `out_1` to `out_<n>`. A
+main pair is one jack port, `in_1` to `in_<n>` and `out_1` to `out_<n>` for a
+CLAP plugin, and the port's own `lv2:symbol` for an LV2 plugin. A
 plugin with a note input, an instrument, may have no audio input: it then
 has `out_<k>` only.
 
@@ -297,10 +298,11 @@ An LV2 plugin's ports are read into this layout by the rules of
 which port is the main one on each side, which are auxiliary, and the channel
 map of each LV2 group type. Why the host describes every port and lets the
 carrier judge the fit, with the survey behind the rules, is the technical note
-[Audio layouts](https://openmixer.org/notes/audio-layouts-and-how-the-host-judges-the-fit).
+[Audio layouts](https://www.openmixer.org/technical-notes/audio-layouts-and-how-the-host-judges-the-fit).
 
 A plugin with one CLAP note input port gets one jack MIDI input port on its
-client, `effect_<N>:midi_in`. The host reads its jack events on the audio
+client, `effect_<N>:midi_in`; an LV2 plugin's has its MIDI port's own symbol
+([LV2 plugins](#lv2-plugins)), and "`midi_in`" below is that port. The host reads its jack events on the audio
 thread and hands them to the plugin in the same cycle, on the frame they
 arrived on, in the dialect the note port prefers:
 
@@ -389,8 +391,9 @@ zone; a count of 0 ends it. The library's caller may set a zone itself
 `OMX_CLAP_MPE_OFF` ends both).
 
 A port in the MIDI dialect that does not also declare MIDI MPE (an LV2
-instrument through the adapter, a CLAP that prefers MIDI and declares no
-MPE) gets the MIDI 1.0 downgrade of a zone: the zones are read as above, and
+instrument through the adapter whose MIDI input does not declare
+`omxmidi:mpe`, docs/note-dialects.md; a CLAP that prefers MIDI and declares
+no MPE) gets the MIDI 1.0 downgrade of a zone: the zones are read as above, and
 every channel message of a member channel reaches the plugin on its zone's
 master channel (1 for the lower zone, 16 for the upper), so a plugin that
 plays one channel hears every note of the zone, each member's bend, pressure
@@ -488,7 +491,8 @@ Nothing is allocated or locked on the audio thread.
 
 A controller that is not a jack client plays an instrument through the
 socket with the note verbs it shares with plugin-hostd (`contract.d/omx-clap/omx-clap.json`). `note_input <N>` answers
-`resp 0 midi_in` for an instance that takes notes and `resp 0 -` for one
+`resp 0 midi_in` for an instance that takes notes, the name of its jack MIDI
+input port (an LV2 plugin's own symbol where it has one), and `resp 0 -` for one
 that takes none; with `--ump-input=alsa` an instance that takes notes answers
 `resp 0 alsa-seq:<client>:<port>` instead (below). `note_on <N> <channel> <key> <velocity>`,
 `note_off <N> <channel> <key> <velocity>` and `all_notes_off <N>` (controller
@@ -506,7 +510,7 @@ Where the notes come from: `--ump-input=<off|alsa|jack>`, or the environment
 variable `OMX_CLAP_UMP_INPUT` when the option is not given (how a worker that
 plugin-hostd starts gets it: the worker inherits the daemon's environment). It
 is the host's, for every instance, and each instance reads one place only, so
-a device is never played twice (plugin-hostd#363):
+a device is never played twice:
 
 - `off` (the default): `midi_in`, a JACK port of MIDI 1.0 bytes, as above.
 - `alsa`: the host opens one ALSA sequencer client, `omx-clap-host`, in UMP
@@ -617,7 +621,8 @@ and then leaves the plugin idle: notes that arrive meanwhile are dropped.
 Note and MIDI output. A plugin with a CLAP note output port (an
 arpeggiator, a chord generator, a synth that echoes what it plays, an LV2
 plugin with a MIDI output) gets one jack MIDI output port on its client,
-`effect_<N>:midi_out`. What the plugin sends out on its first note output
+`effect_<N>:midi_out` (an LV2 plugin's by its MIDI port's symbol, as the
+input). What the plugin sends out on its first note output
 in a cycle is written to `midi_out` in the same cycle, at the frame the
 plugin gave it:
 
@@ -675,7 +680,14 @@ host's process, with no emulation and no wrapper process. `libomx-clap-lv2`,
 the LV2 adapter linked into the host, maps the host interface: the plugin's
 ports and controls are presented as CLAP ports and parameters, so it gets the
 same client, ports, latency, meters and bypass as a CLAP plugin (`effect_<N>`,
-`in_<k>` and `out_<k>`, `midi_in` for a plugin with an LV2 MIDI input). lilv is
+a port for each audio channel, a MIDI port for a plugin with an LV2 MIDI input or
+output). An audio port has the plugin's own name for it, its `lv2:symbol`, as
+mod-host names it: `effect_<N>:lv2_audio_in_1` for ZamComp. A MIDI port has the plugin's own name for it, its `lv2:symbol`, as jalv
+and mod-host name it: `effect_<N>:control` for a plugin whose MIDI input is
+`control`. It is `midi_in` or `midi_out` when the symbol would meet another
+port's name (`in_<k>`, `out_<k>`, `aux_in_<p>_<k>`, `aux_out_<p>_<k>`, the
+other side's `midi_in` or `midi_out`, the symbol of another port of the plugin)
+or is of 32 characters or more. `note_input <N>` answers the name. lilv is
 not linked: the adapter loads it on the first LV2 add, so a host that never
 adds one never maps it. [docs/lv2-compatibility.md](../docs/lv2-compatibility.md)
 says what is supported, what is not, and the test behind each row.
@@ -731,10 +743,11 @@ is the same, the other way round. The plugin itself is never written: it is
 held at its processing value.
 
 State and presets. `state_save` writes the plugin's LV2 state, as Turtle, to
-`<dir>/effect_<N>.clapstate` and `state_load` reads it back, applied by a
-restart of the plugin. `preset_load <N> <preset uri>` loads an LV2 preset of
-the plugin's bundle by its URI, as mod-host does, also applied by a restart; a
-preset of another plugin, or one the bundle does not hold, answers `resp -104`.
+`<dir>/effect_<N>.clapstate` and `state_load` reads it back. `preset_load <N>
+<preset uri>` loads an LV2 preset of the plugin's bundle by its URI, as mod-host
+does; a preset of another plugin, or one the bundle does not hold, answers
+`resp -104`. Both reach a plugin that runs with no deactivate and no activate:
+a note that sounds goes on.
 
 `remove <N>` closes the client, so none of `effect_<N>`'s ports stays in the
 graph, then the plugin and the bundle's entry.
@@ -771,8 +784,8 @@ by the next `omx_clap_host_tick` while it is active.
 Resource hints
 --------------
 
-A plugin may state its own footprint, omx-contract's `RESOURCE_HINTS`
-(3.1.0, `omx-contract/resource_hints.h`): footprint-at-rest,
+A plugin may state its own footprint, plugin-hostd-protocol's `RESOURCE_HINTS`
+(`plugin-hostd-protocol/resource_hints.h`): footprint-at-rest,
 footprint-per-voice and shared-load in bytes, threads-spawned a count,
 streams-from-disk and opens-sockets flags, activate-time in ms. Its entry
 states them by plugin id through the factory
@@ -795,12 +808,12 @@ declared flag whose byte is neither 0 nor 1 is
 none of its hints. A hint whose bit is clear is unknown, never zero: its
 member reads 0 whatever the plugin left in it, and
 `omx_clap_resource_hint_figure` answers 0 for it. The hint's word and
-unit are omx-contract's, from `omx_clap_resource_hint_word` and
+unit are plugin-hostd-protocol's, from `omx_clap_resource_hint_word` and
 `omx_clap_resource_hint_unit`. A hint is a claim; the library neither
 measures it nor admits a plugin by it.
 
 An LV2 plugin states the same hints as properties of the plugin in
-omx-contract's `omxres:` namespace
+plugin-hostd-protocol's `omxres:` namespace
 (`https://www.openmixer.org/ns/resource-hints#`), each its word in lower
 camel case (`omxres:footprintAtRest`), typed as the contract's
 `omx-resource-hints.ttl` ranges them: `xsd:unsignedLong` for bytes,
@@ -899,7 +912,7 @@ What a plugin may ask of any host besides its audio and its parameters:
   `CLAP_PARAM_IS_BYPASS`) is set back to off before the plugin runs again, so
   a preset saved bypassed elsewhere does not silence the plugin it is recalled
   on. Bypass is the host's, per stage; a project or session reload keeps the
-  plugin's own last state, bypassed included (omx-clap#20).
+  plugin's own last state, bypassed included.
 - `org.openmixer.properties/1`, a plugin's file and text properties: the host
   answers `org.openmixer.properties` in `clap.event-registry`, reads the
   plugin's table once at load (P1 to P3: unique ids, no symbol a parameter's,
@@ -1019,7 +1032,7 @@ instance that is initialised, read and destroyed without being activated:
   at 48 kHz with blocks of up to 1024 frames, read and deactivated; absent
   when it offers none or answers outside `1 <= count <= capacity`;
 - the resource hints (Resource hints, above): `declared`, the mask, then
-  every hint of omx-contract's `RESOURCE_HINTS` by its word, in its order,
+  every hint of plugin-hostd-protocol's `RESOURCE_HINTS` by its word, in its order,
   with its unit and its figure (a flag `true` or `false`), the figure
   `null` when the hint is unknown, never 0; `refused` with the code when
   the declaration is refused, every figure then `null`. The text form is
@@ -1177,8 +1190,8 @@ omx-clap-host shares with plugin-hostd, declared by plugin-hostd-protocol's doma
   the symbol `param_<id>`. The unit is the standard id the contract's code
   stands for, a const of omx-contract's `PARAM_UNITS` (`OMX_PARAM_UNIT_IDS`:
   `none`, `s`, `ms`, `dB`, `Hz`, `percent`, `st`, `frames` and the rest, then
-  `dBFS`, `dBu`, `ratio`, `LUFS`), never the contract's own token
-  (plugin-hostd#215 D1), the scale `linear`, `log` or
+  `dBFS`, `dBu`, `ratio`, `LUFS`), never the contract's own token,
+  the scale `linear`, `log` or
   `stepped`, and each number the shortest decimal that reads back to the same
   double (`0.10000000149011612`, `1e-7`). The host reads and checks the
   contract once, at `add`: a plugin whose contract breaks
@@ -1206,7 +1219,7 @@ omx-clap-host shares with plugin-hostd, declared by plugin-hostd-protocol's doma
   `omx_clap_param_unit_name`, `omx_clap_param_scale_name` and
   `omx_clap_param_number` write the words and numbers above, and
   `omx_clap_param_unit_id` the standard unit id a code stands for (`OMX_PARAM_UNIT_IDS`:
-  `pc` is `percent`), the word `param_info` answers (plugin-hostd#215 D1).
+  `pc` is `percent`), the word `param_info` answers.
 
 CLAP extensions
 ---------------

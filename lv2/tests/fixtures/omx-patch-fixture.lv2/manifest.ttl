@@ -3,6 +3,7 @@
 # The patch fixture's bundle (lv2_patch_fixture.c): one plugin with a binary, whose numeric patch:writable properties
 # are the CLAP parameters the host maps.
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
 <urn:openmixer:test:patch-fixture>
@@ -19,3 +20,13 @@
     a lv2:Plugin ;
     lv2:binary <omx-patch-fixture.so> ;
     rdfs:seeAlso <omx-patch-fixture.ttl> .
+
+<urn:openmixer:test:patch-fixture#urn>
+    a lv2:Plugin ;
+    lv2:binary <omx-patch-fixture.so> ;
+    rdfs:seeAlso <omx-patch-fixture.ttl> .
+
+<urn:openmixer:test:patch-fixture-preset:dark>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:patch-fixture#urn> ;
+    rdfs:seeAlso <omx-patch-fixture-presets.ttl> .

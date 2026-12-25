@@ -61,9 +61,10 @@
 /* the state root -s names, before effects_init; NULL for the default ($XDG_STATE_HOME/omx-clap-host) */
 void effects_set_state_root(const char *dir);
 
-/* the environment variable that declares the LV2 adapter's data roots, one `<name>=<absolute directory>` a line
- * (lv2-as-clap-adapter spec §6.5): read once, with the adapter's configuration */
-#define PATH_ROOTS_ENV "OMX_CLAP_PATH_ROOTS"
+/* the environment variable that declares the LV2 adapter's data roots and the most it reads (PATH_ROOTS_ENV,
+ * PATH_ROOTS_MAX): the domain omx-clap's OMX_CLAP_PATH_ROOTS, rendered into path_roots.h; read once, with the adapter's
+ * configuration */
+#include "path_roots.h"
 /** The host's start, once, before the first effects_add: the note trace, the CLAP core, the chains, the LV2 adapter, the
  * windows, the xrun report, and --ump-input=alsa's sequencer client.
  * PRE: none.
@@ -78,7 +79,7 @@ int effects_finish(void);
 /** add <uri> <instance>: a CLAP plugin (clap:<path>#<id>) or an LV2 plugin (lv2:<uri>, or the URI alone) as `instance`,
  * its JACK client named `client_name` (effect_<instance> for NULL or "").
  * PRE: none (a URI of neither form, an invalid or taken instance number are refused with their code).
- * POST: SUCCESS with the instance live; otherwise an ERR_* code, effects_add_reason() naming its hosting.* code when it
+ * POST: `instance`, the instance live; otherwise an ERR_* code, effects_add_reason() naming its hosting.* code when it
  * has one. */
 int effects_add(const char *uri, int instance, const char *client_name);
 /* the hosting.* code of the last effects_add that failed with one, "" when it named none */
@@ -93,13 +94,27 @@ int effects_remove(int effect_id);
 int effects_bypass(int effect_id, int value);
 int effects_set_parameter(int effect_id, const char *control_symbol, float value);
 int effects_get_parameter(int effect_id, const char *control_symbol, float *value);
+/** preset_load: one preset of the instance's plugin, by a key of preset_get, a preset's URI (LV2) or a file's path. Of an
+ * LV2 plugin's presets only the one loaded is read.
+ * PRE: `location` is not NULL.
+ * POST: SUCCESS with the preset applied; plugin-hostd-protocol's PRESET_NOT_APPLIED for one taken and not applied yet;
+ * ERR_HOST_INVALID_PRESET_URI for one the plugin does not offer; ERR_INVALID_OPERATION for a plugin that loads no preset;
+ * ERR_INSTANCE_NON_EXISTS for no such instance. */
 int effects_preset_load(int effect_id, const char *location);
 /* preset_list: the count of the plugin's own presets, listed again and kept for preset_get */
 int effects_pin_layout(int effect_id, char *reply, size_t size);
 int effects_preset_list(int effect_id);
 /* preset_get: one row of the last preset_list, "resp 0 <load_key> <name>", into `reply` */
 int effects_preset_get(int effect_id, int index, char *reply, size_t size);
-/* preset_save: the instance into an org.openmixer.preset/2 file; SUCCESS with "resp 0" in `reply`, or the refusal's line */
+/** bundle_add: a bundle on disk into the LV2 adapter's world, so the presets it holds list and load without a restart.
+ * PRE: `bundle` is not NULL.
+ * POST: SUCCESS, or ERR_INVALID_OPERATION for a path that is not absolute, is no bundle (it holds no manifest.ttl), or
+ * when this host has no LV2 adapter. */
+int effects_bundle_add(const char *bundle);
+/** preset_save: a CLAP instance into an org.openmixer.preset/2 file at `path`, an LV2 one into the pset bundle `path`.lv2.
+ * PRE: `reply` holds `size` bytes, at least one.
+ * POST: SUCCESS with "resp 0" in `reply`; or the refusal's code with its line in `reply`, or ERR_INSTANCE_NON_EXISTS
+ * for no such instance. */
 int effects_preset_save(int effect_id, const char *path, const char *name, char *reply, size_t size);
 /* preset_load: a preset file (an absolute path) or a key of preset_get; the reply line, a refusal's with its code */
 int effects_preset_load_reply(int effect_id, const char *location, char *reply, size_t size);
@@ -192,7 +207,8 @@ int effects_idle_hold_set(const char *word);
 int effects_idle_hold(char *reply, size_t size);
 /* note_out_drops: "resp 0 <dropped> <unmapped> <port_full>", the instance's note output counters since add */
 int effects_note_out_drops(int effect_id, char *reply, size_t size);
-/* note_input: "resp 0 midi_in" or "resp 0 -", whether the instance takes notes */
+/* note_input: "resp 0 <port>", the name of the instance's note input (midi_in, or an LV2 plugin's own symbol for it), or
+ * "resp 0 -" for an instance that takes no notes */
 int effects_note_input(int effect_id, char *reply, size_t size);
 /* note_on, note_off, all_notes_off: `count` 3-byte MIDI messages queued whole for the start of the next cycle; -513 for
  * an instance that takes no notes, OMX_REPLY_HOST_NOTE_QUEUE_FULL_RESP (-517) when the queue has no room for them all */

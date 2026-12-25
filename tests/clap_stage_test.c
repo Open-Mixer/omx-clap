@@ -64,6 +64,9 @@
  *     and a note off; a NOTE_END and a parameter's event are no note output; a note expression, a sysex, a note with no
  *     key, another port's note and MIDI are counted unmapped; 300 more in one block keep 256 and count the rest
  *     dropped, the order kept; a take of fewer than the ring holds leaves the rest for the next. All under the witness.
+ * 16. THE DRY SIDE OF A MONO OUTPUT: 2 and 4 channels in and one out carry the mean of the channels on every dry block:
+ *     before arm, bypassed (its fades, its delay, in place), past the bounce, a process error, a fault, a stop; a
+ *     caller's own stereo lane is never folded.
  * The tempo a run hands the plugin is clap_engine_test.c's (omx_clap_host_run).
  */
 #include <clap/clap.h>
@@ -76,6 +79,12 @@
 #if defined(__x86_64__) || defined(__i386__)
 #include <xmmintrin.h>
 #endif
+
+/* this test is the consumer that evaluates the headers' contracts (hosted_stage.h, CLAP_HOST_PRE and CLAP_HOST_POST): a
+ * precondition or a postcondition that fails is a FAIL line of its own, naming the header's line */
+static void contract_failed(const char *kind, const char *label, const char *file, int line);
+#define CLAP_HOST_PRE(cond, label) ((cond) ? (void)0 : contract_failed("PRE", label, __FILE__, __LINE__))
+#define CLAP_HOST_POST(cond, label) ((cond) ? (void)0 : contract_failed("POST", label, __FILE__, __LINE__))
 
 #include <omx-dsp/definitions.h>
 #include <omx-clap/stage.h>
@@ -108,6 +117,11 @@ static int failures = 0;
     }                                                      \
   } while (0)
 
+static void contract_failed(const char *kind, const char *label, const char *file, int line) {
+  failures++;
+  fprintf(stderr, "FAIL %s:%d: contract %s failed: %s\n", file, line, kind, label);
+}
+
 /* ABI 23: a stage holds only what its plugin declares, so a test that gives it auxiliary outputs, auxiliary inputs or a
  * note input gives it their storage first, as libomx-clap's instance does from the plugin's description. Set up on the
  * control thread, never freed: a test's stage lives to the end. */
@@ -127,7 +141,7 @@ static void aux_in_store(struct omx_clap_aux_in *a, uint32_t ports, uint32_t cha
 static void note_store(struct omx_clap_stage *s) { omx_clap_stage_note_store(s, calloc(1, sizeof(struct omx_clap_note_store))); }
 
 /* ---- the fake plugins: one instance shape, behaviour chosen by kind ---- */
-enum kind { K_PAD, K_CLOBBER, K_NAN, K_HOT, K_ERROR, K_CONSTANT, K_ALLOC, K_TALK, K_NOTES, K_DELAY };
+enum kind { K_PAD, K_CLOBBER, K_NAN, K_HOT, K_ERROR, K_CONSTANT, K_ALLOC, K_TALK, K_NOTES, K_DELAY, K_SUM };
 struct fake {
   clap_plugin_t plugin; /* first, so plugin_data may simply be the fake */
   enum kind kind;
@@ -273,6 +287,15 @@ static clap_process_status f_process_own(const clap_plugin_t *p, const clap_proc
       f->ev_fields_ok = 0;
   }
   if (f->kind == K_ERROR && f->error_on) return CLAP_PROCESS_ERROR;
+  if (f->kind == K_SUM) { /* every input channel into the one output, at PAD_GAIN; an error while error_on is set */
+    if (f->error_on) return CLAP_PROCESS_ERROR;
+    for (uint32_t i = 0; i < n; i++) {
+      float sum = 0.0f;
+      for (uint32_t c = 0; c < f->channels; c++) sum += ai->data32[c][i];
+      ao->data32[0][i] = sum * PAD_GAIN;
+    }
+    return CLAP_PROCESS_CONTINUE;
+  }
   if (f->kind == K_ALLOC) g_sink = malloc(8);
   for (uint32_t c = 0; c < f->channels; c++) {
     const float *in = ai->data32[c];
@@ -2065,6 +2088,79 @@ static void t_stale_events(void) {
   CHECK(g.f.blocks == 1 && g.f.ev_per_block[0] == 0, "the next block sees none of the stale events (%u)", g.f.ev_per_block[0]);
 }
 
+/** A block that comes while the plugin is out of processing (a preset is loading) keeps the releases it was handed for the
+ * next block, at frame 0 and in order, and nothing else of it: a note that went on over the load ends with its key. A
+ * block that ran the plugin keeps none. All three bodies, every form a release takes. */
+static void t_releases_wait(void) {
+  static const uint8_t ON[] = {0x90, 60, 100}, OFF[] = {0x80, 61, 0}, PEDAL[] = {0xb0, 64, 0}, DOWN[] = {0xb0, 64, 127};
+  static const uint8_t SYSEX[] = {0xf0, 1, 2, 3, 0xf7};
+  static const uint32_t OFF2[2] = {0x40803e00u, 0u}, ON2[2] = {0x40903f00u, 0x80000000u};
+  static const char *const BODY[] = {"run", "run_ports", "run_direct"};
+  uint32_t body, k;
+
+  for (body = 0; body < 3; body++) {
+    struct rig g;
+    float a[MAXB], b[MAXB], c[MAXB], d[MAXB];
+    const float *ins[2] = {a, b};
+    float *outs[2] = {c, d};
+    const union omx_clap_note *e;
+    rig_up(&g, K_PAD, 2, QCAP);
+    if (body == 1)   /* the wide body is run_ports' own: two legs run as one of the others */
+      CHECK(omx_clap_bind_wide(&g.st, (float *[]){g.in_l, g.in_r}, 2, (float *[]){g.out_l, g.out_r}, 2) == 0 && g.st.wide &&
+                omx_clap_bind_ports(&g.st, &g.f.plugin, 2, 2) == 0,
+            "run_ports: the stage is wide");
+    g.st.note_inputs = 1;
+    g.st.note_dialect = CLAP_NOTE_DIALECT_CLAP;
+    g.st.note_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+    note_store(&g.st);
+    e = g.st.notes;
+    ramp(a, 64), ramp(b, 64), ramp(c, 64), ramp(d, 64);
+#define BLOCK_OF(n)                                      \
+  do {                                                   \
+    if (body == 0) run(&g, c, d, n);                     \
+    else if (body == 1) omx_clap_run_ports(&g.st, ins, outs, n); \
+    else (void)omx_clap_run_direct_status(&g.st, ins, outs, n, NULL, NULL, NULL, 0); \
+  } while (0)
+    omx_clap_note_in(&g.st, 5, OFF, sizeof OFF);
+    BLOCK_OF(64);
+    CHECK(g.st.n_notes == 0 && g.f.blocks == 1 && g.f.ev_per_block[0] == 1, "%s: a block that runs gives the plugin its release and keeps none (%u kept, %u given)",
+          BODY[body], g.st.n_notes, g.f.ev_per_block[0]);
+
+    omx_clap_request_stop(&g.st);
+    for (k = 0; k < 2; k++) {   /* the block that stops, and one after it */
+      omx_clap_note_in(&g.st, 3, ON, sizeof ON);
+      omx_clap_note_in(&g.st, 7, OFF, sizeof OFF);
+      omx_clap_note_in(&g.st, 8, SYSEX, sizeof SYSEX);
+      omx_clap_note_in(&g.st, 9, DOWN, sizeof DOWN);
+      if (k == 1) {
+        omx_clap_note_in(&g.st, 40, PEDAL, sizeof PEDAL);
+        omx_clap_ump_slot(&g.st, 41, ON2);
+        omx_clap_ump_slot(&g.st, 42, OFF2);
+        (void)omx_clap_note_slot(&g.st, 43, CLAP_EVENT_NOTE_CHOKE, sizeof(clap_event_note_t));
+      }
+      BLOCK_OF(64);
+    }
+    CHECK(g.f.blocks == 1 && g.st.n_sysex == 0, "%s: the plugin is out of processing, and no sysex is left (%u)", BODY[body], g.st.n_sysex);
+    CHECK(g.st.n_notes == 5 && e[0].header.type == CLAP_EVENT_NOTE_OFF && e[0].note.key == 61 && e[1].header.type == CLAP_EVENT_NOTE_OFF &&
+              e[1].note.key == 61 && e[2].header.type == CLAP_EVENT_MIDI && e[2].midi.data[1] == 64 && e[2].midi.data[2] == 0 &&
+              e[3].header.type == CLAP_EVENT_MIDI2 && e[3].midi2.data[0] == OFF2[0] && e[4].header.type == CLAP_EVENT_NOTE_CHOKE,
+          "%s: two blocks out of processing keep their releases alone, in order: two note offs, a pedal let go, a MIDI 2.0 note off, a choke (%u)",
+          BODY[body], g.st.n_notes);
+    for (k = 0; k < g.st.n_notes; k++)
+      CHECK(e[k].header.time == 0, "%s: release %u waits for frame 0 of the next block (%u)", BODY[body], k, e[k].header.time);
+
+    omx_clap_arm(&g.st);
+    omx_clap_note_in(&g.st, 0, ON, sizeof ON);
+    BLOCK_OF(64);
+    CHECK(g.f.blocks == 2 && g.f.ev_per_block[1] == 6 && g.st.n_notes == 0,
+          "%s: the block that runs again gives them to the plugin before its own, once (%u given, %u left)", BODY[body], g.f.ev_per_block[1],
+          g.st.n_notes);
+    BLOCK_OF(64);
+    CHECK(g.f.blocks == 3 && g.f.ev_per_block[2] == 0, "%s: and the next has none (%u)", BODY[body], g.f.ev_per_block[2]);
+#undef BLOCK_OF
+  }
+}
+
 /** The sysex pool is a block's: a full pool is empty again after omx_clap_run and after omx_clap_run_io. */
 static void t_sysex_pool_resets(void) {
   static const uint8_t SYSEX[] = {0xf0, 9, 8, 7, 0xf7};
@@ -2467,6 +2563,170 @@ static void t_input_written(void) {
         (double)outs[5][0], (double)ins[5][0]);
 }
 
+/* ---- 16. THE DRY SIDE OF A MONO OUTPUT: a signal of n channels on the dry path of a stage with one output is their mean,
+ * (L+R)/2 for a stereo one, the fold law of a chain's mono input (docs/chain.md), so a bypassed plugin of 2 in and 1 out
+ * drops no channel. Seen on every way a block is dry, on the two-leg lane and on the wide body, with and without the
+ * bypass delay; and never on a caller's own stereo lane, which a bypass leaves bit for bit. ---- */
+
+/** Channel `c` of the test's signal, at frame `t` of it: finite, no two channels alike, no period the blocks share. */
+static float dry_sig(uint32_t c, int t) {
+  return t < 0 ? 0.0f : (float)((uint32_t)t * (2u * c + 3u) % 101u) / 128.0f - 0.375f;
+}
+static void dry_block(float (*in)[MAXB + 8], uint32_t n_in, int t, uint32_t n) {
+  for (uint32_t c = 0; c < n_in; c++)
+    for (uint32_t i = 0; i < n; i++) in[c][i] = dry_sig(c, t + (int)i);
+}
+/** The mean of the signal's `n_in` channels at frame `t`: every value is a multiple of 1/128 and n_in is 2 or 4, so exact. */
+static float dry_mean(uint32_t n_in, int t) {
+  float sum = 0.0f;
+  for (uint32_t c = 0; c < n_in; c++) sum += dry_sig(c, t);
+  return sum / (float)n_in;
+}
+/** Whether `out` is the mean `lat` frames behind the block at `t`, sample for sample. */
+static int dry_is_mean(const float *out, uint32_t n_in, int t, uint32_t lat, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++)
+    if (out[i] != dry_mean(n_in, t + (int)i - (int)lat)) return 0;
+  return 1;
+}
+/** Whether `out` is the one crossfade from K_SUM's output for the block at `t_wet` to the mean `lat` frames behind the
+ * block at `t` (`to_dry`), or back from it. `t_wet` is `t` when the plugin ran the block (a bypass's fades); for a stop,
+ * which runs no block, it is the block before, whose output the bounce keeps and the fade leaves from. */
+static int dry_is_fade(const float *out, uint32_t n_in, int t, int t_wet, uint32_t lat, uint32_t n, int to_dry) {
+  float dry[MAXB], wet[MAXB], want[MAXB];
+  for (uint32_t i = 0; i < n; i++) {
+    float sum = 0.0f;
+    for (uint32_t c = 0; c < n_in; c++) sum += dry_sig(c, t_wet + (int)i);
+    wet[i] = sum * PAD_GAIN;
+    dry[i] = dry_mean(n_in, t + (int)i - (int)lat);
+  }
+  omx_hosted_deliver(!to_dry, to_dry, want, NULL, dry, dry, wet, wet, n);
+  return bytes_equal(out, want, n);
+}
+
+/** The stage of `n_in` channels in and one out, activated and bound, not armed; the wide bounce when `n_in` is over 2. */
+static void dry_rig(struct rig *g, float (*win)[MAXB], float *wout, uint32_t n_in) {
+  float *wi[4], *wo[1] = {wout};
+  memset(g, 0, sizeof *g);
+  fake_up(&g->f, K_SUM, n_in);
+  CHECK(omx_clap_stage_init(&g->st, &(struct omx_hosted_bounce){g->in_l, g->in_r, g->out_l, g->out_r, MAXB}, g->recs, QCAP) == 0 &&
+            g->f.plugin.init(&g->f.plugin) && g->f.plugin.activate(&g->f.plugin, (double)g_rate, 1, MAXB),
+        "dry mono: stage_init, init, activate");
+  for (uint32_t c = 0; c < n_in; c++) wi[c] = win[c];
+  if (n_in > 2) CHECK(omx_clap_bind_wide(&g->st, wi, n_in, wo, 1) == 0, "dry mono: %u blocks in, one out bind the wide bounce", n_in);
+  CHECK(omx_clap_bind_ports(&g->st, &g->f.plugin, n_in, 1) == 0, "dry mono: bind %u to 1", n_in);
+  rig_tail(g);
+}
+/** The next block of the signal through the stage, from `*t` on, into `out` or, `at` an input channel, in place on it. */
+static const float *dry_run(struct rig *g, uint32_t n_in, int *t, uint32_t n, int at) {
+  static float in[4][MAXB + 8], out[MAXB + 8];
+  const float *ins[4] = {in[0], in[1], in[2], in[3]};
+  float *outs[2] = {at < 0 ? out : in[at], NULL};
+  dry_block(in, n_in, *t, n);
+  in_rt = 1;
+  omx_clap_run_ports(&g->st, ins, outs, n);
+  in_rt = 0;
+  *t += (int)n;
+  return outs[0];
+}
+
+static void t_dry_mono(uint32_t n_in, int slack) {
+  static struct rig g;
+  static float win[4][MAXB], wout[MAXB];
+  const uint32_t n = 64, lat = slack < 0 ? 0u : pad_latency_frames((double)g_rate);
+  const int wide = n_in > 2;
+  const char *const body = wide ? "wide" : "two legs";
+  const float *out;
+  int t = 0;
+
+  /* not processing yet; then bypassed before the first block, so no fade: into its own buffer and in place on each input */
+  dry_rig(&g, win, wout, n_in);
+  out = dry_run(&g, n_in, &t, n, -1);
+  CHECK(dry_is_mean(out, n_in, 0, 0, n), "dry mono, %s: before arm, the mean of the %u channels (%g, not %g)", body, n_in, (double)out[1],
+        (double)dry_mean(n_in, 1));
+  if (lat) {
+    const uint32_t room = slack ? MAXB : 0u;
+    free(omx_clap_bypass_delay_set_slack(omx_clap_stage_bypass_delay(&g.st),
+                                         calloc(omx_clap_bypass_delay_floats_slack(2, lat, room), sizeof(float)), 2, lat, room));
+  }
+  omx_clap_arm(&g.st);
+  omx_clap_set_bypass(&g.st, 1);
+  t = 0;
+  for (int at = -1; at < (int)n_in; at++) {
+    const int from = t;
+    out = dry_run(&g, n_in, &t, n, at);
+    CHECK(dry_is_mean(out, n_in, from, lat, n), "dry mono, %s, delay %u room %d: bypassed, the mean of the %u channels (output on input %d)",
+          body, lat, slack, n_in, at);
+  }
+  CHECK(g.f.runs == 0, "dry mono, %s: the plugin idles bypassed", body);
+
+  /* back in and out again: the plugin hears its own channels, not the mean; the two legs fade to and from the mean */
+  omx_clap_set_bypass(&g.st, 0);
+  out = dry_run(&g, n_in, &t, n, -1);
+  if (!wide) CHECK(dry_is_fade(out, n_in, t - (int)n, t - (int)n, lat, n, 0), "dry mono, two legs, delay %u: out of a bypass, one fade from the mean", lat);
+  out = dry_run(&g, n_in, &t, n, -1);
+  int wet = 1;
+  for (uint32_t i = 0; i < n; i++) {
+    float sum = 0.0f;
+    for (uint32_t c = 0; c < n_in; c++) sum += dry_sig(c, t - (int)n + (int)i);
+    wet = wet && out[i] == sum * PAD_GAIN;
+  }
+  CHECK(wet, "dry mono, %s: engaged, the plugin reads each of its %u channels as they are", body, n_in);
+  omx_clap_set_bypass(&g.st, 1);
+  out = dry_run(&g, n_in, &t, n, -1);
+  CHECK(wide ? dry_is_mean(out, n_in, t - (int)n, lat, n) : dry_is_fade(out, n_in, t - (int)n, t - (int)n, lat, n, 1),
+        "dry mono, %s, delay %u room %d: into a bypass, to the mean and the frames before it", body, lat, slack);
+  out = dry_run(&g, n_in, &t, n, -1);
+  CHECK(dry_is_mean(out, n_in, t - (int)n, lat, n), "dry mono, %s, delay %u: and it stays the mean", body, lat);
+
+  /* a block longer than the bounce is passed through, folded the same */
+  out = dry_run(&g, n_in, &t, MAXB + 8, -1);
+  CHECK(dry_is_mean(out, n_in, t - (int)MAXB - 8, 0, MAXB + 8), "dry mono, %s: a block past the bounce is the mean", body);
+
+  /* a process error, and the fault it ends in */
+  omx_clap_set_bypass(&g.st, 0);
+  dry_run(&g, n_in, &t, n, -1);
+  g.f.error_on = 1;
+  for (uint32_t k = 0; k <= OMX_HOSTED_STAGE_NON_FINITE_STRIKES; k++) {
+    out = dry_run(&g, n_in, &t, n, -1);
+    CHECK(dry_is_mean(out, n_in, t - (int)n, 0, n), "dry mono, %s: a process error, block %u, delivers the mean", body, k);
+  }
+  CHECK(atomic_load(&g.st.h.fault) != OMX_HOSTED_FAULT_NONE, "dry mono, %s: faulted after its strikes", body);
+
+  /* the stage stopped: the two legs fade from the last output the bounce keeps (the plugin runs no stopped block) to
+   * the mean of the block that stopped; the wide body switches hard */
+  dry_rig(&g, win, wout, n_in);
+  omx_clap_arm(&g.st);
+  dry_run(&g, n_in, &t, n, -1);
+  dry_run(&g, n_in, &t, n, -1);
+  omx_clap_request_stop(&g.st);
+  out = dry_run(&g, n_in, &t, n, -1);
+  CHECK(wide ? dry_is_mean(out, n_in, t - (int)n, 0, n) : dry_is_fade(out, n_in, t - (int)n, t - 2 * (int)n, 0, n, 1),
+        "dry mono, %s: a stop ends on the mean, the two legs from the last output", body);
+  out = dry_run(&g, n_in, &t, n, -1);
+  CHECK(dry_is_mean(out, n_in, t - (int)n, 0, n), "dry mono, %s: stopped, the mean", body);
+}
+
+/** A caller's own stereo lane through a stage of 2 in and 1 out: bypassed, both legs leave as they came, unfolded; and
+ * through omx_clap_run_io, whose lane has one leg, the mean of the two. */
+static void t_dry_mono_lane(void) {
+  static struct rig g;
+  static float win[4][MAXB], wout[MAXB], in[2][MAXB + 8], l[MAXB], r[MAXB], out[MAXB];
+  const float *ins[2] = {in[0], in[1]};
+  float *outs[2] = {out, NULL};
+
+  dry_rig(&g, win, wout, 2);
+  omx_clap_set_bypass(&g.st, 1);
+  omx_clap_arm(&g.st);
+  dry_block(in, 2, 0, 64);
+  memcpy(l, in[0], sizeof l), memcpy(r, in[1], sizeof r);
+  run(&g, l, r, 64);
+  CHECK(bytes_equal(l, in[0], 64) && bytes_equal(r, in[1], 64), "dry mono: a caller's stereo lane keeps its two legs bypassed, bit for bit");
+  in_rt = 1;
+  omx_clap_run_io(&g.st, ins, outs, 64);
+  in_rt = 0;
+  CHECK(dry_is_mean(out, 2, 0, 0, 64), "dry mono: run_io's one leg is the mean of the two inputs (%g)", (double)out[1]);
+}
+
 int main(void) {
   for (size_t ri = 0; ri < sizeof RATES / sizeof RATES[0]; ri++) {
     g_rate = RATES[ri];
@@ -2494,11 +2754,14 @@ int main(void) {
     t_mpe_two_zones();
     t_note_priority();
     t_stale_events();
+    t_releases_wait();
     t_sysex_pool_resets();
     t_notes_out();
     t_aux_bind_wide();
     t_run_ports_wide();
     t_input_written();
+    for (int slack = -1; slack <= 1; slack++) t_dry_mono(2, slack), t_dry_mono(4, slack); /* no delay; a delay ring with no room for a block; one with */
+    t_dry_mono_lane();
     t_aux_out_dry();
     CHECK(rt_allocs == 0, "no allocation inside omx_clap_run at %.0f (%d)", (double)g_rate, rt_allocs);
     t_alloc_witness();

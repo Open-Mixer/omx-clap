@@ -96,6 +96,14 @@ probe_get() {
 }
 near() { awk -v a="$1" -v b="$2" -v t="$3" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= t) }'; }
 settle() { sleep 0.3; }
+now_ms() { echo $(($(date +%s%N) / 1000000)); }
+# moved <beats> <bpm> <shortest ms> <longest ms> <beats of tolerance>: 0 when that many beats are what <bpm> plays in a
+# time between the two. The time is measured, never taken from the sleep: on a loaded machine a sleep of a second lasts
+# longer, and the song rightly moves further
+moved() {
+    awk -v b="$1" -v bpm="$2" -v lo="$3" -v hi="$4" -v t="$5" \
+        'BEGIN { exit !(lo >= 0 && hi >= lo && b >= lo * bpm / 60000 - t && b <= hi * bpm / 60000 + t) }'
+}
 
 # --- the host's own transport ---
 host_up "$port"
@@ -113,13 +121,13 @@ settle
 step $? "transport 1 4 120: the probe reads 120 bpm, playing, 4 beats a bar"
 # beats and seconds are read at one instant: parameter 8 is their difference as ONE process() saw it, so a pair of reads
 # a cycle or two apart (a loaded desk) cannot make the timelines look out of step. Parameter 5 alone gives the beats moved.
-b1=$(probe_get 5); g1=$(probe_get 8)
+t0=$(now_ms); b1=$(probe_get 5); t1=$(now_ms); g1=$(probe_get 8)
 sleep 1
-b2=$(probe_get 5); g2=$(probe_get 8)
+t2=$(now_ms); b2=$(probe_get 5); t3=$(now_ms); g2=$(probe_get 8)
 db=$(awk -v a="$b1" -v b="$b2" 'BEGIN { printf "%.4f", b - a }'); dg=$(awk -v a="$g1" -v b="$g2" 'BEGIN { printf "%.4f", b - a }')
 # -1 is the probe's "no tempo or no timeline" reading: a constant, so it must not pass as zero drift.
-[ "$g1" != "-1.0000" ] && [ "$g2" != "-1.0000" ] && near "$db" 2 0.25 && near "$dg" 0 0.0005
-step $? "a second of playing moves it 2 beats at 120 bpm, beats and seconds in step ($db beats, drift $g1 then $g2)"
+[ "$g1" != "-1.0000" ] && [ "$g2" != "-1.0000" ] && moved "$db" 120 $((t2 - t1)) $((t3 - t0)) 0.25 && near "$dg" 0 0.0005
+step $? "playing moves it 2 beats a second at 120 bpm, beats and seconds in step ($db beats in $((t2 - t1)) to $((t3 - t0)) ms, drift $g1 then $g2)"
 expect "transport 0 4 120" "resp 0"
 settle
 b3=$(probe_get 5)
@@ -130,10 +138,11 @@ step $? "transport 0: stopped, the position holds ($b3, $b4)"
 expect "set_bpb 3" "resp 0"
 settle
 [ "$(probe_get 3)" = "3.0000" ] && [ "$(probe_get 5)" = "$b4" ]; step $? "set_bpb 3: 3/4, the position kept"
-expect "transport 1 3 60" "resp 0"
+t0=$(now_ms); expect "transport 1 3 60" "resp 0"; t1=$(now_ms)
 sleep 1
-b5=$(probe_get 5)
-near "$(awk -v a="$b4" -v b="$b5" 'BEGIN { print b - a }')" 1 0.3; step $? "played again at 60 bpm: it goes on from $b4, a beat a second ($b5)"
+t2=$(now_ms); b5=$(probe_get 5); t3=$(now_ms)
+moved "$(awk -v a="$b4" -v b="$b5" 'BEGIN { printf "%.4f", b - a }')" 60 $((t2 - t1)) $((t3 - t0)) 0.3
+step $? "played again at 60 bpm: it goes on from $b4, a beat a second ($b5 after $((t2 - t1)) to $((t3 - t0)) ms)"
 expect "set_bpm 300" "resp -207"
 expect "set_bpm 10" "resp -207"
 expect "set_bpb 0" "resp -207"

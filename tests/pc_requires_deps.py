@@ -28,6 +28,7 @@ PROVIDERS = {
     "clap": ("clap-headers", "clap-devel"),
     "omx-dsp": ("libomxdsp-dev", "omx-dsp-devel"),
     "omx-contract": ("libomx-contract-dev", "omx-contract-devel"),
+    "plugin-hostd-protocol": ("libplugin-hostd-protocol-dev", "plugin-hostd-protocol-devel"),
     "libcrypto": ("libssl-dev", "pkgconfig(libcrypto)"),
     "omx-clap": ("libomx-clap-dev", "omx-clap-devel"),
 }

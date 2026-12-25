@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# The URN twin's preset: its two patch parameters by their URIs, as a plugin's own presets carry them.
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix pset:  <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix state: <http://lv2plug.in/ns/ext/state#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:openmixer:test:patch-fixture-preset:dark>
+    a pset:Preset ;
+    lv2:appliesTo <urn:openmixer:test:patch-fixture#urn> ;
+    rdfs:label "dark" ;
+    state:state [
+        <urn:zz-omx.patch-fixture:Cutoff> "0.25"^^xsd:float ;
+        <urn:zz-omx.patch-fixture:Voices> "6"^^xsd:int
+    ] .

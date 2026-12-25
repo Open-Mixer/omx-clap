@@ -8,17 +8,16 @@ meters extension (`include/clap/ext/draft/meters.h`, proposed to the CLAP SDK in
 only the vendor one. A plugin that wanted every host to draw its meters had to serve both and publish each number
 twice.
 
-## Decision
+## The extension the host reads
 
-`clap.meters/1` stays. `org.openmixer.meters/1` is removed: the host no longer asks for it, and `omx-clap/ext.h` no
-longer declares it. It is not kept as an alias, read second or under another name: a plugin that offers only the
-vendor extension has no meters here.
+The host reads `clap.meters/1`. It does not ask for `org.openmixer.meters/1`, and `omx-clap/ext.h` does not declare
+it, as an alias or under another name: a plugin that offers only the vendor extension has no meters here.
 
 Why `clap.meters/1`:
 
-- It carries everything the vendor extension did: a stable id per meter, a name, a kind (a gain reduction in dB
+- It carries everything the vendor extension does: a stable id per meter, a name, a kind (a gain reduction in dB
   with CLAP's sign, a level in dBFS), a channel count, and a read that is safe from any thread.
-- It carries what the vendor extension lacked: a display range, a flag promising that every channel of one read
+- It carries what the vendor extension lacks: a display range, a flag promising that every channel of one read
   comes from the same block, an `other` kind, and a host callback for a meter list that changes.
 - Any CLAP host can read it. The rule `omx-clap/ext.h` already states holds for meters too: what CLAP covers is
   read through CLAP. A vendor extension is for what CLAP has no word for, and CLAP has one for meters.
