@@ -43,6 +43,7 @@
 #include <assert.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -57,6 +58,15 @@
 #include <lv2/parameters/parameters.h>
 #include <lv2/state/state.h>
 #include <lv2/worker/worker.h>
+
+// a log line may come from the audio thread: its checks belong to the debug builds, as in lv2_instance.c
+#if defined(DEBUG) || defined(NDEBUG)
+#include <omx-contract/check.h>
+#else
+#define NDEBUG
+#include <omx-contract/check.h>
+#undef NDEBUG
+#endif
 
 #include "lv2_core_internal.h"
 #include "lv2_rtmempool.h"
@@ -698,27 +708,40 @@ static int log_fixed(char *out, double x, int prec, int alt)
     return len;
 }
 
-/* x > 0 as m * 10^e with 1 <= m < 10 */
+/** x as m * 10^e.
+ * PRE: x is above 0 and finite.
+ * POST: the m answered is from 1 to 10, to a rounding of the power. */
 static double log_normal(double x, int *e)
 {
-    double p = 1.0;
+    double p = 1.0, m;
 
+    OMXC_RT_PRE(x > 0.0 && x <= DBL_MAX);
     *e = 0;
-    if (x >= 1.0)
+    if (x < DBL_MIN)    // a power of ten that brings a denormal to 1 is none a double holds: half the way first
+    {
+        m = log_normal(x * 1e200, e);
+        *e -= 200;
+    }
+    else if (x >= 1.0)
     {
         while (x / p >= 10.0)
         {
             p *= 10.0;
             ++*e;
         }
-        return x / p;
+        m = x / p;
     }
-    while (x * p < 1.0)
+    else
     {
-        p *= 10.0;
-        --*e;
+        while (x * p < 1.0)
+        {
+            p *= 10.0;
+            --*e;
+        }
+        m = x * p;
     }
-    return x * p;
+    OMXC_RT_POST(m > 0.999999 && m < 10.000001);
+    return m;
 }
 
 /* x >= 0 as e: the mantissa with prec decimals and the exponent, at least two digits */
@@ -766,6 +789,33 @@ static int log_trim(char *s, int len)
     return k + (len - end);
 }
 
+/** the e form of a number below 1, in place, as g prints it down to 1e-4: 1.234e-03 is 0.001234. The digits are the
+ * mantissa's: up to 20 decimals, more than log_fixed has.
+ * PRE: s holds the e form with a mantissa of `digits` digits, 1 to 18, and room for places + digits + 2 characters; the
+ *      exponent is -places, places from 1 to 4.
+ * POST: the length answered, places + digits + 1. */
+static int log_small(char *s, int digits, int places)
+{
+    char d[18];
+    int i, len = 0;
+
+    OMXC_RT_PRE(digits >= 1 && digits <= (int)sizeof(d) && places >= 1 && places <= 4);
+    d[0] = s[0];
+    for (i = 1; i < digits; i++)
+        d[i] = s[i + 1];
+    s[len++] = '0';
+    s[len++] = '.';
+    for (i = 1; i < places; i++)
+        s[len++] = '0';
+    for (i = 0; i < digits; i++)
+        s[len++] = d[i];
+    OMXC_RT_POST(len == places + digits + 1);
+    return len;
+}
+
+/** one number in the form its conversion letter asks for, put out with its sign and width.
+ * PRE: conv is one of f, e, g, a in either case.
+ * POST: none. */
 static void log_float(struct log_out *o, double v, char conv, int prec, int width, int left, int zero_pad, int plus,
                       int space, int alt)
 {
@@ -774,6 +824,7 @@ static void log_float(struct log_out *o, double v, char conv, int prec, int widt
     int npre = 0, len = 0, extra = 0;
     double x = __builtin_signbit(v) ? -v : v;
 
+    OMXC_RT_PRE(strchr("fFeEgGaA", conv) != NULL);
     if (__builtin_signbit(v))
         pre[npre++] = '-';
     else if (plus)
@@ -814,11 +865,11 @@ static void log_float(struct log_out *o, double v, char conv, int prec, int widt
         int e;
 
         extra = 0;   // g counts significant digits: no zeros are added past them
-        log_exp(body, x, p - 1, alt, upper, &e);
-        if (e < p && e >= -4)
+        len = log_exp(body, x, p - 1, alt, upper, &e);
+        if (e < p && e >= 0)
             len = log_fixed(body, x, p - 1 - e, alt);
-        else
-            len = log_exp(body, x, p - 1, alt, upper, &e);
+        else if (e < 0 && e >= -4)
+            len = log_small(body, p, -e);
         if (!alt)
             len = log_trim(body, len);
         break;

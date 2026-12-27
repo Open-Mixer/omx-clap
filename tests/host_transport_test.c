@@ -33,6 +33,9 @@
  *     90 bpm is beat 7.5); with none, the beats are the seconds at the host's tempo; with no tempo either, only the
  *     seconds and the play state.
  *  6. PUBLISH: an intent published reads back whole, field for field.
+ *  7. HOURS: a transport left playing for 30 hours, the anchor moved on when host_transport_carry_wait_ms says so, is
+ *     on its beat at every quarter of an hour; the move changes the position of no frame around it; a stopped one waits
+ *     for nothing.
  */
 #include <stdio.h>
 
@@ -146,6 +149,53 @@ static void at_rate(int rate_hz)
     }
 }
 
+/* 7. 30 hours of 120 bpm at `rate_hz`, the anchor moved on as the control loop does it */
+static void for_hours(int rate_hz)
+{
+    const double rate = (double)rate_hz;
+    const struct host_transport_intent none = { 0, 0, 0.0, HOST_TRANSPORT_BPB_DEFAULT, 0, 0.0, 0.0 };
+    struct host_transport_intent t = host_transport_change(&none, 0xfffff000u, rate, 1, 120.0, 4.0), before;
+    const uint64_t quarter = (uint64_t)rate_hz * 900u;
+    double beats, seconds, worst = 0.0, jump = 0.0, had, has;
+    uint64_t due = 0;
+    int moved = 0, late = 0;
+
+    for (uint32_t q = 1; q <= 120u; q++)
+    {
+        const uint64_t frame = q * quarter;
+
+        // the loop's own waits between the two looks
+        while ((due += (uint64_t)((double)host_transport_carry_wait_ms(&t, (uint32_t)(0xfffff000u + due), rate) * rate / 1000.0)) <= frame)
+        {
+            const uint32_t now = (uint32_t)(0xfffff000u + due);
+
+            before = t;
+            if (!host_transport_carry(&t, now, rate))
+            {
+                late++;
+                break;
+            }
+            moved++;
+            for (int32_t off = -8192; off <= 8192; off += 4096)
+            {
+                host_transport_at(&before, now + (uint32_t)off, rate, &had, &seconds);
+                host_transport_at(&t, now + (uint32_t)off, rate, &has, &seconds);
+                jump = fmax(jump, fabs(has - had));
+            }
+        }
+        if (due > frame)
+            due = frame;
+        host_transport_at(&t, (uint32_t)(0xfffff000u + frame), rate, &beats, &seconds);
+        worst = fmax(worst, fabs(beats - 1800.0 * q));
+    }
+    CHECK(worst < 1e-6, "@%d: 30 hours at 120 bpm: every quarter of an hour is on its beat (off by %.9g at most)", rate_hz, worst);
+    CHECK(moved > 0 && late == 0 && jump < 1e-6, "@%d: %d moves of the anchor, each due when the wait says, none heard (%.9g beats)", rate_hz,
+          moved, jump);
+    t = host_transport_change(&t, 0u, rate, 0, 0.0, 0.0);
+    CHECK(host_transport_carry_wait_ms(&t, 0x50000000u, rate) == -1 && !host_transport_carry(&t, 0x50000000u, rate),
+          "@%d: a stopped transport waits for nothing", rate_hz);
+}
+
 int main(void)
 {
     static const int rates[] = OMX_ORACLE_FULL_RATES_INIT;
@@ -154,7 +204,10 @@ int main(void)
     size_t i;
 
     for (i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
+    {
         at_rate(rates[i]);
+        for_hours(rates[i]);
+    }
 
     // 6. publish and read back
     memset(&p, 0, sizeof p);

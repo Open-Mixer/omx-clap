@@ -25,13 +25,17 @@
  * fake_synth.clap, the LV2 fixtures and fake_panel.clap. */
 
 #include <limits.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+#include "crash_plugin.h"
 
 #define BUFFER_SIZE     (1024 * 1024)
 
@@ -457,6 +461,63 @@ static void fields_checks(const char *scan, const char *fake, const char *crash,
     CHECK(status == 1 && out[0] == '\0', "a URI no bundle holds is refused (%i)", status);
 }
 
+/* the scanner `scan` with `flag` `target` is killed while the plugin's code runs in its child: the child is gone too. The
+ * child falls to this process when its parent dies, and its end is read here: a kill, not the end the plugin comes to. */
+static void killed_scanner_check(const char *scan, const char *flag, const char *target)
+{
+    char word[sizeof(DEAF_WORD)] = "";
+    int fds[2], status = 0;
+    size_t n = 0;
+    ssize_t got;
+    pid_t pid;
+
+    if (pipe(fds) != 0 || prctl(PR_SET_CHILD_SUBREAPER, 1) != 0 || (pid = fork()) < 0)
+    {
+        CHECK(0, "no process for the scanner");
+        return;
+    }
+    if (pid == 0)
+    {
+        dup2(fds[1], STDERR_FILENO);
+        close(fds[0]);
+        close(fds[1]);
+        setenv("OMX_CRASH_MODE", "deaf", 1);
+        execl(scan, scan, flag, target, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    while (n < sizeof(word) - 1 && (got = read(fds[0], word + n, sizeof(word) - 1 - n)) > 0)
+        n += (size_t)got;
+    CHECK(strcmp(word, DEAF_WORD) == 0, "%s: the plugin's code runs in the scanner's child (\"%s\")", flag, word);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    pid = waitpid(-1, &status, 0);
+    CHECK(pid > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL,
+          "%s: the scanner is killed and its child with it, not left to the plugin (status %#x)", flag, (unsigned)status);
+    prctl(PR_SET_CHILD_SUBREAPER, 0);
+    close(fds[0]);
+}
+
+/* a plugin that does not end, takes no alarm or leaves a process behind: the scanner's own time holds */
+static void child_checks(const char *scan, const char *crash, char *out)
+{
+    char target[PATH_MAX + 8];
+    time_t before;
+    int status;
+
+    killed_scanner_check(scan, "--json", crash);
+    snprintf(target, sizeof(target), "clap:%s#x", crash);
+    killed_scanner_check(scan, "--fields", target);
+    status = run(out, "OMX_CRASH_MODE=deaf OMX_CLAP_SCAN_FIELDS_TIMEOUT=1 %s --fields clap:%s#x 2>" ERR_FILE, scan, crash);
+    CHECK(status == 1 && has(err_text(), ": timed out after 1 s"), "a plugin that takes no SIGALRM is ended in time all the same (%i)", status);
+    before = time(NULL);
+    status = run(out, "OMX_CRASH_MODE=helper %s --json %s 2>" ERR_FILE, scan, crash);
+    CHECK(time(NULL) - before < HOLD_S / 2, "--json does not wait for a process the plugin left behind (%i, %li s)", status, (long)(time(NULL) - before));
+    before = time(NULL);
+    status = run(out, "OMX_CRASH_MODE=helper %s --fields clap:%s#x 2>" ERR_FILE, scan, crash);
+    CHECK(status == 1 && time(NULL) - before < HOLD_S / 2, "--fields does not either (%i, %li s)", status, (long)(time(NULL) - before));
+}
+
 /* the panel description fake_panel.clap's panel plugin publishes (org.openmixer.panel-description/1), as --json and
  * --fields print it, value by value; its panel-none plugin and every plugin of fake.clap serve none; its panel-hostile
  * plugin counts two tables past OMX_CLAP_PANEL_DESCRIPTION_MAX_ENTRIES (4096), which the scan refuses */
@@ -666,6 +727,7 @@ int main(int argc, char **argv)
     if (argc > 5)
         synth_checks(scan, argv[5], out);
     fields_checks(scan, argv[2], argv[3], argv[5], argc > 6 ? argv[6] : "-", out);
+    child_checks(scan, argv[3], out);
     if (argc > 7)
     {
         panel_checks(scan, argv[2], argv[7], out);

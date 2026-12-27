@@ -19,10 +19,14 @@
 # a quoted string (a printf), the arguments of echo or printf, a step or job whose `if:` is false or `${{ false }}` are
 # not runs.
 #
+# A step runs its tests or it is red. The tests that need a private namespace open it themselves and fail where it is
+# refused; a step that tries `unshare` first and goes on without the test is green with nothing tested, and is found.
+#
 #   ci_runs_test_list.py <tree>       0 when every in-scope target runs in CI, 1 naming each that does not
 #   ci_runs_test_list.py --self-test  a target left out of a scratch workflow, and one only a name, comment, echo, printf
-#                                     or disabled step or job spells, are found; a desk-only target with no row, no
-#                                     reason, or a CI piece no step runs is found
+#                                     or disabled step or job spells, are found; so is a step that asks for a
+#                                     namespace itself; a desk-only target with no row, no reason, or a CI piece no step
+#                                     runs is found
 import glob
 import os
 import re
@@ -244,10 +248,17 @@ def wanted(rule_map, root="."):
     return sorted(t for t in own | set(rule_map.get("test", ())) if "/" not in t and t not in desk)
 
 
+def asks_first(text):
+    """The run commands that try `unshare` themselves: the step can then leave its test out and end green."""
+    return ["a CI step asks for a namespace itself and can end green without its test, which opens its own: %s" % line.strip()
+            for step in run_lines(text) for line in commands(step) if re.search(r"(^|[\s;&|(!])unshare\s", line.split("#")[0])]
+
+
 def check(rule_map, workflow_text, root=".", rows=None):
     want = wanted(rule_map, root)
     ran = reached(rule_map, expand_groups(root, named_in_workflow(workflow_text)))
-    return ["%s is a test target and runs in no CI step" % t for t in want if t not in ran] + check_desk(rule_map, ran, root, rows)
+    return (["%s is a test target and runs in no CI step" % t for t in want if t not in ran] + asks_first(workflow_text)
+            + check_desk(rule_map, ran, root, rows))
 
 
 def workflow_text(root):
@@ -323,15 +334,21 @@ def self_test(root):
         + others.replace("      - run:", "      - name: others\n        run:") +
         "      - name: The namespace checks of make test\n"
         "        run: |\n"
-        "          if unshare true; then\n"
-        "            make $(make -s print-test-ns)\n"
-        "          fi\n"
+        "          # the test opens its own unshare\n"
+        "          make $(make -s print-test-ns)\n"
     )
     if check(rule_map, steps, root):
         print("FAIL a workflow with the three group run lines was refused")
         failed = 1
     else:
         print("ok   a workflow with the three group run lines is met")
+    ns = "          make $(make -s print-test-ns)\n"
+    asks = steps.replace(ns, "          if unshare --user true; then\n  %s          else\n            echo skipped\n          fi\n" % ns)
+    if any("asks for a namespace itself" in line for line in check(rule_map, asks, root)):
+        print("ok   a step that tries unshare and can leave its test out is found")
+    else:
+        print("FAIL a step that tries unshare and can leave its test out is accepted")
+        failed = 1
     no_runs = "".join(ln + "\n" for ln in steps.splitlines() if ln.lstrip().startswith(("steps:", "- name:")))
     if check(rule_map, no_runs, root):
         print("ok   the group run lines deleted, the step names left, is found")

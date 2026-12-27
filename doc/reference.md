@@ -358,13 +358,13 @@ arrived on, in the dialect the note port prefers:
 The message types each dialect passes, as `include/omx-clap/stage.h` documents them
 (`tests/dialect_doc_check.sh` fails when the two lists differ):
 
-Passes, CLAP only: note on, note off, all sound off, all notes off, pitch bend, channel pressure, poly pressure.
+Passes, CLAP only: note on, note off, all sound off, all notes off, reset all controllers, pitch bend, channel pressure, poly pressure.
 Counts, CLAP only: other controller, program change, sysex.
 Passes, CLAP and MIDI: note on, note off, every other channel message, sysex.
 Passes, MIDI: every channel message, sysex.
 Passes, MIDI MPE: every channel message, sysex only when the port also declares MIDI.
 Passes, MIDI 2.0: every channel message as MIDI 2.0, sysex only when the port also declares MIDI.
-Passes, CLAP and MIDI 2.0: note on, note off, all sound off, all notes off, pitch bend, channel pressure, poly pressure, other controller and program change as MIDI 2.0.
+Passes, CLAP and MIDI 2.0: note on, note off, all sound off, all notes off, reset all controllers, pitch bend, channel pressure, poly pressure, other controller and program change as MIDI 2.0.
 Counts, CLAP and MIDI 2.0: sysex.
 
 Note ids. Every CLAP note on takes a fresh id from a pool of 256 per
@@ -410,14 +410,19 @@ held on a channel that leaves a zone keep their ids and sound until their note
 off; the channel's expressions are no longer per note.
 
 In a zone, a member channel's pitch bend, channel pressure and controller 74
-become `CLAP_NOTE_EXPRESSION_TUNING`, `_PRESSURE` and `_BRIGHTNESS` for the
-newest note held on that channel, with its id, channel and key. A master
-channel's reach the notes held on the member channels of its own zone only,
-one expression per held note with that note's id, channel and key; the other
-zone's notes are not touched. The master's last bend, pressure and
-controller 74 are kept per zone, and a note that starts in the zone later
-begins with them (as expressions at its note on) until the zone's
-configuration message clears them. The bend range of each zone is 48
+become `CLAP_NOTE_EXPRESSION_TUNING`, `_PRESSURE` and `_BRIGHTNESS` for each
+note held on that channel, with its id, channel and key; a released note no
+longer hears its channel. A master channel's reach the notes held on the
+member channels of its own zone only, one expression per held note with that
+note's id, channel and key; the other zone's notes are not touched. The
+tuning is always the sum of the member's bend and the master's; the pressure
+and controller 74 are those that came last. A channel's last values are kept
+also while no note is held on it, the master's per zone, and a note that
+starts later begins with them (as expressions at its note on): with its own
+channel's pressure and controller 74, or the master's where its channel sent
+none. The zone's configuration message clears them all. Reset all controllers
+(121) returns the bend and the pressure of its channel to 0, on a master
+those of the whole zone. The bend range of each zone is 48
 semitones on the members and 2 on the master, MPE's defaults, until RPN 0 on
 that zone's master or one of its members sets another; the zone's own
 configuration message returns them to the defaults, and the other zone's stay.

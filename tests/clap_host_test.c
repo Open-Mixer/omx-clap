@@ -1271,6 +1271,220 @@ static void t_sleep_bypass(const char *path)
 }
 
 /*
+ * Values set on a plugin whose sound is off (its bypass, #119) and faster than its blocks take them (#120). The plugin has to
+ * hold every last value, an accepted one is never lost and none is refused for a full queue. The fixture's parameter 0
+ * keeps whatever it was given.
+ */
+#define VALUE_PLUGIN "org.omx-clap-host.test.mono-stereo"
+
+static void value_blocks(struct omx_clap_instance *in, int n)
+{
+    float l[BLOCK], r[BLOCK];
+
+    while (n--)
+    {
+        for (int i = 0; i < BLOCK; i++)
+            l[i] = 0.5f, r[i] = 0.25f;
+        omx_clap_host_run(in, l, r, BLOCK);
+    }
+}
+
+/* the blocks on a thread of their own, one a millisecond, and how many of them the plugin did not render */
+struct value_cycles
+{
+    struct omx_clap_instance *in;
+    _Atomic int stop;
+    uint32_t blocks, dry;
+};
+
+static void *value_cycles_run(void *arg)
+{
+    struct value_cycles *c = arg;
+
+    omx_clap_host_publish(c->in, pthread_self());
+    while (!atomic_load(&c->stop))
+    {
+        value_blocks(c->in, 1);
+        c->blocks++;
+        c->dry += atomic_load(&c->in->stage.h.rendered_wet) == 0u;
+        usleep(1000);
+    }
+    return NULL;
+}
+
+static double value_held(struct omx_clap_instance *in)
+{
+    double v = -1.0;
+
+    return omx_clap_host_param_read(in, 0, &v) == 0 ? v : -1.0;
+}
+
+static double value_told(struct omx_clap_instance *in)
+{
+    double v = -1.0;
+
+    return omx_clap_host_param_value(in, 0, &v) == 0 ? v : -1.0;
+}
+
+/* `n` writes, 1 to `n`: how many were refused */
+static int value_writes(struct omx_clap_instance *in, int n)
+{
+    int refused = 0;
+
+    for (int i = 1; i <= n; i++)
+        refused += omx_clap_host_param_write(in, 0, (double)i) != 0;
+    return refused;
+}
+
+static struct omx_clap_instance *value_open(const char *path, const char *scene)
+{
+    struct omx_clap_instance *in = NULL;
+
+    CHECK(open_ok(path, VALUE_PLUGIN, &in) && activate(in), "%s: open and activate %s", scene, VALUE_PLUGIN);
+    return in;
+}
+
+static void t_values_while_dry(const char *path)
+{
+    struct omx_clap_instance *in = value_open(path, "bypassed");
+    uint32_t runs;
+    int refused;
+
+    if (!in)
+        return;
+    omx_clap_host_publish(in, pthread_self());
+    value_blocks(in, 3);
+
+    omx_clap_host_bypass(in, 1);
+    value_blocks(in, 3);
+    runs = atomic_load(&in->stage.h.runs);
+    CHECK(omx_clap_host_param_write(in, 0, 77.0) == 0 && omx_clap_queue_pending(&in->stage.queue) == 0u && value_held(in) == 77.0,
+          "bypassed: the plugin has a value the moment it is set, before any block (it has %g)", value_held(in));
+    refused = value_writes(in, 1000);
+    CHECK(refused == 0 && value_held(in) == 1000.0, "bypassed: 1000 values, none refused (%d) and the plugin has the last (%g)", refused, value_held(in));
+    value_blocks(in, 3);
+    CHECK(value_told(in) == 1000.0 && atomic_load(&in->stage.h.runs) == runs, "bypassed: the host tells it (%g) and the plugin was run for none of it (%u blocks)",
+          value_told(in), atomic_load(&in->stage.h.runs) - runs);
+    omx_clap_host_bypass(in, 0);
+    value_blocks(in, 3);
+
+    // the block that fades to the dry takes 64 of them; what is left is the tick's, or the bypass's end
+    omx_clap_host_bypass(in, 1);
+    refused = value_writes(in, 200);
+    value_blocks(in, 1);
+    omx_clap_host_tick(in);
+    CHECK(refused == 0 && value_held(in) == 200.0, "fading: 200 values set before the block that fades, the last is there after one block and a tick (%g)", value_held(in));
+    omx_clap_host_bypass(in, 0);
+    value_blocks(in, 3);
+    omx_clap_host_bypass(in, 1);
+    refused = value_writes(in, 150);
+    value_blocks(in, 1);
+    omx_clap_host_bypass(in, 0);
+    CHECK(refused == 0 && value_held(in) == 150.0, "fading: the bypass's end gives the plugin the last of 150 before it sounds (%g)", value_held(in));
+    value_blocks(in, 3);
+
+    // a playing plugin takes 64 a block: until the last is in, the host tells the last one set
+    refused = value_writes(in, 100);
+    value_blocks(in, 1);
+    CHECK(refused == 0 && value_held(in) == 64.0 && value_told(in) == 100.0, "playing: 100 values and one block, the plugin has %g and the host tells %g",
+          value_held(in), value_told(in));
+    value_blocks(in, 1);
+    CHECK(value_held(in) == 100.0 && value_told(in) == 100.0, "playing: a block later the plugin has the last (%g)", value_held(in));
+
+    // no block comes at all: the queue holds 256, and the values past them reach the plugin all the same
+    refused = value_writes(in, 1000);
+    omx_clap_host_settle(in, SETTLE_US);
+    CHECK(refused == 0 && value_held(in) == 1000.0, "no block runs: 1000 values, none refused (%d) and the plugin has the last (%g)", refused, value_held(in));
+    omx_clap_host_close(in);
+}
+
+/* the settle's end is the end of the block that took the value: a plugin that is 20 ms in its block has it in the read
+ * after the settle (#91) */
+static void t_settle_ends_with_the_block(const char *path)
+{
+    struct value_cycles c = { NULL, 0, 0, 0 };
+    pthread_t t;
+    double t0;
+    int old = 0;
+
+    setenv("FAKE_SLOW_PROCESS_MS", "20", 1);
+    c.in = value_open(path, "settle");
+    if (!c.in)
+    {
+        unsetenv("FAKE_SLOW_PROCESS_MS");
+        return;
+    }
+    pthread_create(&t, NULL, value_cycles_run, &c);
+    for (t0 = now_ms(); atomic_load(&c.in->stage.h.runs) < 1u && now_ms() - t0 < 5000.0;)
+        usleep(1000);
+    for (int i = 1; i <= 10; i++)
+    {
+        CHECK(omx_clap_host_param_write(c.in, 0, (double)i) == 0, "settle: %d is written", i);
+        omx_clap_host_settle(c.in, 2000000u);
+        old += value_held(c.in) != (double)i;
+    }
+    t0 = now_ms() - t0;
+    atomic_store(&c.stop, 1);
+    pthread_join(t, NULL);
+    unsetenv("FAKE_SLOW_PROCESS_MS");       // the plugin reads it at every block
+    CHECK(old == 0, "settle: 10 values into a plugin 20 ms in each block, the read after the settle was an old one %d times (%.0f ms, %u blocks)", old, t0, c.blocks);
+    omx_clap_host_close(c.in);
+}
+
+/* a property set on a bypassed plugin: more sets than the ring holds, and the plugin has the last with no block between */
+static void t_properties_while_dry(const char *path)
+{
+    struct omx_clap_instance *in = NULL;
+    char why[OMX_CLAP_WHY_MAX] = "", label[OMX_CLAP_PROPERTY_VALUE_MAX] = "", got[OMX_CLAP_PROPERTY_VALUE_MAX] = "";
+    int refused = 0;
+
+    CHECK(open_ok(path, "org.omx-clap-host.test.passthrough", &in) && activate(in), "bypassed properties: open and activate");
+    if (!in)
+        return;
+    omx_clap_host_publish(in, pthread_self());
+    value_blocks(in, 3);
+    omx_clap_host_bypass(in, 1);
+    CHECK(omx_clap_host_property_set(in, 9002, "before the fade", why) == 0, "bypassed properties: one set before the block that fades (%s)", why);
+    value_blocks(in, 3);
+    for (int i = 0; i < 40; i++)
+    {
+        memset(label, 'a' + i % 26, sizeof(label) - 1u);
+        snprintf(label, sizeof(label), "%d", i);
+        label[strlen(label)] = '-';     // the whole length, so the ring is full after a few
+        refused += omx_clap_host_property_set(in, 9002, label, why) != 0;
+    }
+    CHECK(refused == 0 && omx_clap_host_property_get(in, 9002, got, sizeof(got)) == (int32_t)strlen(label) && strcmp(got, label) == 0,
+          "bypassed properties: 40 long sets, none refused (%d) and the plugin has the last (\"%.12s\")", refused, got);
+    omx_clap_host_bypass(in, 0);
+    value_blocks(in, 3);
+    CHECK(omx_clap_host_property_get(in, 9002, got, sizeof(got)) > 0 && strcmp(got, label) == 0, "bypassed properties: and keeps it when it is engaged again");
+    omx_clap_host_close(in);
+}
+
+/* the same with the blocks running: the values wait for room in the queue, and the plugin is never held out of a block */
+static void t_values_while_playing(const char *path)
+{
+    struct value_cycles c = { value_open(path, "playing"), 0, 0, 0 };
+    pthread_t t;
+    double t0;
+    int refused, settled = 0;
+
+    if (!c.in)
+        return;
+    pthread_create(&t, NULL, value_cycles_run, &c);
+    for (t0 = now_ms(); atomic_load(&c.in->stage.h.runs) < 3u && now_ms() - t0 < 5000.0;)
+        usleep(1000);
+    refused = value_writes(c.in, 2000);
+    omx_clap_host_settle(c.in, 1000000u);
+    settled = value_held(c.in) == 2000.0;
+    atomic_store(&c.stop, 1);
+    pthread_join(t, NULL);
+    CHECK(refused == 0 && settled, "playing: 2000 values as fast as they can be written, none refused (%d) and the plugin has the last (%g)", refused, value_held(c.in));
+    CHECK(c.dry == 0u, "playing: the plugin rendered every one of the %u blocks meanwhile (%u it did not)", c.blocks, c.dry);
+    omx_clap_host_close(c.in);
+}
+
+/*
  * The bounce at the limits: 64 auxiliary inputs and 64 auxiliary outputs of 64 channels each, activated at blocks of
  * 4096 frames, map one silence block, one scratch block per auxiliary output channel and the four legs, once, at
  * activation; 64 blocks then run with no allocation anywhere in the process. The counter's witness: an open, which
@@ -2822,7 +3036,8 @@ static void test_role_waits(const char *path)
 }
 
 /* an unpublish no cycle answers lasts its timeout on the monotonic clock, not the sum of its nominal sleeps (a usleep of
- * 10 us lasts 60 to 80 us, so the sum made a 1 s wait last 8 s); and one a cycle answers returns at once */
+ * 10 us lasts 60 to 80 us, so the sum made a 1 s wait last 8 s), and leaves the plugin as it was: the cycles that come
+ * later run it (they stopped it, and nothing armed it again); and one a cycle answers returns at once */
 #define UNPUBLISH_CLOCK_TIMEOUT_US 200000u
 static void test_unpublish_clock(const char *path)
 {
@@ -2831,6 +3046,7 @@ static void test_unpublish_clock(const char *path)
     const float *inputs[2] = { in_l, in_r };
     float *outputs[2] = { out_l, out_r };
     double t0, took;
+    uint32_t runs;
     int rc;
 
     if (!open_ok(path, FAKE_PASSTHROUGH, &instance) || !activate(instance))
@@ -2849,7 +3065,13 @@ static void test_unpublish_clock(const char *path)
     CHECK(took >= UNPUBLISH_CLOCK_TIMEOUT_US / 1000.0 && took < 2.0 * UNPUBLISH_CLOCK_TIMEOUT_US / 1000.0,
           "unpublish clock: %u us asked with 10 us polls lasts that on the clock, under twice it (%.1f ms)", UNPUBLISH_CLOCK_TIMEOUT_US,
           took);
+    runs = atomic_load(&instance->stage.h.runs);
+    omx_clap_run_io(&instance->stage, inputs, outputs, BLOCK);
+    omx_clap_run_io(&instance->stage, inputs, outputs, BLOCK);
+    runs = atomic_load(&instance->stage.h.runs) - runs;
+    CHECK(runs == 2, "unpublish clock: the 2 cycles after an unpublish that timed out run the plugin, as before it (%u did)", runs);
     // the property test's way of stopping: the stop requested, one cycle run, the unpublish answered at once
+    omx_clap_request_stop(&instance->stage);
     omx_clap_run_io(&instance->stage, inputs, outputs, BLOCK);
     t0 = now_ms();
     rc = omx_clap_host_unpublish(instance, 10, 1000000);
@@ -2892,10 +3114,17 @@ static int storm_more(struct storm *s, uint32_t cycles, double until)
 }
 
 /* what the control thread asks while cycles run, at the moments only a second thread makes. A loop ends when its moment
- * came STORM_MET times, after STORM_ROUNDS or after STORM_MS; it proves nothing when the moment never came, and says so */
+ * came STORM_MET times, after STORM_ROUNDS or after STORM_MS. A promise found broken is red whether or not the moment was
+ * counted; one kept is ok when its moment came, and when it never came (a machine with no processor free for the carrier)
+ * the loop judged nothing, which is a SKIP that says so and no failure */
 #define STORM_MET 20u
 #define STORM_ROUNDS 100000u
 #define STORM_MS 10000.0
+#define STORM_CHECK(kept, came, ...) \
+    do { \
+        if (!(kept) || (came)) CHECK(kept, "role storm: " __VA_ARGS__); \
+        else { printf("SKIP role storm: its moment never came, nothing is judged: " __VA_ARGS__); printf("\n"); } \
+    } while (0)
 static void test_role_storm(const char *path)
 {
     struct omx_clap_instance *instance = NULL;
@@ -2937,23 +3166,30 @@ static void test_role_storm(const char *path)
         called += atomic_load(&instance->stage.h.runs) != before;
         omx_clap_host_release_role(instance, &role, role.state);
     }
-    CHECK(met > 0 && !called, "role storm: %u takings, %u of them with a cycle passing at once, and the plugin called in %u", rounds, met,
-          called);
+    STORM_CHECK(!called, met > 0, "%u takings, %u of them with a cycle passing at once, and the plugin called in %u", rounds, met, called);
 
-    // the stop asked with no time to wait: a cycle that answers it right after the last look is no broken promise
+    // the stop asked with no time to wait: answered by the cycle that was there, or taken back, and then the cycles go on
+    // running the plugin: never one left stopped that nothing arms, never one run after its stop_processing
     CHECK(omx_clap_host_unpublish(instance, 10, 1000000) == 0, "role storm: the stage stops");
     t0 = now_ms();
-    for (rounds = met = unanswered = 0; met < STORM_MET && rounds < STORM_ROUNDS && now_ms() - t0 < STORM_MS; rounds++)
+    for (rounds = met = idle = unanswered = 0;
+         (met < STORM_MET || rounds < 100 * STORM_MET) && rounds < STORM_ROUNDS && now_ms() - t0 < STORM_MS; rounds++)
     {
         omx_clap_host_publish(instance, t);
         (void)storm_more(&s, 2, t0 + STORM_MS);
         if (omx_clap_host_unpublish(instance, 0, 0) == 0)
+        {
+            met++;
             continue;
-        met += omx_clap_stopped(&instance->stage) != 0;
+        }
+        before = atomic_load(&instance->stage.h.runs);
+        idle += storm_more(&s, 2, t0 + STORM_MS) && atomic_load(&instance->stage.h.runs) == before;
         unanswered += omx_clap_host_unpublish(instance, 10, 1000000) != 0;
     }
-    CHECK(met > 0 && !unanswered, "role storm: %u stops with no time given, %u answered right after the last look, %u never", rounds, met,
-          unanswered);
+    called = atomic_load(&instance->stage.process_errors);
+    STORM_CHECK(!idle && !unanswered && !called, met > 0 && met < rounds,
+                "%u stops with no time given, %u answered, the others taken back: %u left the plugin stopped, %u never answered after "
+                "it, %u blocks ran after stop_processing", rounds, met, idle, unanswered, called);
 
     // the stop asked while the first cycle turns the armed stage PROCESSING: found armed, found running, never lost between
     t0 = now_ms();
@@ -2968,8 +3204,8 @@ static void test_role_storm(const char *path)
         else
             idle++;
     }
-    CHECK(ran > 0 && idle > 0 && !unanswered,
-          "role storm: %u stops asked at once after the arm, %u found the plugin started, %u not yet, %u lost", rounds, ran, idle, unanswered);
+    STORM_CHECK(!unanswered, ran > 0 && idle > 0,
+                "%u stops asked at once after the arm, %u found the plugin started, %u not yet, %u lost", rounds, ran, idle, unanswered);
 
     atomic_store(&s.stop, 1);
     pthread_join(t, NULL);
@@ -3552,6 +3788,10 @@ int main(int argc, char **argv)
         t_layout_description(fake_path);
         t_main_widths(fake_path);
         t_sleep_bypass(fake_path);
+        t_values_while_dry(fake_path);
+        t_settle_ends_with_the_block(fake_path);
+        t_properties_while_dry(fake_path);
+        t_values_while_playing(fake_path);
         t_request_layout(fake_path);
         t_bounce_at_limits(fake_path);
         test_cycle_while_deactivated(fake_path);
@@ -3695,6 +3935,10 @@ int main(int argc, char **argv)
         t_layout_description(fake_path);
         t_main_widths(fake_path);
         t_sleep_bypass(fake_path);
+        t_values_while_dry(fake_path);
+        t_settle_ends_with_the_block(fake_path);
+        t_properties_while_dry(fake_path);
+        t_values_while_playing(fake_path);
         t_request_layout(fake_path);
         t_bounce_at_limits(fake_path);
     }

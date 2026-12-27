@@ -2,15 +2,15 @@ Breaks the check of fuzz/fuzz_manifest.c:252 (a SPARQL PREFIX is read one byte l
 Caught by the seed input "whole" of fuzz_manifest.
 
 diff --git a/src/lv2_locate.c b/src/lv2_locate.c
-index 5b7ac67..66f8cc2 100644
+index 212ad2ff..27a56b54 100644
 --- a/src/lv2_locate.c
 +++ b/src/lv2_locate.c
-@@ -130,7 +130,7 @@ int lv2_locate_manifest_readings(const char *text, const char *uri, size_t *read
-         if (*at == '@' && strncmp(at + 1, "prefix", 6) == 0)
-             p = at + 7;
-         else if (strncasecmp(at, "PREFIX", 6) == 0 && (at == text || isspace((unsigned char)at[-1])))
--            p = at + 6;
-+            p = at + 7;
+@@ -169,7 +169,7 @@ static int next_declaration(const char *text, const char **at, struct declaratio
+         if (*s == '@' && strncmp(s + 1, "prefix", 6) == 0)
+             p = s + 7;
+         else if (strncasecmp(s, "PREFIX", 6) == 0 && (s == text || isspace((unsigned char)s[-1])))
+-            p = s + 6;
++            p = s + 7;
          else
              continue;
          if (!isspace((unsigned char)*p))

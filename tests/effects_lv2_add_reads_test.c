@@ -23,7 +23,9 @@
  * bundle with every plugin's name and class, which reads all of them, a third of the time one Calf plugin takes to load
  * on a Pi. The files are counted as the kernel sees them opened (inotify), never the time.
  *
- * The bundle is made here: the LV2 fixture's plugin, with its own binary, among others that have a file each.
+ * The bundle is made here: the LV2 fixture's plugin, with its own binary, among others that have a file each. On the same
+ * path lie bundles the add has nothing to do with and bundles of presets for the plugin: an add asks every manifest of the
+ * path whether it names the plugin, and the add after it reads none of them again (src/lv2_locate.h).
  *
  *   effects_lv2_add_reads_test <build/lv2 directory> <a directory to write in>
  */
@@ -31,12 +33,44 @@
 #include "../src/effects.c"
 #include "lv2_test_util.h"
 #include <sys/inotify.h>
+#include <sys/syscall.h>
 
 #define FIXTURE_URI  "urn:openmixer:test:host-fixture"
 #define OTHERS       40
 #define OTHER_URI    "urn:openmixer:test:other-%02d"
 #define PREFIXES     "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n" \
                      "@prefix doap: <http://usefulinc.com/ns/doap#> .\n"
+
+#define FOREIGN      12
+#define PRESETS      "@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n" \
+                     "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n"
+
+/* the clock a file's age is judged by, an hour late: the files written here have settled */
+int clock_gettime(clockid_t id, struct timespec *t)
+{
+    const long ret = syscall(SYS_clock_gettime, id, t);
+
+    if (ret == 0 && id == CLOCK_REALTIME_COARSE)
+        t->tv_sec += 3600;
+    return (int)ret;
+}
+
+/* the bundle `name` in `work` with `manifest` alone, its directory watched */
+static int put(int watch, const char *work, const char *name, const char *manifest)
+{
+    char path[PATH_MAX + 64];
+    FILE *f;
+    int bad;
+
+    snprintf(path, sizeof(path), "%s/%s", work, name);
+    if (mkdir(path, 0777) != 0 || inotify_add_watch(watch, path, IN_OPEN) < 0)
+        return -1;
+    snprintf(path, sizeof(path), "%s/%s/manifest.ttl", work, name);
+    if (!(f = fopen(path, "w")))
+        return -1;
+    bad = fputs(manifest, f) < 0;
+    return fclose(f) != 0 || bad ? -1 : 0;
+}
 
 /* the bundle at `dir`: the others around the fixture's plugin in the manifest, the first of them an instrument */
 static int write_bundle(const char *dir, const char *fixture)
@@ -95,6 +129,52 @@ static int opened(int watch, const char *prefix)
         }
     }
     return n;
+}
+
+/* the adds of a chain on one path: `watch` sees the manifests of FOREIGN bundles, half of them before the plugin's own in
+ * name order, and of a bundle with a preset of the plugin */
+static void path_read_once(const char *work)
+{
+    static const char preset[] = PRESETS "<urn:openmixer:test:preset-%s> a pset:Preset ; lv2:appliesTo <" FIXTURE_URI "> ; rdfs:label \"%s\" .\n";
+    char name[32], text[1024];
+    const int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    int i, n, bad = 0;
+
+    for (i = 0; i < FOREIGN; i++)
+    {
+        snprintf(name, sizeof(name), "%c-foreign-%02d.lv2", i % 2 ? 'a' : 'z', i);
+        snprintf(text, sizeof(text), PREFIXES "<urn:openmixer:test:foreign-%02d> a lv2:Plugin ; lv2:binary <none.so> .\n", i);
+        bad |= put(watch, work, name, text) != 0;
+    }
+    snprintf(text, sizeof(text), preset, "one", "One");
+    CHECK(watch >= 0 && !bad && put(watch, work, "presets-one.lv2", text) == 0, "%d bundles of others and one of presets are on the path", FOREIGN);
+    opened(watch, "");
+
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[2]) == SUCCESS, "the plugin is added");
+    n = opened(watch, "manifest.ttl");
+    // the preset's bundle is opened once more as it is loaded: that is the plugin's own data
+    CHECK(n >= FOREIGN + 1 && n <= FOREIGN + 2, "the first add opens each manifest of the path once (%d of %d)", n, FOREIGN + 1);
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[3]) == SUCCESS, "the plugin is added a second time");
+    n = opened(watch, "manifest.ttl");
+    CHECK(n == 0, "the second add opens none of them (%d)", n);
+    CHECK(open_lv2("urn:openmixer:test:none", &g_effects[4]) == ERR_HOST_INVALID_URI, "a plugin no bundle holds is refused");
+    n = opened(watch, "manifest.ttl");
+    CHECK(n == 0, "and none is opened for it (%d)", n);
+
+    snprintf(text, sizeof(text), preset, "two", "Two");
+    CHECK(put(watch, work, "presets-two.lv2", text) == 0, "a bundle of presets is installed while the host runs");
+    opened(watch, "");
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[4]) == SUCCESS, "the plugin is added after that");
+    n = opened(watch, "manifest.ttl");
+    CHECK(n >= 1 && n <= 2, "the add opens that bundle's manifest and no other (%d)", n);
+    for (i = 2; i < 5; i++)
+    {
+        if (!g_effects[i].clap)
+            continue;
+        omx_clap_host_close(g_effects[i].clap);
+        omx_clap_lv2_entry_release(g_effects[i].lv2_entry);
+    }
+    close(watch);
 }
 
 /* the descriptor the entry's factory lists for `uri`, or NULL */
@@ -169,6 +249,7 @@ int main(int argc, char **argv)
     omx_clap_host_close(g_effects[0].clap);
     omx_clap_lv2_entry_release(g_effects[0].lv2_entry);
     close(watch);
+    path_read_once(work);
     printf("%s\n", g_failures == 0 ? "effects lv2 add reads test ok" : "effects lv2 add reads test FAILED");
     return g_failures == 0 ? 0 : 1;
 }

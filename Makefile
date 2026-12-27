@@ -170,14 +170,14 @@ INCS = $(CRYPTO_CFLAGS) $(PROTOCOL_CFLAGS) $(PIN_CFLAGS) $(CLAP_CFLAGS) $(JACK_C
 LDFLAGS += -Wl,--no-undefined
 
 # source and object files
-SRC = src/main.c src/effects.c src/lv2_locate.c src/preset_file.c src/window.c src/ump_input.c
+SRC = src/main.c src/effects.c src/lv2_locate.c src/preset_file.c src/window.c src/ump_input.c src/rack_order.c
 OBJ = $(SRC:.c=.o)
 CORE_SRC = src/clap_host.c src/idle_hold.c src/clap_chain.c src/thread_pool.c src/fault_trap.c src/control_wake.c
 CORE_OBJ = $(CORE_SRC:.c=.o) src/abi_guard.o
 
 # the scanner shares the plugin loading with the host through the core, and the LV2 adapter's world for --fields lv2:,
 # and needs neither jack nor the protocol library
-SCAN_SRC = src/scan.c src/scan_fields.c src/scan_panel.c src/scan_layout.c src/lv2_locate.c
+SCAN_SRC = src/scan.c src/scan_child.c src/scan_fields.c src/scan_panel.c src/scan_layout.c src/lv2_locate.c
 SCAN_OBJ = $(SCAN_SRC:.c=.o)
 # the scanner reads the scan domain's words at start-up through libomx-contract-domain (omx-contract's C loader, docs/consumer-move.md)
 DOMAIN_CFLAGS = $(shell $(PKG_CONFIG) --cflags omx-contract-domain)
@@ -629,7 +629,7 @@ docs-site: docs
 	cp docs/*.md $(DOCS_OUT)/docs/
 
 clean:
-	@rm -rf src/*.o src/*.d tests/*.d lv2/*/*.o lv2/*/*.d $(LV2_LIB) tests/clap_state_busy_test tests/jack_identity_align_test lv2/tests/lv2_run_test lv2/tests/lv2_host_test lv2/tests/lv2_patch_test lv2/tests/lv2_features_test lv2/tests/lv2_clap_test lv2/tests/lv2_param_order_test lv2/tests/lv2_fault_trap_test lv2/tests/lv2_cost lv2/tests/lv2_link_test $(PROG) $(SCAN_PROG) $(CORE_SO)* build tests/clap_host_test tests/core_link_test tests/clap_scan_test tests/clap_stage_test tests/clap_core_test tests/clap_untrusted_test tests/instance_footprint_test tests/instance_footprint_sabotage tests/instance_footprint_sabotage.log tests/clap_untrusted_asan tests/clap_scan_asan tests/msgring_test tests/transport_seqlock_test tests/transport_seqlock_tsan tests/cycle_gate_tsan tests/active_race_tsan tests/host_transport_test tests/quiet_death_test tests/xrun_report_test tests/live_list_test tests/state_root_test tests/jack_xrun_shim.so tests/jack_thread_init_shim.so tests/fault-*.clap tests/fake.clap tests/fake_synth.clap tests/fake_compressor.clap tests/fake_gui.clap tests/fake_panel.clap tests/fake_curve.clap tests/crash.clap tests/jack_latency_probe tests/jack_synth_probe tests/jack_mpe_probe tests/jack_notes_out_probe tests/jack_transport_ctl tests/fake_transport.clap tests/jack_meter_source tests/jack_identity tests/jack_parity tests/clap_layout_pin tests/clap_raw_test tests/lv2_locate_test tests/param_contract_test tests/panel_abi_test tests/scan_panel_words_test tests/fake_mover.clap tests/clap_unoffered_test tests/preset_file_test tools/preset-census tests/resource_hints_test tests/thread_pool_test tests/thread_pool_tsan tests/thread_pool_bench tests/chain_bench tests/fake_tool.clap tests/fake_pool.clap tests/fake_pool_tsan.clap tests/open_timed_tsan tests/effects_meter_test tests/window_test tests/lv2_restart_race_tsan tests/jack_ump_probe tests/ump_seq_send tests/ump_input_test tests/fake_event_log.clap
+	@rm -rf src/*.o src/*.d tests/*.d lv2/*/*.o lv2/*/*.d $(LV2_LIB) tests/clap_state_busy_test tests/jack_identity_align_test lv2/tests/lv2_run_test lv2/tests/lv2_host_test lv2/tests/lv2_patch_test lv2/tests/lv2_features_test lv2/tests/lv2_clap_test lv2/tests/lv2_param_order_test lv2/tests/lv2_fault_trap_test lv2/tests/lv2_cost lv2/tests/lv2_link_test $(PROG) $(SCAN_PROG) $(CORE_SO)* build tests/clap_host_test tests/core_link_test tests/clap_scan_test tests/clap_stage_test tests/clap_core_test tests/clap_untrusted_test tests/instance_footprint_test tests/instance_footprint_sabotage tests/instance_footprint_sabotage.log tests/clap_untrusted_asan tests/clap_scan_asan tests/msgring_test tests/transport_seqlock_test tests/transport_seqlock_tsan tests/cycle_gate_tsan tests/active_race_tsan tests/bypass_delay_race_tsan tests/host_transport_test tests/quiet_death_test tests/xrun_report_test tests/live_list_test tests/rack_order_test tests/state_root_test tests/jack_xrun_shim.so tests/jack_thread_init_shim.so tests/fault-*.clap tests/fake.clap tests/fake_synth.clap tests/fake_compressor.clap tests/fake_gui.clap tests/fake_panel.clap tests/fake_curve.clap tests/crash.clap tests/jack_latency_probe tests/jack_synth_probe tests/jack_mpe_probe tests/jack_notes_out_probe tests/jack_transport_ctl tests/fake_transport.clap tests/jack_meter_source tests/jack_identity tests/jack_parity tests/clap_layout_pin tests/clap_raw_test tests/lv2_locate_test tests/param_contract_test tests/panel_abi_test tests/scan_panel_words_test tests/fake_mover.clap tests/clap_unoffered_test tests/preset_file_test tools/preset-census tests/resource_hints_test tests/thread_pool_test tests/thread_pool_tsan tests/thread_pool_bench tests/chain_bench tests/fake_tool.clap tests/fake_pool.clap tests/fake_pool_tsan.clap tests/open_timed_tsan tests/effects_meter_test tests/window_test tests/lv2_restart_race_tsan tests/jack_ump_probe tests/ump_seq_send tests/ump_input_test tests/fake_event_log.clap
 
 -include $(wildcard src/*.d lv2/*/*.d)
 
@@ -659,6 +659,9 @@ TEST_PLAIN = test-ci-runs-test-list \
     test-ump-input \
     test-effects-meter \
     test-effects-param-symbol \
+    test-effects-file-replace \
+    test-effects-transport \
+    test-effects-transport-sabotage \
     test-effects-preset-find \
     test-effects-lv2-add-reads \
     test-host-words \
@@ -667,6 +670,8 @@ TEST_PLAIN = test-ci-runs-test-list \
     test-meter-rate-source \
     test-live-list \
     test-live-list-sabotage \
+    test-rack-order \
+    test-rack-order-sabotage \
     test-state-root \
     test-state-root-sabotage \
     test-parity-self \
@@ -688,8 +693,10 @@ TEST_PLAIN = test-ci-runs-test-list \
 TEST_MAIN_ONLY = test-layouts-sabotage \
     test-rt-gate-wake-sabotage \
     test-cycle-gate-sabotage \
+    test-bypass-delay-sabotage \
     test-effects-meter-sabotage \
     test-effects-lv2-add-reads-sabotage \
+    test-lv2-locate-sabotage \
     test-effects-preset-find-sabotage \
     test-window-sabotage \
     test-thread-pool-sabotage \
@@ -737,10 +744,10 @@ test-scan-fake: $(SCAN_PROG) tests/clap_scan_test tests/fake.clap tests/crash.cl
 # the scanner's sources and the core compiled directly into the test, bypassing the shared library so the whole walk
 # carries AddressSanitizer's instrumentation: a directory of real .clap files listed, then everything main() built
 # (roots, files, failures, seen) must be off the heap again. Needs libasan; CI runs it, the package builds do not
-tests/clap_scan_asan: src/scan.c src/scan_fields.c src/scan_panel.c src/scan_layout.c src/lv2_locate.c src/layout_pin.h $(CORE_SRC) $(CORE_HEADERS) $(LV2_LIB) src/abi_guard.S $(PROTOCOL_LIB)
+tests/clap_scan_asan: src/scan.c src/scan_child.c src/scan_child.h src/scan_fields.c src/scan_panel.c src/scan_layout.c src/lv2_locate.c src/layout_pin.h $(CORE_SRC) $(CORE_HEADERS) $(LV2_LIB) src/abi_guard.S $(PROTOCOL_LIB)
 	$(CC) -Iinclude -Isrc -Ilv2/core $(LV2_CFLAGS) $(CLAP_CFLAGS) $(DSP_CFLAGS) $(PIN_CFLAGS) $(PROTOCOL_CFLAGS) $(DOMAIN_CFLAGS) -O1 -g -std=gnu99 -D_GNU_SOURCE -pthread -Wall -Wextra -Werror -fno-omit-frame-pointer \
 	    -fsanitize=address,undefined -fno-sanitize-recover=all -DOMX_CLAP_VERSION='"$(VERSION)"' -DOMX_CLAP_VERSION_NUM=$(VERSION_NUM)u \
-	    -o $@ src/scan.c src/scan_fields.c src/scan_panel.c src/scan_layout.c src/lv2_locate.c $(CORE_SRC) $(LV2_LIB) $(CRYPTO_LIBS) src/abi_guard.S $(PROTOCOL_LIBS) $(DOMAIN_LIBS) -ldl -lpthread -lm
+	    -o $@ src/scan.c src/scan_child.c src/scan_fields.c src/scan_panel.c src/scan_layout.c src/lv2_locate.c $(CORE_SRC) $(LV2_LIB) $(CRYPTO_LIBS) src/abi_guard.S $(PROTOCOL_LIBS) $(DOMAIN_LIBS) -ldl -lpthread -lm
 
 test-scan-asan: tests/clap_scan_asan tests/fake.clap tests/crash.clap
 	ASAN_OPTIONS=detect_leaks=1 ./tests/clap_scan_asan $(abspath tests/fake.clap) $(abspath tests/crash.clap) >/dev/null
@@ -966,6 +973,11 @@ tests/active_race_tsan: tests/active_race_test.c $(CORE_SRC) $(CORE_HEADERS)
 	$(CC) -Iinclude -Isrc $(CLAP_CFLAGS) $(DSP_CFLAGS) $(PIN_CFLAGS) -O1 -g -std=gnu99 -D_GNU_SOURCE -pthread -Wall -Wextra -Werror \
 	    -Wno-tsan -fsanitize=thread -DOMX_CLAP_VERSION='"$(VERSION)"' -DOMX_CLAP_VERSION_NUM=$(VERSION_NUM)u -o $@ $< $(CORE_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 
+# the bypass dry delay's ring, replaced by the control thread under a sleeping plugin's skipped cycles and a bypassed one's
+tests/bypass_delay_race_tsan: tests/bypass_delay_race_test.c $(CORE_SRC) $(CORE_HEADERS)
+	$(CC) -Iinclude -Isrc $(CLAP_CFLAGS) $(DSP_CFLAGS) $(PIN_CFLAGS) -O1 -g -std=gnu99 -D_GNU_SOURCE -pthread -Wall -Wextra -Werror \
+	    -Wno-tsan -fsanitize=thread -DOMX_CLAP_VERSION='"$(VERSION)"' -DOMX_CLAP_VERSION_NUM=$(VERSION_NUM)u -o $@ $< $(CORE_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
+
 # the LV2 adapter's own restart bookkeeping (lv2/clap/lv2_clap.c: latency_active, latency_pending,
 # latency_held_frames, restart_requested), written by latency_watch on the cycle that calls process() and read and
 # written by plugin_activate/plugin_deactivate on the control thread that restarts it: the one path test-identity-lv2
@@ -1045,12 +1057,36 @@ test-properties-sabotage: tests/clap_properties_test.c tests/clap_properties_tes
 	    build/props-sab-foldersave/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 	! ./build/props-sab-foldersave/test $(abspath build/lv2) > build/props-sab-foldersave/log 2>&1
 	grep -q '^FAIL portable: the state names the file relative to its folder' build/props-sab-foldersave/log
+	@# a file of a bundle reached through a link is named by the link: the world of links is gone when the state is loaded
+	mkdir -p build/props-sab-linked
+	sed -e '/^static char \*path_whole(/,/^}/ s/!S_ISLNK(st.st_mode)/1/' lv2/core/lv2_instance.c > build/props-sab-linked/lv2_instance.c
+	! cmp -s lv2/core/lv2_instance.c build/props-sab-linked/lv2_instance.c
+	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-linked/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) \
+	    build/props-sab-linked/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
+	! ./build/props-sab-linked/test $(abspath build/lv2) > build/props-sab-linked/log 2>&1
+	grep -q '^FAIL linked: a state saved into a folder names the file by its bundle.s own path' build/props-sab-linked/log
+	grep -q '^FAIL linked: the preset names the file by its bundle.s own path' build/props-sab-linked/log
+	grep -q '^FAIL linked: the state plays at -12.00 dB without the world' build/props-sab-linked/log
 	sed -e 's|state_features(in, in->state_folder), &in->map)|in->state_ptrs, \&in->map)|' lv2/core/lv2_instance.c > build/props-sab-folderload/lv2_instance.c
 	! cmp -s lv2/core/lv2_instance.c build/props-sab-folderload/lv2_instance.c
 	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-folderload/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) \
 	    build/props-sab-folderload/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 	! ./build/props-sab-folderload/test $(abspath build/lv2) > build/props-sab-folderload/log 2>&1
 	grep -q '^FAIL portable: the moved state plays at -12.00 dB' build/props-sab-folderload/log
+	@# a file set just before a save: the block that takes it not waited for, then the worker's answer not waited for
+	mkdir -p build/props-sab-savetaken build/props-sab-saveanswer
+	sed -e 's|over = !atomic_load_explicit(&in->texts\[j\].pending_full, memory_order_acquire);|over = 1;|' lv2/core/lv2_instance.c > build/props-sab-savetaken/lv2_instance.c
+	! cmp -s lv2/core/lv2_instance.c build/props-sab-savetaken/lv2_instance.c
+	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-savetaken/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) \
+	    build/props-sab-savetaken/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
+	! ./build/props-sab-savetaken/test $(abspath build/lv2) > build/props-sab-savetaken/log 2>&1
+	grep -q '^FAIL saved: a file run() takes: a state saved right after a file was set names it' build/props-sab-savetaken/log
+	sed -e 's|ret == 0 && in->worker_running && round < SETTLE_ROUNDS|0 \&\& ret == 0 \&\& in->worker_running \&\& round < SETTLE_ROUNDS|' lv2/core/lv2_instance.c > build/props-sab-saveanswer/lv2_instance.c
+	! cmp -s lv2/core/lv2_instance.c build/props-sab-saveanswer/lv2_instance.c
+	$(PROPS_SAB_CC) -Ilv2/core -o build/props-sab-saveanswer/test $< $(CORE_SRC) $(filter-out lv2/core/lv2_instance.c,$(LV2_CORE_SRC)) \
+	    build/props-sab-saveanswer/lv2_instance.c $(LV2_CLAP_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
+	! ./build/props-sab-saveanswer/test $(abspath build/lv2) > build/props-sab-saveanswer/log 2>&1
+	grep -q '^FAIL saved: a file the worker reads: a state saved right after a file was set names it' build/props-sab-saveanswer/log
 	@# the data roots (spec §6.5, owner 2026-12-10): a save that finds no root stores the sample under it absolute; a
 	@# restore that resolves no token hands the plugin a path that names no file
 	mkdir -p build/props-sab-rootsave build/props-sab-rootload
@@ -1112,9 +1148,10 @@ tests/lv2_restart_race_tsan: tests/lv2_restart_race_test.c $(CORE_SRC) $(CORE_HE
 	    -Wno-tsan -fsanitize=thread -DOMX_CLAP_VERSION='"$(VERSION)"' -DOMX_CLAP_VERSION_NUM=$(VERSION_NUM)u -o $@ $< $(CORE_SRC) $(LV2_CORE_SRC) $(LV2_CLAP_SRC) \
 	    $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 
-test-transport-tsan: tests/transport_seqlock_tsan tests/cycle_gate_tsan tests/active_race_tsan tests/lv2_restart_race_tsan tests/fake.clap build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
+test-transport-tsan: tests/transport_seqlock_tsan tests/cycle_gate_tsan tests/active_race_tsan tests/bypass_delay_race_tsan tests/lv2_restart_race_tsan tests/fake.clap build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
 	TSAN_OPTIONS=halt_on_error=1 ./tests/transport_seqlock_tsan
 	TSAN_OPTIONS=halt_on_error=1 ./tests/active_race_tsan $(abspath tests/fake.clap)
+	TSAN_OPTIONS=halt_on_error=1 ./tests/bypass_delay_race_tsan $(abspath tests/fake.clap)
 	TSAN_OPTIONS=halt_on_error=1 ./tests/cycle_gate_tsan $(abspath tests/fake.clap)
 	TSAN_OPTIONS=halt_on_error=1 ./tests/lv2_restart_race_tsan $(abspath build/lv2)
 
@@ -1148,6 +1185,32 @@ test-cycle-gate-sabotage: tests/cycle_gate_test.c src/cycle_gate.h $(CORE_SRC) $
 	    -o build/cycle-gate-sabotage/test $< $(CORE_SRC) $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm
 	! TSAN_OPTIONS=halt_on_error=1 ./build/cycle-gate-sabotage/test $(abspath tests/fake.clap) > build/cycle-gate-sabotage/log 2>&1
 	grep -q 'ThreadSanitizer: data race' build/cycle-gate-sabotage/log
+
+# the sabotage of the bypass dry delay's race: a sleeping plugin's cycle outside the cycle bracket, and a delay not shut
+# before the role is taken (cycles given time to run between the wait and the change), must each be a data race
+# ThreadSanitizer reports (needs libtsan)
+test-bypass-delay-sabotage: tests/bypass_delay_race_test.c $(CORE_SRC) $(CORE_HEADERS) tests/fake.clap
+	rm -rf build/bypass-delay-sabotage
+	mkdir -p build/bypass-delay-sabotage/bracket/omx-clap build/bypass-delay-sabotage/shut/omx-clap
+	sed -e '/^ *atomic_store(&in->stage.in_cycle, [01]);$$/d' include/omx-clap/host.h > build/bypass-delay-sabotage/bracket/omx-clap/host.h
+	cp src/clap_host.c build/bypass-delay-sabotage/bracket/clap_host.c
+	cp include/omx-clap/host.h build/bypass-delay-sabotage/shut/omx-clap/host.h
+	sed -e '/^    atomic_store(&d->cap, 0u);/d' -e 's|^    old = omx_clap_bypass_delay_set_slack(|    usleep(1000);\n&|' src/clap_host.c > \
+	    build/bypass-delay-sabotage/shut/clap_host.c
+	grep -q '^    usleep(1000);$$' build/bypass-delay-sabotage/shut/clap_host.c
+	! grep -q 'atomic_store(&d->cap' build/bypass-delay-sabotage/shut/clap_host.c
+	! grep -q 'atomic_store(&in->stage.in_cycle' build/bypass-delay-sabotage/bracket/omx-clap/host.h
+	set -e; for arm in bracket shut; do \
+	    $(CC) -Ibuild/bypass-delay-sabotage/$$arm -Iinclude -Isrc $(CLAP_CFLAGS) $(DSP_CFLAGS) $(PIN_CFLAGS) -O1 -g -std=gnu99 -D_GNU_SOURCE \
+	        -pthread -Wall -Wextra -Werror -Wno-tsan -fsanitize=thread -DOMX_CLAP_VERSION='"$(VERSION)"' -DOMX_CLAP_VERSION_NUM=$(VERSION_NUM)u \
+	        -o build/bypass-delay-sabotage/$$arm/test $< build/bypass-delay-sabotage/$$arm/clap_host.c $(filter-out src/clap_host.c,$(CORE_SRC)) \
+	        $(CRYPTO_LIBS) src/abi_guard.S -ldl -lpthread -lm; \
+	    if TSAN_OPTIONS=halt_on_error=1 ./build/bypass-delay-sabotage/$$arm/test $(abspath tests/fake.clap) > build/bypass-delay-sabotage/$$arm/log 2>&1; then \
+	        echo "sabotage $$arm: the test did not go red"; exit 1; fi; \
+	    grep -q 'ThreadSanitizer: \(data race\|heap-use-after-free\)' build/bypass-delay-sabotage/$$arm/log || { \
+	        echo "sabotage $$arm: no race reported"; tail -20 build/bypass-delay-sabotage/$$arm/log; exit 1; }; \
+	    echo "sabotage $$arm: red as it must be"; \
+	done
 
 # the sabotage of test-transport: the read without its sequence re-check must let torn records through. Its expected
 # FAIL line goes to build/transport-sabotage/log, so the log of a green make test holds no FAIL line of it (#228)
@@ -1188,14 +1251,15 @@ test-lv2-mpe-sabotage:
 # the unpublish timeout on the clock (0.43.1): each arm breaks omx_clap_host_unpublish in a copy of src/clap_host.c, builds
 # clap_host_test on the copy and sees it red on the unpublish-clock check that names the guard. slow: the deadline eight
 # times the timeout asked, the overrun a summed sleep count gave; unanswered: a stop a cycle answered is not seen before
-# the timeout passes
+# the timeout passes; kept: the ask stays after the timeout, so the next cycle stops a plugin nobody arms again
 .PHONY: test-unpublish-clock-sabotage
 test-unpublish-clock-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS) src/abi_guard.S tests/fake.clap tests/fake_synth.clap
 	mkdir -p build/unpublish-clock-sabotage
-	for arm in slow unanswered; do \
+	for arm in slow unanswered kept; do \
 	    case $$arm in \
 	    slow) sed -e '/^int omx_clap_host_unpublish(/,/^}/ s|deadline_ns(timeout_us)|deadline_ns(timeout_us * 8u)|' src/clap_host.c ;; \
 	    unanswered) sed -e '/^int omx_clap_host_unpublish(/,/^}/ s#while (\(.*OMX_CLAP_IDLE\))$$#while ((\1) || now_ns() < deadline)#' src/clap_host.c ;; \
+	    kept) sed -e '/^int omx_clap_host_unpublish(/,/^}/ s#if (atomic_compare_exchange_strong(&in->stage.state, &st, OMX_CLAP_PROCESSING))#if (st)#' src/clap_host.c ;; \
 	    esac > build/unpublish-clock-sabotage/clap_host.c; \
 	    ! cmp -s src/clap_host.c build/unpublish-clock-sabotage/clap_host.c || { echo "sabotage $$arm changed nothing"; exit 1; }; \
 	    rm -f build/unpublish-clock-sabotage/test; \
@@ -1207,6 +1271,7 @@ test-unpublish-clock-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS
 	    case $$arm in \
 	    slow) grep -q '^FAIL unpublish clock: .* lasts that on the clock' build/unpublish-clock-sabotage/$$arm.log ;; \
 	    unanswered) grep -q '^FAIL unpublish clock: a cycle ran after the stop' build/unpublish-clock-sabotage/$$arm.log ;; \
+	    kept) grep -q '^FAIL unpublish clock: the 2 cycles after an unpublish that timed out' build/unpublish-clock-sabotage/$$arm.log ;; \
 	    esac || { echo "sabotage $$arm: no unpublish clock FAIL line"; exit 1; }; \
 	    echo "sabotage $$arm: red as it should ($$(grep -c '^FAIL' build/unpublish-clock-sabotage/$$arm.log) FAIL lines)"; \
 	done
@@ -1215,16 +1280,19 @@ test-unpublish-clock-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS
 # and clap_host_test goes red on it. role, answer: a check reads again what a cycle writes after the function has looked (the
 # role taken and a cycle passing the held stage, a stop answered right after the last look), which ends the program; lost:
 # the stop is not tried again when the first cycle turned the armed stage PROCESSING meanwhile, so the wait ends on a stage
-# nobody stops
+# nobody stops; blind: the ask is taken back without a look at a cycle that answered it meanwhile, so blocks run after the
+# plugin's stop_processing. A loop whose moment never came says SKIP, which proves nothing here: an arm that does not go red
+# fails
 .PHONY: test-role-storm-sabotage
 test-role-storm-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS) src/abi_guard.S tests/fake.clap tests/fake_synth.clap
 	mkdir -p build/role-storm-sabotage/omx-clap
-	for arm in role answer lost; do \
+	for arm in role answer lost blind; do \
 	    cp src/clap_host.c build/role-storm-sabotage/clap_host.c; cp include/omx-clap/stage.h build/role-storm-sabotage/omx-clap/stage.h; \
 	    case $$arm in \
 	    role) sed -i -e '/^void omx_clap_host_take_role(/,/^}/ s#OMXC_POST(under_way == 0u);#OMXC_POST(!atomic_load(\&in->stage.in_cycle));#' build/role-storm-sabotage/clap_host.c ;; \
 	    answer) sed -i -e '/^int omx_clap_host_unpublish(/,/^}/ s#OMXC_POST(st == OMX_CLAP_STOPPING);#OMXC_POST(atomic_load(\&in->stage.state) == OMX_CLAP_STOPPING);#' build/role-storm-sabotage/clap_host.c ;; \
 	    lost) sed -i -e '/^static inline void omx_clap_request_stop(/,/^}/ s#memory_order_acquire));$$#memory_order_acquire) \&\& 0);#' build/role-storm-sabotage/omx-clap/stage.h ;; \
+	    blind) sed -i -e '/^int omx_clap_host_unpublish(/,/^}/ s#if (atomic_compare_exchange_strong(&in->stage.state, &st, OMX_CLAP_PROCESSING))#if ((atomic_store(\&in->stage.state, OMX_CLAP_PROCESSING), 1))#' build/role-storm-sabotage/clap_host.c ;; \
 	    esac; \
 	    ! { cmp -s src/clap_host.c build/role-storm-sabotage/clap_host.c && cmp -s include/omx-clap/stage.h build/role-storm-sabotage/omx-clap/stage.h; } || \
 	        { echo "sabotage $$arm changed nothing"; exit 1; }; \
@@ -1233,11 +1301,12 @@ test-role-storm-sabotage: tests/clap_host_test.c $(CORE_SRC) $(CORE_HEADERS) src
 	        build/role-storm-sabotage/clap_host.c src/abi_guard.S $(CRYPTO_LIBS) $(PIN_LIBS) -ldl -lpthread -lm || \
 	        { echo "sabotage $$arm: the copy did not build"; exit 1; }; \
 	    if ./build/role-storm-sabotage/test - $(abspath tests/fake.clap) $(abspath tests/fake_synth.clap) > build/role-storm-sabotage/$$arm.log 2>&1; \
-	        then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	        then echo "sabotage $$arm: the test did not go red"; grep -a '^SKIP role storm' build/role-storm-sabotage/$$arm.log; exit 1; fi; \
 	    case $$arm in \
 	    role) grep -aq 'contract: POST failed: !atomic_load.* omx_clap_host_take_role)' build/role-storm-sabotage/$$arm.log ;; \
 	    answer) grep -aq 'contract: POST failed: atomic_load.* omx_clap_host_unpublish)' build/role-storm-sabotage/$$arm.log ;; \
 	    lost) grep -aq 'contract: POST failed: st == OMX_CLAP_STOPPING .* omx_clap_host_unpublish)' build/role-storm-sabotage/$$arm.log ;; \
+	    blind) grep -aq '^FAIL role storm: .* [1-9][0-9]* blocks ran after stop_processing' build/role-storm-sabotage/$$arm.log ;; \
 	    esac || { echo "sabotage $$arm: red, and not on what it broke"; exit 1; }; \
 	    echo "sabotage $$arm: red as it should"; \
 	done
@@ -1255,6 +1324,31 @@ test-lv2-locate: tests/lv2_locate_test tests/param_contract_test
 
 tests/lv2_locate_test: tests/lv2_locate_test.c src/lv2_locate.c src/lv2_locate.h tests/test_util.h
 	$(CC) -Iinclude -Isrc $(PROTOCOL_CFLAGS) $(CFLAGS) -Werror -o $@ tests/lv2_locate_test.c src/lv2_locate.c -lm
+
+# each arm goes red on the line that names it: never, no manifest is kept over a look; fresh, one is kept that was written
+# just now; time, a file is taken for the same by its size alone; stale, the path is looked at once and never again
+test-lv2-locate-sabotage: tests/lv2_locate_test.c src/lv2_locate.c src/lv2_locate.h tests/test_util.h
+	rm -rf build/lv2-locate-sabotage
+	for arm in never fresh time stale; do \
+	    dir=build/lv2-locate-sabotage/$$arm; \
+	    mkdir -p $$dir; \
+	    case $$arm in \
+	    never) line='FAIL kept: the second look opens none'; \
+	        edit='s|m->state == MANIFEST_KEPT && m->ino|0 \&\& m->ino|' ;; \
+	    fresh) line='FAIL kept: and at the next look again'; \
+	        edit='s|(age > SETTLED_S .. age < -SETTLED_S)|1|' ;; \
+	    time) line='FAIL kept: a manifest changed in place to one of the same length is read again'; \
+	        edit='s|m->changed.tv_sec == st->st_ctim.tv_sec && m->changed.tv_nsec == st->st_ctim.tv_nsec|1|' ;; \
+	    stale) line='FAIL kept: a bundle installed since is found, and it alone is read'; \
+	        edit='s|^    memset(&look, 0, sizeof(look));|&\n    if (g_look.n) return 0;|' ;; \
+	    esac; \
+	    sed -e "$$edit" src/lv2_locate.c > $$dir/lv2_locate.c; \
+	    if cmp -s src/lv2_locate.c $$dir/lv2_locate.c; then echo "sabotage $$arm changed nothing"; exit 1; fi; \
+	    $(CC) -Iinclude -Isrc $(PROTOCOL_CFLAGS) $(CFLAGS) -o $$dir/test tests/lv2_locate_test.c $$dir/lv2_locate.c -lm || exit 1; \
+	    if ./$$dir/test > $$dir/out.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -qF "$$line" $$dir/out.log || { echo "sabotage $$arm: no line that names it"; tail -5 $$dir/out.log; exit 1; }; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
 
 # org.openmixer.panel-description/1 as include/omx-clap/ext.h declares it: omx-clap owns the layout, so
 # tests/panel_abi_test.c pins the size and every member's offset itself. omx-plugins holds its copy to this tree's
@@ -1330,6 +1424,31 @@ test-live-list-sabotage: tests/live_list_test.c src/live_list.h tests/live_list_
 	        if ./tests/live_list_check.sh build/live-list-sabotage/effects.c > build/live-list-sabotage/$$arm.log 2>&1; then echo "sabotage $$arm: check stayed green"; exit 1; fi; \
 	        grep -q '^FAIL' build/live-list-sabotage/$$arm.log || { echo "sabotage $$arm: no FAIL line"; exit 1; }; \
 	    fi; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
+
+# the order a chain with a port for each member runs in, from its links: named cases, then drawn ones held to the contract
+test-rack-order: tests/rack_order_test
+	./tests/rack_order_test
+
+tests/rack_order_test: tests/rack_order_test.c src/rack_order.c src/rack_order.h
+	$(CC) -Iinclude -Isrc $(PROTOCOL_CFLAGS) $(CFLAGS) -Werror -o $@ tests/rack_order_test.c src/rack_order.c
+
+# its rules broken: links read one step deep, a loop's follower placed ahead of it, links not read at all
+test-rack-order-sabotage: tests/rack_order_test.c src/rack_order.c src/rack_order.h
+	mkdir -p build/rack-order-sabotage
+	for arm in shallow loop blind; do \
+	    stuck='s|OMXC_POST(found < n);|if (found == n) for (found = 0; !(left >> found \& 1); ) found++;|'; \
+	    case $$arm in \
+	    shallow) e="$$stuck"'; s|^        close_links(before, n);||; s|^static void close_links|__attribute__((unused)) &|' ;; \
+	    loop) e='s| \&\& !(before\[k\] >> i \& 1))|)|; '"$$stuck" ;; \
+	    blind) e='s|left >> k \& 1 \&\& feeds\[i\] >> k \& 1|0|' ;; \
+	    esac; \
+	    sed -e "$$e" src/rack_order.c > build/rack-order-sabotage/rack_order.c; \
+	    ! cmp -s src/rack_order.c build/rack-order-sabotage/rack_order.c || { echo "sabotage $$arm changed nothing"; exit 1; }; \
+	    $(CC) -Iinclude -Isrc $(PROTOCOL_CFLAGS) $(CFLAGS) -o build/rack-order-sabotage/test $< build/rack-order-sabotage/rack_order.c || exit 1; \
+	    if ./build/rack-order-sabotage/test > build/rack-order-sabotage/$$arm.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -q '^FAIL' build/rack-order-sabotage/$$arm.log || { echo "sabotage $$arm: no FAIL line"; exit 1; }; \
 	    echo "sabotage $$arm: red as it should"; \
 	done
 
@@ -1481,10 +1600,11 @@ tests/window_test: tests/window_test.c src/window.c src/window.h include/omx-cla
 	$(WINDOW_TEST_CC) -o $@ $< $(CORE_LINK_TEST) -ldl -lpthread -lm
 
 # the sabotage of each, in a copy of src/window.c: request_show answering true with no window, the tick that never gives
-# the scale again, a floating window given one, an unchanged scale given again: each reds the test on its own line
+# the scale again, a floating window given one, an unchanged scale given again, a window the plugin destroyed whose gui
+# the host does not, the windows of a lost display kept: each reds the test on its own line
 test-window-sabotage: tests/window_test.c src/window.c src/window.h include/omx-clap/host.h $(CORE_SO)
 	rm -rf build/window-sabotage
-	for arm in show rescale floating unchanged; do \
+	for arm in show rescale floating unchanged destroyed lost; do \
 	    dir=build/window-sabotage/$$arm; mkdir -p $$dir/src $$dir/tests; \
 	    cp src/window.c src/window.h $$dir/src/; cp tests/window_test.c $$dir/tests/; \
 	    case $$arm in \
@@ -1496,6 +1616,10 @@ test-window-sabotage: tests/window_test.c src/window.c src/window.h include/omx-
 	        want="FAIL a floating window's plugin is never given a scale" ;; \
 	    unchanged) sed -i -e 's#^    if (!(scale > 0.0) || scale == w->scale)$$#    if (!(scale > 0.0))#' $$dir/src/window.c; \
 	        want="FAIL a display said it moved and the scale is still 2.0" ;; \
+	    destroyed) sed -i -e '/^static void window_requests/,/^}/ s#^            window_drop(w);$$#            w->created = 0, atomic_store(\&w->in, NULL), (*w->api->open)--;#' $$dir/src/window.c; \
+	        want="FAIL closed and destroyed: the plugin's gui destroyed once" ;; \
+	    lost) sed -i -e '/^void window_idle/,/^}/ s#^    windows_lost();$$#    ;#' $$dir/src/window.c; \
+	        want="FAIL the display is lost: both its windows' plugins have their gui destroyed" ;; \
 	    esac; \
 	    ! cmp -s src/window.c $$dir/src/window.c || { echo "FAIL the $$arm sabotage changed nothing"; exit 1; }; \
 	    $(WINDOW_TEST_CC) -o $$dir/test $$dir/tests/window_test.c $(CORE_LINK_TEST) -ldl -lpthread -lm || exit 1; \
@@ -1508,14 +1632,14 @@ test-window-sabotage: tests/window_test.c src/window.c src/window.h include/omx-
 # burst between two reads reaches output_set for a plugin that holds and is missed, and named unheld, for one that does
 # not; a reduction recovers by elapsed time; the clip word stays lit until cleared; a stopped monitor, and one whose
 # connection ended, is read zero times
-EFFECTS_METER_LINK = src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CRYPTO_LIBS) $(CORE_LINK) $(PROTOCOL_LIBS) \
+EFFECTS_METER_LINK = src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CRYPTO_LIBS) $(CORE_LINK) $(PROTOCOL_LIBS) \
     $(PIN_LIBS) $(LDFLAGS) $(LIBS) $(X11_LIBS) $(ALSA_LIBS)
 EFFECTS_METER_CC = $(CC) -Iinclude -Isrc -Ilv2/core -Ilv2/clap $(LV2_CFLAGS) $(INCS) $(CFLAGS) -Werror
 
 test-effects-meter: tests/effects_meter_test
 	./tests/effects_meter_test
 
-tests/effects_meter_test: tests/effects_meter_test.c src/effects.c src/effects.h src/meter_reader.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+tests/effects_meter_test: tests/effects_meter_test.c src/effects.c src/effects.h src/meter_reader.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
 
 # a CLAP parameter named by its contract's symbol as well as its id (param_get, param_set, param_info and the curve verbs'
@@ -1523,20 +1647,53 @@ tests/effects_meter_test: tests/effects_meter_test.c src/effects.c src/effects.h
 test-effects-param-symbol: tests/effects_param_symbol_test tests/fake.clap
 	./tests/effects_param_symbol_test tests/fake.clap
 
-tests/effects_param_symbol_test: tests/effects_param_symbol_test.c src/effects.c src/effects.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+tests/effects_param_symbol_test: tests/effects_param_symbol_test.c src/effects.c src/effects.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
+
+# a state_save or a preset_save without room on the disk leaves the file of the save before, through the host's own effects.c
+test-effects-file-replace: tests/effects_file_replace_test tests/fake_state.clap
+	rm -rf build/effects-file-replace && mkdir -p build/effects-file-replace
+	./tests/effects_file_replace_test $(abspath tests/fake_state.clap) $(abspath build/effects-file-replace)
+
+tests/effects_file_replace_test: tests/effects_file_replace_test.c src/effects.c src/effects.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
+
+# a transport that plays for hours: the loop wakes for its anchor and the tick moves it on, through the host's own effects.c
+test-effects-transport: tests/effects_transport_test
+	./tests/effects_transport_test
+
+tests/effects_transport_test: tests/effects_transport_test.c src/effects.c src/effects.h src/host_transport.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
+
+# deadline: the loop is not woken for the anchor; tick: the tick does not move it; publish: the audio threads are not told
+test-effects-transport-sabotage: tests/effects_transport_test
+	@rm -rf build/effects-transport-sabotage
+	@set -e; for arm in deadline tick publish; do \
+	    dir=build/effects-transport-sabotage/$$arm; mkdir -p $$dir/src $$dir/tests; \
+	    cp src/*.h src/effects.c $$dir/src/; cp tests/effects_transport_test.c tests/test_util.h $$dir/tests/; \
+	    case $$arm in \
+	    deadline) sed -i -e 's|if (g_intent.rolling && transport_clock(&frame, &rate))|if (0 \&\& transport_clock(\&frame, \&rate))|' $$dir/src/effects.c; want='FAIL one that plays has a deadline' ;; \
+	    tick) sed -i -e 's|^    transport_idle();$$|    (void)transport_idle;|' $$dir/src/effects.c; want='FAIL the tick moved it' ;; \
+	    publish) sed -i -e '/^static void transport_idle/,/^}/ s|host_transport_publish(&g_transport, &g_intent);|(void)now;|' $$dir/src/effects.c; want='FAIL after 13 hours they are on beat' ;; \
+	    esac; \
+	    if cmp -s src/effects.c $$dir/src/effects.c; then echo "sabotage $$arm changed nothing"; exit 1; fi; \
+	    $(CC) -I$$dir/src -Iinclude -Isrc -Ilv2/core -Ilv2/clap $(LV2_CFLAGS) $(INCS) $(CFLAGS) -Werror -o $$dir/test $$dir/tests/effects_transport_test.c $(EFFECTS_METER_LINK) || exit 1; \
+	    if ./$$dir/test > $$dir/out.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
+	    grep -q "^$$want" $$dir/out.log || { echo "sabotage $$arm: not the line it names"; cat $$dir/out.log; exit 1; }; \
+	    echo "sabotage $$arm: red as it should"; \
+	done
 
 # an LV2 add reads its own plugin's description and no other of the bundle's, through the host's own effects.c
 test-effects-lv2-add-reads: tests/effects_lv2_add_reads_test build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
 	rm -rf build/effects-lv2-add-reads && mkdir -p build/effects-lv2-add-reads
 	./tests/effects_lv2_add_reads_test build/lv2 build/effects-lv2-add-reads
 
-tests/effects_lv2_add_reads_test: tests/effects_lv2_add_reads_test.c src/effects.c src/effects.h include/omx-clap/host.h include/omx-clap/lv2.h lv2/tests/lv2_test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+tests/effects_lv2_add_reads_test: tests/effects_lv2_add_reads_test.c src/effects.c src/effects.h include/omx-clap/host.h include/omx-clap/lv2.h lv2/tests/lv2_test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -Ilv2/tests -o $@ $< $(EFFECTS_METER_LINK)
 
 # each arm goes red on the line that names it: whole, the entry describes every plugin of the bundle, as it did; twice, a
 # plugin that is listed is listed again; any, a bundle without the plugin answers for it
-test-effects-lv2-add-reads-sabotage: tests/effects_lv2_add_reads_test.c src/effects.c lv2/clap/lv2_clap.c build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(PROTOCOL_LIB)
+test-effects-lv2-add-reads-sabotage: tests/effects_lv2_add_reads_test.c src/effects.c lv2/clap/lv2_clap.c build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(PROTOCOL_LIB)
 	rm -rf build/effects-lv2-add-reads-sabotage
 	for arm in whole twice any; do \
 	    dir=build/effects-lv2-add-reads-sabotage/$$arm; \
@@ -1564,12 +1721,12 @@ test-effects-preset-find: tests/effects_preset_find_test build/lv2/lilv-count.so
 	rm -rf build/effects-preset-find && mkdir -p build/effects-preset-find
 	./tests/effects_preset_find_test build/lv2 build/effects-preset-find
 
-tests/effects_preset_find_test: tests/effects_preset_find_test.c src/effects.c src/effects.h include/omx-clap/host.h include/omx-clap/lv2.h lv2/tests/lv2_test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+tests/effects_preset_find_test: tests/effects_preset_find_test.c src/effects.c src/effects.h include/omx-clap/host.h include/omx-clap/lv2.h lv2/tests/lv2_test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -Ilv2/tests -o $@ $< $(EFFECTS_METER_LINK)
 
 # each arm goes red on the line that names it: reads, the walk by URI reads each preset's file, as the listing it replaced
 # did; link, the key compared as it came, its directory not resolved; labels, the listing gives a preset's URI for its label
-test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.c lv2/core/lv2_world.c build/lv2/lilv-count.so build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(PROTOCOL_LIB)
+test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.c lv2/core/lv2_world.c build/lv2/lilv-count.so build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(PROTOCOL_LIB)
 	rm -rf build/effects-preset-find-sabotage
 	for arm in reads link labels; do \
 	    dir=build/effects-preset-find-sabotage/$$arm; \
@@ -1596,7 +1753,7 @@ test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.
 test-host-words: tests/host_words_test
 	./tests/host_words_test
 
-tests/host_words_test: tests/host_words_test.c src/main.c src/effects.c src/effects.h src/host_verbs.h src/layout_pin.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+tests/host_words_test: tests/host_words_test.c src/main.c src/effects.c src/effects.h src/host_verbs.h src/layout_pin.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -Wno-missing-field-initializers -o $@ $< $(EFFECTS_METER_LINK)
 
 # every number of the host and of the scanner, in and out, when a plugin gives the process a language with a decimal comma
@@ -1608,7 +1765,7 @@ test-host-numbers test-host-numbers-sabotage: export OMX_CONTRACT_PATH = $(abspa
 test-host-numbers: tests/host_numbers_test $(HOST_NUMBERS_NEEDS)
 	sh tests/host_numbers.sh $(PROTOCOL_COMMA) ./tests/host_numbers_test ./$(SCAN_PROG)
 
-tests/host_numbers_test: tests/host_numbers_test.c src/main.c src/effects.c src/effects.h src/host_verbs.h src/layout_pin.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+tests/host_numbers_test: tests/host_numbers_test.c src/main.c src/effects.c src/effects.h src/host_verbs.h src/layout_pin.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -Wno-missing-field-initializers -o $@ $< $(EFFECTS_METER_LINK)
 
 # the sabotage: a numbers.h that reads and prints in the process's language, given to one source at a time, each whose
@@ -1616,7 +1773,7 @@ tests/host_numbers_test: tests/host_numbers_test.c src/main.c src/effects.c src/
 # the core's with them, so that the arm's object stands in the place of the good one
 NUMBERS_ARMS = tests/host_numbers_test src/preset_file src/clap_host lv2/clap/lv2_clap src/scan src/scan_fields
 NUMBERS_ARM_CC = $(CC) -Ibuild/host-numbers-sabotage/include -Iinclude -Isrc -Ilv2/core -Ilv2/clap $(LV2_CFLAGS) $(DOMAIN_CFLAGS) $(INCS) $(CFLAGS)
-NUMBERS_OBJ = src/preset_file.o src/window.o src/ump_input.o src/lv2_locate.o $(LV2_CORE_OBJ) $(LV2_CLAP_OBJ) $(CORE_OBJ)
+NUMBERS_OBJ = src/preset_file.o src/window.o src/ump_input.o src/rack_order.o src/lv2_locate.o $(LV2_CORE_OBJ) $(LV2_CLAP_OBJ) $(CORE_OBJ)
 NUMBERS_LIBS = $(CRYPTO_LIBS) $(PROTOCOL_LIBS) $(PIN_LIBS) $(DOMAIN_LIBS) $(LDFLAGS) $(LIBS) $(X11_LIBS) $(ALSA_LIBS)
 test-host-numbers-sabotage: $(HOST_NUMBERS_NEEDS) $(NUMBERS_OBJ) $(SCAN_OBJ) $(PROTOCOL_LIB) tests/host_numbers_test.c src/main.c src/effects.c
 	rm -rf build/host-numbers-sabotage
@@ -1647,7 +1804,7 @@ test-host-numbers-sabotage: $(HOST_NUMBERS_NEEDS) $(NUMBERS_OBJ) $(SCAN_OBJ) $(P
 # the sabotage of each guard, in a copy of the sources: a reduction that is not stepped by elapsed time, a clip word that
 # is not latched, a clear that clears nothing, a stopped monitor that is still read, a monitor that outlives its
 # connection, a read that is not once per tick: each reds the test
-test-effects-meter-sabotage: tests/effects_meter_test.c src/effects.c src/meter_reader.h $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o $(PROTOCOL_LIB)
+test-effects-meter-sabotage: tests/effects_meter_test.c src/effects.c src/meter_reader.h $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(PROTOCOL_LIB)
 	rm -rf build/effects-meter-sabotage
 	for arm in step latch clear stop connection tick; do \
 	    mkdir -p build/effects-meter-sabotage/$$arm/src build/effects-meter-sabotage/$$arm/tests; \
@@ -1916,10 +2073,10 @@ tests/fake_gui_wl.clap: tests/fake_gui.c build/wl/xdg-shell-client-protocol.h bu
 	$(CC) -DFAKE_GUI_WAYLAND -Ibuild/wl $(CLAP_CFLAGS) $(shell $(PKG_CONFIG) --cflags xcb wayland-client) $(CFLAGS) -Werror -shared \
 	    -o $@ $< build/wl/xdg-shell-protocol.c $(shell $(PKG_CONFIG) --libs xcb wayland-client)
 
-tests/crash.clap: tests/crash_plugin.c
+tests/crash.clap: tests/crash_plugin.c tests/crash_plugin.h
 	$(CC) $(CLAP_CFLAGS) $(CFLAGS) -Werror -shared -o $@ $<
 
-tests/clap_scan_test: tests/clap_scan_test.c
+tests/clap_scan_test: tests/clap_scan_test.c tests/crash_plugin.h
 	$(CC) $(CFLAGS) -Werror -o $@ $<
 
 # no mod-host verb is refused by a list of this host's own: the protocol library's list does it (tests/unsupported_copy_check.sh,
@@ -1998,7 +2155,7 @@ test-jack-synth: $(PROG) tests/fake_synth.clap tests/fake.clap tests/jack_synth_
 # MPE under a private JACK2 server on the dummy driver (#322): a lower zone, two notes on member channels bent
 # apart, read from the host's note trace (OMX_CLAP_NOTE_TRACE) and the probe's pitches, at 48, 96 and 192 kHz; Surge XT
 # when installed, Pianoteq's LV2 when MPE_PIANOTEQ_LV2 names its bundle's directory
-test-jack-mpe: $(PROG) tests/fake_synth.clap tests/jack_mpe_probe
+test-jack-mpe: $(PROG) tests/fake_synth.clap tests/jack_mpe_probe build/lv2/omx-midi-echo.lv2/omx-midi-echo.so
 	./tests/jack_mpe_e2e.sh
 
 tests/jack_mpe_probe: tests/jack_mpe_probe.c
@@ -2261,6 +2418,18 @@ test-chain-identity: $(PROG) tests/jack_identity tests/jack_latency_probe tests/
 test-chain-host: $(PROG) tests/jack_identity tests/jack_latency_probe tests/fake.clap tests/fake_compressor.clap tests/fault-14.clap \
     build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
 	./tests/chain_host_e2e.sh
+
+# a chain whose members have ports of their own on one client (chain_ports, docs/chain.md): the sound, the latency, the
+# notes and the names against the same plugins one client each, on a private server (JACK_SERVER=pipewire or jackd: the
+# one whose libjack the host loads)
+MEMBER_PORTS_FILES = tests/jack_identity tests/jack_latency_probe tests/jack_synth_probe tests/fake.clap \
+    tests/fake_compressor.clap tests/fault-14.clap tests/fake_synth.clap
+test-member-ports: $(PROG) $(MEMBER_PORTS_FILES)
+	./tests/member_ports_e2e.py
+
+# its links, its members and the buffer size changed over and over, the host under ThreadSanitizer
+test-member-ports-tsan: build/tsan/omx-clap-host $(MEMBER_PORTS_FILES)
+	./tests/chain_host_tsan.sh $(abspath build/tsan/omx-clap-host) $(abspath build/tsan) ports
 
 # an instrument heads a chain (#300): a synth then a gain in one client, the note measured at the chain's outputs, and the
 # refusals of an instrument after the head by name

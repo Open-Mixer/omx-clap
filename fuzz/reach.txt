@@ -9,4 +9,4 @@
 # starts with, found once in it. A seed gone, a condition gone or a branch the seed no longer takes is red.
 
 # past LV2_LOCATE_PREFIXES_MAX declarations a manifest is a candidate unread; other seeds reach the line, not the branch
-manifest prefixes-past-most-read src/lv2_locate.c ++read_again > LV2_LOCATE_PREFIXES_MAX
+manifest prefixes-past-most-read src/lv2_locate.c *seen == LV2_LOCATE_PREFIXES_MAX

@@ -127,8 +127,8 @@ static void t_structure(void)
     CHECK(g && g->type == LV2_PATCH_BOOL && g->min == 0.0f && g->max == 1.0f && g->props == LV2_PROP_TOGGLED,
           "patch: flag is a boolean, toggled over 0..1");
     g = patch_of(p, "level");
-    CHECK(g && g->type == LV2_PATCH_FLOAT && g->min == -1e9f && g->max == 1e9f && g->def == g->min && strcmp(g->name, "level") == 0,
-          "patch: level has no lv2:symbol, so its symbol is its URI's fragment; no bounds give -1e9..1e9, default the minimum");
+    CHECK(g && g->type == LV2_PATCH_FLOAT && g->min == -1e9f && g->max == 1e9f && g->def == 0.0f && strcmp(g->name, "level") == 0,
+          "patch: level has no lv2:symbol, so its symbol is its URI's fragment; no bounds give -1e9..1e9, no default gives 0");
     lv2_plugin_close(p);
 }
 

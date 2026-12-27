@@ -19,13 +19,18 @@
  */
 
 /* Which bundles on an LV2 path the host opens for a URI (src/lv2_locate.c): the manifest's text against each way a URI
- * is spelled in it, then a walk over a path of temporary directories, its order, its stop and its "~/". */
+ * is spelled in it, then a walk over a path of temporary directories, its order, its stop and its "~/", then which
+ * manifests a second look reads again, counted as the kernel sees them opened (inotify). */
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "lv2_locate.h"
@@ -49,26 +54,50 @@ void *malloc(size_t n)
     return __libc_malloc(n);
 }
 
+/* the reader's copies of a path through the allocator above: the libc's own need not ask it */
+char *strdup(const char *text)
+{
+    const size_t size = strlen(text) + 1;
+    char *copy = malloc(size);
+
+    return copy ? memcpy(copy, text, size) : NULL;
+}
+
+/* the clock the reader judges a file's age by, set by the test (0: the time it is), so no test waits for a file to grow
+ * old or races one that must be new */
+static time_t g_now_s;
+int clock_gettime(clockid_t id, struct timespec *t)
+{
+    const long ret = syscall(SYS_clock_gettime, id, t);
+
+    if (ret == 0 && id == CLOCK_REALTIME_COARSE && g_now_s)
+        t->tv_sec = g_now_s;
+    return (int)ret;
+}
+
+/* each way a manifest names the URI or does not: asked of the text here, of a bundle that is kept in kept_names() */
+static const struct { const char *text; int want; const char *what; } g_names[] =
+{
+    { "<" URI "> a lv2:Plugin .", 1, "the URI whole" },
+    { "@prefix ex: <urn:example:plugins#> .\nex:gain a lv2:Plugin .", 1, "a prefixed name of a declared prefix" },
+    { "PREFIX ex: <urn:example:plugins#>\nex:gain a lv2:Plugin .", 1, "a SPARQL PREFIX" },
+    { "@prefix : <urn:example:plugins#> .\n:gain a lv2:Plugin .", 1, "the empty prefix" },
+    { "@prefix ex: <urn:example:plugins#> .\nex:gain2 a lv2:Plugin .", 0, "a longer local name is another plugin" },
+    { "@prefix ex: <urn:example:plugins#> .\nxex:gain a lv2:Plugin .", 0, "a longer prefix is another prefix" },
+    { "@prefix ex: <urn:example:other#> .\nex:gain a lv2:Plugin .", 0, "the local name under another namespace" },
+    { "<urn:example:plugins#gain2> a lv2:Plugin .", 0, "a URI the given one is a prefix of" },
+    { "@prefix ex: <urn:example:plugins#> .\nex:gain.", 1, "a prefixed name that ends its statement" },
+    { "@base <urn:example:plugins> .\n<#gain> a lv2:Plugin .", 0, "a relative IRI against @base: not read" },
+    { "", 0, "an empty manifest" },
+};
+#define NAMES (sizeof(g_names) / sizeof(g_names[0]))
+
 static void names(void)
 {
-    static const struct { const char *text; int want; const char *what; } cases[] =
-    {
-        { "<" URI "> a lv2:Plugin .", 1, "the URI whole" },
-        { "@prefix ex: <urn:example:plugins#> .\nex:gain a lv2:Plugin .", 1, "a prefixed name of a declared prefix" },
-        { "PREFIX ex: <urn:example:plugins#>\nex:gain a lv2:Plugin .", 1, "a SPARQL PREFIX" },
-        { "@prefix : <urn:example:plugins#> .\n:gain a lv2:Plugin .", 1, "the empty prefix" },
-        { "@prefix ex: <urn:example:plugins#> .\nex:gain2 a lv2:Plugin .", 0, "a longer local name is another plugin" },
-        { "@prefix ex: <urn:example:plugins#> .\nxex:gain a lv2:Plugin .", 0, "a longer prefix is another prefix" },
-        { "@prefix ex: <urn:example:other#> .\nex:gain a lv2:Plugin .", 0, "the local name under another namespace" },
-        { "<urn:example:plugins#gain2> a lv2:Plugin .", 0, "a URI the given one is a prefix of" },
-        { "@prefix ex: <urn:example:plugins#> .\nex:gain.", 1, "a prefixed name that ends its statement" },
-        { "@base <urn:example:plugins> .\n<#gain> a lv2:Plugin .", 0, "a relative IRI against @base: not read" },
-        { "", 0, "an empty manifest" },
-    };
     size_t i;
 
-    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
-        CHECK(lv2_locate_manifest_names(cases[i].text, URI) == cases[i].want, "manifest: %s -> %d", cases[i].what, cases[i].want);
+    for (i = 0; i < NAMES; i++)
+        CHECK(lv2_locate_manifest_names(g_names[i].text, URI) == g_names[i].want, "manifest: %s -> %d", g_names[i].what, g_names[i].want);
     CHECK(lv2_locate_manifest_names("<urn:a:b>", "") == 0, "manifest: an empty URI is named by nothing");
 }
 
@@ -212,7 +241,7 @@ static void long_local(void)
 
 static void bundle(const char *dir, const char *name, const char *manifest)
 {
-    char path[512];
+    char path[4096];
     FILE *f;
 
     snprintf(path, sizeof(path), "%s/%s", dir, name);
@@ -241,6 +270,14 @@ static int collect(const char *found, void *ctx)
     strncat(s->list, base ? base + 1 : found, sizeof(s->list) - strlen(s->list) - 2);
     strcat(s->list, " ");
     return s->calls == s->stop_at ? 7 : 0;
+}
+
+/* one look at the path and one question about it, as a scan asks */
+static int located(const char *path, const char *uri, struct seen *s)
+{
+    const int ret = lv2_locate_look(path);
+
+    return ret == 0 ? lv2_locate(uri, collect, s) : ret;
 }
 
 static void walk(void)
@@ -278,35 +315,35 @@ static void walk(void)
 
     memset(&s, 0, sizeof(s));
     snprintf(path, sizeof(path), "%s:%s/:relative/dir", one, two);
-    ret = lv2_locate(path, URI, collect, &s);
+    ret = located(path, URI, &s);
     CHECK(ret == 0 && strcmp(s.list, "b.lv2 c.lv2 d.lv2 ") == 0,
           "walk: the candidates in path and name order, none hidden, empty or plain, a relative directory skipped (%s)", s.list);
 
     memset(&s, 0, sizeof(s));
     s.stop_at = 2;
-    ret = lv2_locate(path, URI, collect, &s);
+    ret = located(path, URI, &s);
     CHECK(ret == 7 && strcmp(s.list, "b.lv2 c.lv2 ") == 0, "walk: a callback that takes a bundle ends the walk, its return returned (%d, %s)", ret, s.list);
 
     memset(&s, 0, sizeof(s));
     setenv("HOME", home, 1);
     snprintf(path, sizeof(path), "~/.lv2:%s", two);
-    ret = lv2_locate(path, URI, collect, &s);
+    ret = located(path, URI, &s);
     CHECK(ret == 0 && strcmp(s.list, "e.lv2 d.lv2 ") == 0, "walk: ~/ is the home directory (%s)", s.list);
 
     memset(&s, 0, sizeof(s));
     setenv("LV2_PATH", two, 1);
-    ret = lv2_locate(NULL, URI, collect, &s);
+    ret = located(NULL, URI, &s);
     CHECK(ret == 0 && strcmp(s.list, "d.lv2 ") == 0, "walk: no path given is LV2_PATH (%s)", s.list);
 
     /* no path, no LV2_PATH: the declared default list (plugin-hostd-protocol's domain search-paths) starts at ~/.lv2; the
      * test's HOME holds e.lv2 there and the machine's own system folders hold no such plugin (CSD-02) */
     memset(&s, 0, sizeof(s));
     unsetenv("LV2_PATH");
-    ret = lv2_locate(NULL, URI, collect, &s);
+    ret = located(NULL, URI, &s);
     CHECK(ret == 0 && strstr(s.list, "e.lv2 ") != NULL, "walk: no path, no LV2_PATH is the declared default list, ~/.lv2 in it (%s)", s.list);
 
     memset(&s, 0, sizeof(s));
-    ret = lv2_locate(path, "urn:example:plugins#none", collect, &s);
+    ret = located(path, "urn:example:plugins#none", &s);
     CHECK(ret == 0 && s.calls == 0, "walk: a URI no manifest names reaches no callback");
 
     snprintf(path, sizeof(path), "rm -rf '%s'", root);
@@ -331,7 +368,7 @@ static void alloc_fail_names(void)
     g_fail_size = 0;
 }
 
-/* The same allocation failing inside a walk (src/lv2_locate.c's walk_dir): the walk must answer LV2_LOCATE_READ_FAILED
+/* The same allocation failing inside a walk (src/lv2_locate.c's ask): the walk must answer LV2_LOCATE_READ_FAILED
  * too, and never call back with the bundle whose manifest could not be read, which would be the answer that it does
  * not hold the URI. */
 static void alloc_fail_walk(void)
@@ -350,7 +387,7 @@ static void alloc_fail_walk(void)
     memset(&s, 0, sizeof(s));
     g_failed = 0;
     g_fail_size = strlen(URI) + 3;
-    ret = lv2_locate(root, URI, collect, &s);
+    ret = located(root, URI, &s);
     CHECK(g_failed == 1, "alloc fail: walk: the allocation armed for was the one that failed");
     CHECK(ret == LV2_LOCATE_READ_FAILED && s.calls == 0,
           "alloc fail: walk: a manifest's allocation failing answers LV2_LOCATE_READ_FAILED and calls back for no "
@@ -366,6 +403,304 @@ static void alloc_fail_walk(void)
     }
 }
 
+/* the bundles of the tests below: each is a directory of `store`, watched, and a link of `path` to it */
+struct shelf
+{
+    char root[40], store[64], path[80];
+    int watch;
+};
+
+#define PLUGIN(name)  "<urn:example:plugins#" name "> a lv2:Plugin ; lv2:binary <p.so> ."
+#define PRESET(name)  "<urn:example:presets#" name "> a pset:Preset ; lv2:appliesTo <" URI "> ."
+
+/* PRE: none. POST: 0 with two empty directories, or -1 */
+static int shelf_make(struct shelf *shelf)
+{
+    strcpy(shelf->root, "/tmp/lv2-locate-kept.XXXXXX");
+    shelf->watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (shelf->watch < 0 || !mkdtemp(shelf->root))
+        return -1;
+    snprintf(shelf->store, sizeof(shelf->store), "%s/store", shelf->root);
+    snprintf(shelf->path, sizeof(shelf->path), "%s/a-folder-on-the-LV2-path", shelf->root);
+    return mkdir(shelf->store, 0755) != 0 || mkdir(shelf->path, 0755) != 0 ? -1 : 0;
+}
+
+/* the time the reader sees, an hour from now: every file of the test has settled */
+static void later(void)
+{
+    g_now_s = time(NULL) + 3600;
+}
+
+/* a bundle in the store, its files watched, not on the path yet */
+static void shelf_store(struct shelf *shelf, const char *name, const char *manifest)
+{
+    char dir[160];
+
+    bundle(shelf->store, name, manifest);
+    snprintf(dir, sizeof(dir), "%s/%s", shelf->store, name);
+    CHECK(inotify_add_watch(shelf->watch, dir, IN_OPEN) >= 0, "kept: %s is in the store", name);
+}
+
+/* a bundle installed: in the store and on the path */
+static void shelf_put(struct shelf *shelf, const char *name, const char *manifest)
+{
+    char dir[160], at[160];
+
+    shelf_store(shelf, name, manifest);
+    snprintf(dir, sizeof(dir), "%s/%s", shelf->store, name);
+    snprintf(at, sizeof(at), "%s/%s", shelf->path, name);
+    CHECK(symlink(dir, at) == 0, "kept: %s is on the path", name);
+}
+
+/* the bundles of the path taken off it and `names` put on it, as plugin-hostd remakes the folder of a shared worker */
+static void shelf_relink(struct shelf *shelf, const char *const *names)
+{
+    char dir[160], at[160], cmd[120];
+
+    snprintf(cmd, sizeof(cmd), "rm -f '%s'/*", shelf->path);
+    CHECK(system(cmd) == 0, "kept: the folder on the path is emptied");
+    for (; *names; names++)
+    {
+        snprintf(dir, sizeof(dir), "%s/%s", shelf->store, *names);
+        snprintf(at, sizeof(at), "%s/%s", shelf->path, *names);
+        CHECK(symlink(dir, at) == 0, "kept: %s is on the path", *names);
+    }
+}
+
+/* the manifests opened since the last call */
+static int shelf_opened(struct shelf *shelf)
+{
+    char buf[16384] __attribute__((aligned(__alignof__(struct inotify_event))));
+    ssize_t got;
+    int n = 0;
+
+    while ((got = read(shelf->watch, buf, sizeof(buf))) > 0)
+    {
+        const char *at;
+
+        for (at = buf; at < buf + got; at += sizeof(struct inotify_event) + ((const struct inotify_event *)(const void *)at)->len)
+        {
+            const struct inotify_event *e = (const struct inotify_event *)(const void *)at;
+
+            n += e->len && strcmp(e->name, "manifest.ttl") == 0;
+        }
+    }
+    return n;
+}
+
+static void shelf_drop(struct shelf *shelf)
+{
+    char cmd[80];
+
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", shelf->root);
+    if (system(cmd) != 0)
+        fprintf(stderr, "could not remove %s\n", shelf->root);
+    close(shelf->watch);
+}
+
+/* a look and a question, against the bundles that answer it and the manifests it had to open */
+static void asked(struct shelf *shelf, const char *uri, const char *want, int opens, const char *what)
+{
+    struct seen s;
+    int ret, n;
+
+    memset(&s, 0, sizeof(s));
+    shelf_opened(shelf);        // a link or a rewrite of the test's own
+    ret = located(shelf->path, uri, &s);
+    n = shelf_opened(shelf);
+    CHECK(ret == 0 && strcmp(s.list, want) == 0 && n == opens,
+          "kept: %s: \"%s\", manifests opened %d (got %d, \"%s\", %d)", what, want, opens, ret, s.list, n);
+}
+
+/* `name` written again with a text of the same length, until its time tells the two apart */
+static void rewritten(struct shelf *shelf, const char *name, const char *manifest)
+{
+    char file[200];
+    struct stat before, after;
+    int tries = 0;
+
+    snprintf(file, sizeof(file), "%s/%s/manifest.ttl", shelf->store, name);
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    CHECK(stat(file, &before) == 0, "kept: %s has a manifest", name);
+    do
+    {
+        usleep(1000);
+        bundle(shelf->store, name, manifest);
+        CHECK(stat(file, &after) == 0 && after.st_size == before.st_size, "kept: %s is written again, no byte longer", name);
+    }
+    while (after.st_ctim.tv_sec == before.st_ctim.tv_sec && after.st_ctim.tv_nsec == before.st_ctim.tv_nsec && ++tries < 1000);
+}
+
+/* A host adds plugin after plugin from one path: what a manifest said is not read again while its file is the same, and
+ * whatever changed on the path is found at the next look, with no restart. */
+static void kept(void)
+{
+    static const char *const three[] = { "a.lv2", "b.lv2", "c.lv2", NULL };
+    static const char *const four[] = { "a.lv2", "b.lv2", "c.lv2", "d.lv2", NULL };
+    static const char *const five[] = { "a.lv2", "b.lv2", "c.lv2", "d.lv2", "e.lv2", NULL };
+    const char *const gain = PLUGIN("gain"), *const echo = PLUGIN("echo");
+    struct shelf shelf;
+    struct seen s;
+    int ret, n;
+
+    if (shelf_make(&shelf) != 0)
+    {
+        CHECK(0, "kept: a temporary directory");
+        return;
+    }
+    later();
+    shelf_put(&shelf, "a.lv2", echo);
+    shelf_put(&shelf, "b.lv2", gain);
+    shelf_put(&shelf, "c.lv2", PRESET("loud"));
+    asked(&shelf, URI, "b.lv2 c.lv2 ", 3, "the first question reads each manifest once");
+    memset(&s, 0, sizeof(s));
+    ret = lv2_locate_data(URI, collect, &s);
+    n = shelf_opened(&shelf);
+    CHECK(ret == 0 && strcmp(s.list, "c.lv2 ") == 0 && n == 0,
+          "kept: the bundles with data of the plugin are told from the same reading (got %d, \"%s\", %d opened)", ret, s.list, n);
+    asked(&shelf, URI, "b.lv2 c.lv2 ", 0, "the second look opens none");
+    asked(&shelf, "urn:example:plugins#echo", "a.lv2 ", 0, "nor does a question for another plugin");
+    asked(&shelf, "urn:example:plugins#none", "", 0, "nor one for a plugin no bundle holds");
+
+    shelf_store(&shelf, "d.lv2", PRESET("soft"));
+    shelf_store(&shelf, "e.lv2", gain);
+    shelf_put(&shelf, "f.lv2", PLUGIN("late"));
+    asked(&shelf, "urn:example:plugins#late", "f.lv2 ", 1, "a bundle installed since is found, and it alone is read");
+    rewritten(&shelf, "b.lv2", echo);
+    asked(&shelf, URI, "c.lv2 ", 1, "a manifest changed in place to one of the same length is read again");
+    asked(&shelf, "urn:example:plugins#echo", "a.lv2 b.lv2 ", 0, "and says what it holds now");
+    rewritten(&shelf, "b.lv2", gain);
+
+    shelf_relink(&shelf, three);
+    asked(&shelf, "urn:example:plugins#late", "", 1, "a bundle taken off the path is gone");
+    // the links removed and made again with one more, twice, with no pause: the folder itself may not tell the two apart
+    shelf_relink(&shelf, four);
+    asked(&shelf, URI, "b.lv2 c.lv2 d.lv2 ", 1, "every link made again and one more: only the new one's manifest is read");
+    shelf_relink(&shelf, five);
+    asked(&shelf, URI, "b.lv2 c.lv2 d.lv2 e.lv2 ", 1, "and at once again: the newest is found");
+    shelf_relink(&shelf, five);
+    asked(&shelf, URI, "b.lv2 c.lv2 d.lv2 e.lv2 ", 0, "the same links made again cost no reading");
+    shelf_drop(&shelf);
+    g_now_s = 0;
+}
+
+/* A file written just now may change once more with its size and its time the same: it is read again until it has settled. */
+static void kept_fresh(void)
+{
+    struct shelf shelf;
+    struct stat st;
+    char file[200];
+
+    memset(&st, 0, sizeof(st));
+    if (shelf_make(&shelf) != 0)
+    {
+        CHECK(0, "kept: a temporary directory");
+        return;
+    }
+    shelf_put(&shelf, "a.lv2", PLUGIN("gain"));
+    snprintf(file, sizeof(file), "%s/a.lv2/manifest.ttl", shelf.store);
+    CHECK(stat(file, &st) == 0, "kept: the time it was written");
+    g_now_s = st.st_ctim.tv_sec + 1;
+    asked(&shelf, URI, "a.lv2 ", 1, "a file written just now is read");
+    asked(&shelf, URI, "a.lv2 ", 1, "and at the next look again");
+    g_now_s = st.st_ctim.tv_sec + 60;
+    asked(&shelf, URI, "a.lv2 ", 1, "once more when it has settled");
+    asked(&shelf, URI, "a.lv2 ", 0, "and then it is kept");
+    rewritten(&shelf, "a.lv2", PLUGIN("gain"));
+    g_now_s = st.st_ctim.tv_sec - 3600;
+    asked(&shelf, URI, "a.lv2 ", 1, "with the clock set back the file is of a time to come");
+    asked(&shelf, URI, "a.lv2 ", 0, "which a later change does not have: it is kept");
+    shelf_drop(&shelf);
+    g_now_s = 0;
+}
+
+/* A manifest that is kept answers as its text does (g_names), at the first look and at the second. */
+static void kept_names(void)
+{
+    struct shelf shelf;
+    char name[32], want[256] = "";
+    int opens = 0;
+    size_t i;
+
+    if (shelf_make(&shelf) != 0)
+    {
+        CHECK(0, "kept: a temporary directory");
+        return;
+    }
+    later();
+    for (i = 0; i < NAMES; i++)
+    {
+        snprintf(name, sizeof(name), "n%02u.lv2", (unsigned)i);
+        shelf_put(&shelf, name, g_names[i].text);
+        opens += g_names[i].text[0] != '\0';
+        if (g_names[i].want)
+        {
+            strcat(want, name);
+            strcat(want, " ");
+        }
+    }
+    asked(&shelf, URI, want, opens, "each spelling of the URI, a bundle each");
+    asked(&shelf, URI, want, 0, "each spelling again, from what was kept");
+    shelf_drop(&shelf);
+    g_now_s = 0;
+}
+
+/* What could not be read is not kept as an answer: it is read at the next question or look. */
+static void kept_failures(void)
+{
+    const char *const gain = PLUGIN("gain");
+    struct rlimit files, none;
+    struct shelf shelf;
+    struct seen s;
+    char at[160];
+    int ret;
+
+    if (shelf_make(&shelf) != 0 || getrlimit(RLIMIT_NOFILE, &files) != 0)
+    {
+        CHECK(0, "kept: a temporary directory");
+        return;
+    }
+    later();
+    shelf_put(&shelf, "a.lv2", gain);
+
+    memset(&s, 0, sizeof(s));
+    CHECK(lv2_locate_look(shelf.path) == 0, "kept: a look");
+    none = files;
+    none.rlim_cur = 0;
+    CHECK(setrlimit(RLIMIT_NOFILE, &none) == 0, "kept: no file can be opened");
+    ret = lv2_locate(URI, collect, &s);
+    CHECK(setrlimit(RLIMIT_NOFILE, &files) == 0, "kept: files can be opened again");
+    CHECK(ret == 0 && s.calls == 0, "kept: a manifest that cannot be opened names nothing (got %d, %d calls)", ret, s.calls);
+    asked(&shelf, URI, "a.lv2 ", 1, "it is tried again at the next look");
+
+    shelf_put(&shelf, "b.lv2", gain);
+    memset(&s, 0, sizeof(s));
+    CHECK(lv2_locate_look(shelf.path) == 0, "kept: a look with one bundle more");
+    g_failed = 0;
+    g_fail_size = strlen(gain) + 1;
+    ret = lv2_locate(URI, collect, &s);
+    CHECK(g_failed == 1 && ret == LV2_LOCATE_READ_FAILED && strcmp(s.list, "a.lv2 ") == 0,
+          "kept: no memory for a manifest ends the question as a read failure (got %d, \"%s\")", ret, s.list);
+    memset(&s, 0, sizeof(s));
+    ret = lv2_locate(URI, collect, &s);
+    CHECK(ret == 0 && strcmp(s.list, "a.lv2 b.lv2 ") == 0, "kept: and the next question reads it (got %d, \"%s\")", ret, s.list);
+
+    snprintf(at, sizeof(at), "%s/b.lv2", shelf.path);
+    CHECK(unlink(at) == 0, "kept: a bundle leaves the path");
+    g_failed = 0;
+    g_fail_size = strlen(at) + 1;
+    ret = lv2_locate_look(shelf.path);
+    CHECK(g_failed == 1 && ret == LV2_LOCATE_READ_FAILED, "kept: no memory for a look is a read failure (got %d)", ret);
+    memset(&s, 0, sizeof(s));
+    ret = lv2_locate(URI, collect, &s);
+    CHECK(ret == 0 && strcmp(s.list, "a.lv2 b.lv2 ") == 0, "kept: and the look before still answers (got %d, \"%s\")", ret, s.list);
+    asked(&shelf, URI, "a.lv2 ", 0, "the next look sees the path as it is");
+    g_fail_size = 0;
+    shelf_drop(&shelf);
+    g_now_s = 0;
+}
+
 int main(void)
 {
     names();
@@ -378,6 +713,10 @@ int main(void)
     walk();
     alloc_fail_names();
     alloc_fail_walk();
+    kept();
+    kept_fresh();
+    kept_names();
+    kept_failures();
     if (g_failures)
     {
         printf("lv2 locate test FAILED (%d)\n", g_failures);

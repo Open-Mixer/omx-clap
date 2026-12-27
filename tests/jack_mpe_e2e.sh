@@ -22,7 +22,9 @@
 #   7 the LV2 MIDI echo (lv2_midi_echo.c, through the adapter), no MPE declared: the merged channel, as Pianoteq
 #   8 its #mpe twin, whose MIDI input declares omxmidi:mpe (docs/note-dialects.md): the zone raw, each member its own channel
 #   9 its #mpe-out twin, the term on the MIDI output alone: the merged channel
-#     Rows 7 to 9 read the trace after the remove, which writes what the instance's last cycles were handed.
+#  10 the bends sent before the notes (-b): each note of synth-poly and of Surge XT begins at the bend its channel sent
+#     before it, so Surge XT sounds 207.65 and 369.99 Hz from the start
+#     Every row reads the trace after the remove, which writes what the instance's last cycles were handed.
 #
 # OMX_CLAP_HOST: the binary (default ./omx-clap-host); MPE_RATES (default "48000 96000 192000"); MPE_PERIOD (256);
 # MPE_LV2_FIXTURES: the directory holding omx-midi-echo.lv2 (default build/lv2), on the host's LV2_PATH
@@ -45,7 +47,12 @@ fixtures=${MPE_LV2_FIXTURES:-$root/build/lv2}
 for f in "$host" "$synth" "$probe" "$fixtures/omx-midi-echo.lv2/manifest.ttl"; do
     [ -e "$f" ] || { echo "missing $f" >&2; exit 2; }
 done
-command -v jackd >/dev/null || { echo "no jackd (JACK2): this test runs on the dummy driver of a private server" >&2; exit 2; }
+command -v jackd >/dev/null || { echo "NOT RUN: no jackd (JACK2): this test runs on the dummy driver of a private server" >&2; exit 2; }
+# a host that loads PipeWire's libjack never reaches that jackd: every add would be refused for a reason no row names
+jacklib=$(ldd "$host" | awk '$1 ~ /^libjack\.so/ { print $3 }')
+case $(readlink -f "$jacklib") in
+    *pipewire*) echo "NOT RUN: $host loads PipeWire's libjack ($jacklib), and this test runs a jackd: put JACK2's first" >&2; exit 2 ;;
+esac
 
 failures=0
 step() {
@@ -87,7 +94,8 @@ for rate in $rates; do
     echo "== $rate Hz"
     trace=$runtime/trace-$rate.log
     : >"$trace"
-    jackd -r -d dummy -r "$rate" -p "$period" >"$runtime/jackd-$rate.log" 2>&1 &
+    # -S: the server waits for its clients, so a late cycle on a busy machine is played late instead of left out
+    jackd -r -S -d dummy -r "$rate" -p "$period" >"$runtime/jackd-$rate.log" 2>&1 &
     jack_pid=$!
     for _ in $(seq 50); do jack_lsp >/dev/null 2>&1 && break; sleep 0.1; done
     jack_lsp >/dev/null 2>&1; step $? "$rate: a private jackd on the dummy driver ($JACK_DEFAULT_SERVER, period $period)"
@@ -98,12 +106,15 @@ for rate in $rates; do
     exec 3<>"/dev/tcp/127.0.0.1/$port"
     PROTOCOL_TIMEOUT=30
     expect() { local r; r=$(send "$1"); [ "$r" = "$2" ]; step $? "$rate: $1 -> $r (want $2)"; }
-    play() { timeout 20 "$probe" "$@" 2>>"$runtime/probe-$rate.log"; }
-    flushed() { sleep 0.5; }   # the trace is written by the control thread's tick
+    # 3.3 s of the server's time, which with -S runs slower than the clock on a busy machine; the limit is for a hang alone
+    play() {
+        timeout 120 "$probe" "$@" 2>>"$runtime/probe-$rate.log" || echo "     probe: it ended with $?" >&2
+    }
 
     # 1 the CLAP dialect, with the zone
     expect "add clap:$synth#org.omx-clap-host.test.synth-poly 10" "resp 10"
-    line=$(play effect_10:midi_in effect_10:out_1 effect_10:out_2); flushed
+    line=$(play effect_10:midi_in effect_10:out_1 effect_10:out_2)
+    expect "remove 10" "resp 0"
     echo "     probe: $line"
     a=$(id_of "$trace" 10 1 57); b=$(id_of "$trace" 10 2 65)
     [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] && [ "$a" -ge 0 ] && [ "$b" -ge 0 ]
@@ -117,37 +128,37 @@ for rate in $rates; do
     v=$(expr_of "$trace" 10 pressure "$b"); near "${v:-9}" "$press" 0.000001
     step $? "$rate synth-poly: PRESSURE $v on F4's id $b, channel 3's pressure"
     [ -z "$(expr_of "$trace" 10 tuning -1)" ]; step $? "$rate synth-poly: no bend reached the whole channel"
-    expect "remove 10" "resp 0"
 
     # 2 the control: the same phrase with no zone reaches the CLAP input channel-wide at MIDI's 2 semitones
     expect "add clap:$synth#org.omx-clap-host.test.synth-poly 11" "resp 11"
-    line=$(play -n effect_11:midi_in effect_11:out_1 effect_11:out_2); flushed
+    line=$(play -n effect_11:midi_in effect_11:out_1 effect_11:out_2)
+    expect "remove 11" "resp 0"
     v=$(awk -v i=11 '$1 == i && $3 == "expr" && $4 == "tuning" && $8 == 1 { v = $12; id = $6 } END { print v, id }' "$trace")
     near "${v% *}" "-$plain" 0.000001 && [ "${v#* }" = -1 ]
     step $? "$rate synth-poly, no zone: channel 2's bend is TUNING ${v% *} on the whole channel, id ${v#* } (want -$plain, -1)"
-    expect "remove 11" "resp 0"
 
     # 3 MIDI only, no MPE declared: the zone merged onto channel 1
     expect "add clap:$synth#org.omx-clap-host.test.synth-midi 12" "resp 12"
-    line=$(play effect_12:midi_in effect_12:out_1); flushed
+    line=$(play effect_12:midi_in effect_12:out_1)
+    expect "remove 12" "resp 0"
     midi_has "$trace" 12 "90 39 64" && midi_has "$trace" 12 "90 41 64"
     step $? "$rate synth-midi: both member notes arrive on channel 1 (90 39 64, 90 41 64)"
     midi_has "$trace" 12 "e0 55 3e" && midi_has "$trace" 12 "e0 2b 41" && ! grep -q -E "^12 [0-9]+ midi (9[12]|e[12]) " "$trace"
     step $? "$rate synth-midi: both bends on channel 1, nothing left on channels 2 and 3"
-    expect "remove 12" "resp 0"
 
     # 4 MIDI MPE declared: raw, each member its own channel
     expect "add clap:$synth#org.omx-clap-host.test.synth-mpe 13" "resp 13"
-    line=$(play effect_13:midi_in effect_13:out_1); flushed
+    line=$(play effect_13:midi_in effect_13:out_1)
+    expect "remove 13" "resp 0"
     midi_has "$trace" 13 "91 39 64" && midi_has "$trace" 13 "92 41 64" && midi_has "$trace" 13 "e1 55 3e" && midi_has "$trace" 13 "e2 2b 41"
     step $? "$rate synth-mpe: the zone raw: notes and bends on channels 2 and 3"
-    expect "remove 13" "resp 0"
 
     # 5 Surge XT
     if [ -e "$surge" ]; then
         expect "add clap:$surge#$surge_id 20" "resp 20"
         sleep 1
-        line=$(play effect_20:midi_in effect_20:out_1 effect_20:out_2); flushed
+        line=$(play effect_20:midi_in effect_20:out_1 effect_20:out_2)
+        expect "remove 20" "resp 0"
         echo "     probe: $line"
         read -r r a0 b0 a1 b1 lvl <<<"$line"
         [ "$r" = "$rate" ]; step $? "$rate Surge XT: the probe ran at the server's rate ($r)"
@@ -165,9 +176,27 @@ for rate in $rates; do
         rel "$a1" 207.65 0.003 && rel "$b1" 369.99 0.003
         step $? "$rate Surge XT: after them A3 $a1 Hz down and F4 $b1 Hz up, each its own (207.65, 369.99)"
         awk -v l="$lvl" 'BEGIN { exit !(l > 0.001) }'; step $? "$rate Surge XT: it sounds ($lvl RMS)"
-        expect "remove 20" "resp 0"
     else
         echo "skip $rate Surge XT: no $surge"
+    fi
+
+    # 10 the bends before the notes: each note begins with its channel's own
+    expect "add clap:$synth#org.omx-clap-host.test.synth-poly 14" "resp 14"
+    line=$(play -b effect_14:midi_in effect_14:out_1 effect_14:out_2)
+    expect "remove 14" "resp 0"
+    a=$(id_of "$trace" 14 1 57); b=$(id_of "$trace" 14 2 65)
+    v=$(expr_of "$trace" 14 tuning "${a:-none}"); w=$(expr_of "$trace" 14 tuning "${b:-none}")
+    near "${v:-9}" "-$member" 0.000001 && near "${w:-9}" "$member" 0.000001
+    step $? "$rate synth-poly, bent before it sounds: TUNING $v on A3's id $a, $w on F4's id $b (want -$member, +$member)"
+    if [ -e "$surge" ]; then
+        expect "add clap:$surge#$surge_id 22" "resp 22"
+        sleep 1
+        line=$(play -b effect_22:midi_in effect_22:out_1 effect_22:out_2)
+        expect "remove 22" "resp 0"
+        echo "     probe: $line"
+        read -r r a0 b0 a1 b1 lvl <<<"$line"
+        rel "$a0" 207.65 0.003 && rel "$b0" 369.99 0.003
+        step $? "$rate Surge XT, bent before it sounds: A3 begins at $a0 Hz and F4 at $b0 Hz (207.65, 369.99)"
     fi
 
     # 7 to 9 the LV2 echo through the adapter: the zone merged unless its MIDI input declares omxmidi:mpe
@@ -196,7 +225,8 @@ for rate in $rates; do
         exec 3<>"/dev/tcp/127.0.0.1/$port"
         expect "add lv2:https://www.modartt.com/lv2/Pianoteq9 21" "resp 21"
         sleep 2
-        line=$(play effect_21:midi_in effect_21:audio_out_1 effect_21:audio_out_2); flushed
+        line=$(play effect_21:midi_in effect_21:audio_out_1 effect_21:audio_out_2)
+        expect "remove 21" "resp 0"
         echo "     probe: $line"
         read -r r a0 b0 a1 b1 lvl <<<"$line"
         midi_has "$trace" 21 "90 39 64" && midi_has "$trace" 21 "90 41 64" && midi_has "$trace" 21 "e0 55 3e"
@@ -210,7 +240,6 @@ for rate in $rates; do
         else
             echo "skip $rate Pianoteq's sound: MPE_PIANOTEQ_SOUNDS is not 1 (a build that renders silence plays nothing to measure: $lvl RMS)"
         fi
-        expect "remove 21" "resp 0"
     fi
 
     grep -q -E " dropped " "$trace" && step 1 "$rate: the trace dropped records" || true

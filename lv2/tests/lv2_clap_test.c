@@ -2199,7 +2199,7 @@ static void t_props(void)
     CHECK(info_of(&g, 7, &i) && i.flags == (A | CLAP_PARAM_IS_HIDDEN), "props: pprops:notOnGUI is IS_HIDDEN");
     CHECK(info_of(&g, 8, &i) && i.flags == A && i.min_value == 20.0 && i.max_value == 20000.0, "props: pprops:logarithmic changes no CLAP flag (CLAP has none)");
     CHECK(info_of(&g, 9, &i) && i.flags == (A | S), "props: pprops:trigger is IS_STEPPED");
-    CHECK(info_of(&g, 10, &i) && i.default_value == -3.0, "props: no lv2:default: the default is the minimum");
+    CHECK(info_of(&g, 10, &i) && i.default_value == 0.0, "props: no lv2:default: the default is 0, inside -3 to 3 (%g)", i.default_value);
 
     /* the contract the TTL states: units, the log scale, the steps */
     {
@@ -2446,6 +2446,104 @@ static void t_sample_rate(void)
         if (entry)
             omx_clap_lv2_entry_release(entry);
     }
+}
+
+/* a control starts at what its plugin states: 440 with bounds of 0.000001 and 0.5 of the rate is 440 Hz (as a fraction
+ * it was held at 0.5, and blop's oscillators ran at half the sample rate, silent). A control or a number property that
+ * states no default starts at 0, not at the lowest value of its range (blop's amplifier took 96 dB away) */
+static void t_defaults_stated(void)
+{
+    /* The lv2:sampleRate ports of blop and swh, read as their authors mean them. mod-host and jalv start every one at
+     * the number in the description. The two agree with this host where that number is in Hz; where it is a fraction of
+     * the rate they start a filter at 0.1 Hz and a decimator at one sample a second. Output level with noise of -20 dBFS
+     * in, at 48 kHz, measured in mod-host 12335c2, jalv 1.8.0 and omx-clap-host:
+     *                          mod-host starts at  jalv      here      mod-host     jalv         here
+     *   swh bandpass_a_iir     0.1126              0.1126    5403.6    -65.3 dB     -64.9 dB     -20.1 dB
+     *   swh decimator          1                   1         48000     -67.3 dB     -21.0 dB     -20.0 dB
+     *   blop lp4pole           0.5                 0.5       24000     silent       silent       -22.8 dB
+     *   swh triplePara (fc_L)  0.0001              0.0001    4.8       -18.9 dB     -20.0 dB     -20.0 dB
+     *   blop tracker           100                 100       100       -41.8 dB     -41.6 dB     -41.6 dB
+     *   swh analogueOsc        440                 440       440       -6.3 dB      -6.3 dB      -6.3 dB
+     *   swh sinCos             440                 440       440       -3.0 dB      -3.0 dB      -3.0 dB
+     *   swh singlePara         440                 440       440       -20.0 dB     -20.0 dB     -20.0 dB
+     * No default (blop's amplifier): mod-host starts at the lowest value, -96 dB; jalv 1.6 at 0, as here. */
+    static const struct {
+        clap_id id;
+        const char *plugin;
+        double at_48k, at_96k;
+    } real[] = {
+        { 6, "swh bandpass_a_iir center", 5403.6, 10807.2 }, { 7, "swh decimator fs", 48000.0, 96000.0 },
+        { 8, "blop lp4pole cutoff", 24000.0, 48000.0 },      { 9, "swh triplePara fc_L", 4.8, 9.6 },
+        { 10, "blop tracker hattack", 100.0, 100.0 },        { 11, "swh analogueOsc freq", 440.0, 440.0 },
+        { 12, "swh sinCos freq", 440.0, 440.0 },             { 13, "swh singlePara fc", 440.0, 440.0 },
+    };
+    clap_param_info_t freq, gain, level;
+    struct rig g;
+    size_t k;
+
+    if (rig_up(&g, g_fakes, FAKE_HERTZ, 0.0, BLOCK) != 0)
+        return;
+    CHECK(info_of(&g, 3, &freq) && freq.default_value == 440.0 && near(freq.max_value, 24000.0),
+          "defaults: 440 beside a maximum of 0.5 of the rate is 440 Hz (%g..%g, default %g)", freq.min_value, freq.max_value, freq.default_value);
+    for (k = 0; k < sizeof(real) / sizeof(real[0]); k++)
+        CHECK(info_of(&g, real[k].id, &freq) && near(freq.default_value, real[k].at_48k),
+              "defaults: %s starts at %g Hz at 48 kHz, want %g", real[k].plugin, freq.default_value, real[k].at_48k);
+    CHECK(info_of(&g, 4, &gain) && gain.default_value == 0.0, "defaults: a gain of %g..%g that states none starts at %g, want 0",
+          gain.min_value, gain.max_value, gain.default_value);
+    CHECK(patch_info(&g, "Level", &level) && level.default_value == 0.0,
+          "defaults: a number property of %g..%g that states none starts at %g, want 0", level.min_value, level.max_value, level.default_value);
+    CHECK(g.plugin->activate(g.plugin, 48000.0, 1, BLOCK) && g.plugin->start_processing(g.plugin), "defaults: activates at 48 kHz");
+    srate_block(&g, NULL);
+    CHECK(fake_last() && fake_last()->saw_center == 440.0f && fake_last()->saw_width == 0.0f,
+          "defaults: the first run() reads %g Hz and %g dB, want 440 and 0", fake_last() ? fake_last()->saw_center : -1.0f,
+          fake_last() ? fake_last()->saw_width : -1.0f);
+    restart(&g, 96000.0);
+    srate_block(&g, NULL);
+    CHECK(info_of(&g, 3, &freq) && freq.default_value == 440.0 && near(freq.max_value, 48000.0) && fake_last()
+              && fake_last()->saw_center == 440.0f,
+          "defaults: at 96 kHz the bounds follow the rate (up to %g) and the 440 Hz stay (default %g, read %g)", freq.max_value,
+          freq.default_value, fake_last() ? fake_last()->saw_center : -1.0f);
+    for (k = 0; k < sizeof(real) / sizeof(real[0]); k++)
+        CHECK(info_of(&g, real[k].id, &freq) && near(freq.default_value, real[k].at_96k)
+                  && near(param(&g, real[k].id), real[k].at_96k),
+              "defaults: %s stands at %g Hz at 96 kHz, want %g", real[k].plugin, param(&g, real[k].id), real[k].at_96k);
+    rig_down(&g);
+}
+
+/* a stored state keeps its own numbers: one saved while the plugin stood at half the sample rate and at -96 dB (the start
+ * values of 0.44 and before) loads back at exactly those, not at today's start values of 440 Hz and 0 dB */
+static void t_stored_stays(void)
+{
+    struct mem_out saved;
+    struct mem_in given;
+    struct evlist ev;
+    struct rig a, b;
+
+    if (rig_up(&a, g_fakes, FAKE_HERTZ, 48000.0, BLOCK) != 0)
+        return;
+    ev_init(&ev);
+    ev_param(&ev, 3, 24000.0);
+    ev_param(&ev, 4, -96.0);
+    srate_block(&a, &ev);
+    CHECK(param(&a, 3) == 24000.0 && param(&a, 4) == -96.0, "stored: the plugin stands at %g Hz and %g dB, want 24000 and -96",
+          param(&a, 3), param(&a, 4));
+    mo_init(&saved);
+    CHECK(state_of(&a) && state_of(&a)->save(a.plugin, &saved.stream) && saved.n > 0, "stored: its state saves (%zu bytes)", saved.n);
+    rig_down(&a);
+
+    if (rig_up(&b, g_fakes, FAKE_HERTZ, 48000.0, BLOCK) != 0)
+        return;
+    srate_block(&b, NULL);
+    CHECK(param(&b, 3) == 440.0 && param(&b, 4) == 0.0, "stored: a new one stands at %g Hz and %g dB, want 440 and 0", param(&b, 3),
+          param(&b, 4));
+    mi_init(&given, saved.buf, saved.n);
+    CHECK(state_of(&b) && state_of(&b)->load(b.plugin, &given.stream), "stored: the state loads into it");
+    srate_block(&b, NULL);
+    CHECK(param(&b, 3) == 24000.0 && param(&b, 4) == -96.0 && fake_last() && fake_last()->saw_center == 24000.0f
+              && fake_last()->saw_width == -96.0f,
+          "stored: after the load it stands at %g Hz and %g dB and runs with %g and %g, want 24000 and -96", param(&b, 3), param(&b, 4),
+          fake_last() ? fake_last()->saw_center : -1.0f, fake_last() ? fake_last()->saw_width : -1.0f);
+    rig_down(&b);
 }
 
 /* ---- the latency hold, on the pad ---- */
@@ -6294,6 +6392,8 @@ int main(int argc, char **argv)
     t_midi_refusal();
     t_props();
     t_sample_rate();
+    t_defaults_stated();
+    t_stored_stays();
     t_hints();
     for (r = 0; r < N_RATES; r++)
     {

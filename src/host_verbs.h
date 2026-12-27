@@ -57,6 +57,8 @@
 ************************************************************************************************************************
 */
 
+/* the third word of chain_ports, the one form there is: each member of the chain has ports of its own */
+#define HOST_CHAIN_PORTS_MEMBER     "member"
 /* the word for what is not there: no colour in track_info, an empty slot of remote_page_get, no note input */
 #define HOST_WORD_NONE          "-"
 /* the load keys preset_get gives besides an LV2 preset's URI: a preset of a PLUGIN location, and of a FILE location

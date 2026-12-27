@@ -30,6 +30,9 @@
  *   nosize   the #nosize twin, eg-params' way: no rsz:minimumSize, so the host alone sizes the buffer: a path and a label of
  *            4095 bytes each are taken and reach the plugin whole, the file it names is kept by the state, and one byte
  *            more is refused
+ *   saved    a state saved right after a file was set, the cycles running on a thread of their own: SAVED_ROUNDS times two
+ *            files in turn, on the first plugin and on the asked twin, whose state names a file only once its worker's
+ *            answer is back: every state names the file just set. And a host whose cycles stand still is not held up
  *   notes    the #nosize-midi twin, its patch input the MIDI input too: a path of 4095 bytes arrives in a block that
  *            carries NOTES notes
  *
@@ -37,9 +40,12 @@
  */
 #include <limits.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -61,6 +67,8 @@
 #define LONGEST 4095u           // the longest text a property takes: LV2_CORE_TEXT_MAX less its NUL
 #define NOTES 40u               // the notes beside a text in one block of the shared port
 #define WAIT_BLOCKS 4000u
+#define SAVED_ROUNDS 20u
+#define SAVED_WAIT_US 5000000u  // what a save may wait for a plugin to have its file: far above what this one needs
 
 static int g_failures;
 #define CHECK(cond, ...)                                                                                                    \
@@ -159,8 +167,8 @@ static int find(struct omx_clap_instance *in, const char *symbol, omx_clap_prope
 }
 
 /* opened, its state loaded when one is given (the adapter applies a held state at its plugin's activate, as a fresh
- * instance's restore), then activated and its cycles started */
-static struct omx_clap_instance *open_uri(const clap_plugin_entry_t *entry, const char *uri, const void *state, size_t len)
+ * instance's restore), then activated: no cycle may run it yet */
+static struct omx_clap_instance *open_idle(const clap_plugin_entry_t *entry, const char *uri, const void *state, size_t len)
 {
     char why[OMX_CLAP_WHY_MAX] = "";
     struct omx_clap_instance *in = NULL;
@@ -175,8 +183,88 @@ static struct omx_clap_instance *open_uri(const clap_plugin_entry_t *entry, cons
         CHECK(loaded == 0, "a fresh instance loads the state (%d)", loaded);
     }
     CHECK(omx_clap_host_activate(in, RATE, BLOCK, why) == 0, "it activates (%s)", why);
-    omx_clap_host_publish(in, pthread_self());
     return in;
+}
+
+/* open_idle, and its cycles started on this thread */
+static struct omx_clap_instance *open_uri(const clap_plugin_entry_t *entry, const char *uri, const void *state, size_t len)
+{
+    struct omx_clap_instance *in = open_idle(entry, uri, state, len);
+
+    if (in)
+        omx_clap_host_publish(in, pthread_self());
+    return in;
+}
+
+/* cycles on a thread of their own, as an audio server runs them: one a millisecond from go 1 until go 2 */
+struct cycles
+{
+    struct omx_clap_instance *in;
+    atomic_int go;
+};
+
+static void *cycles_run(void *arg)
+{
+    struct cycles *c = arg;
+    float l[BLOCK] = { 0 }, r[BLOCK] = { 0 };
+    int go;
+
+    while ((go = atomic_load(&c->go)) != 2)
+    {
+        if (go)
+            omx_clap_host_run(c->in, l, r, BLOCK);
+        usleep(1000);
+    }
+    return NULL;
+}
+
+/* saved: `first` and `second` set in turn on `uri`, a state saved at once after each: every one names the file just set */
+static void saved_at_once(const clap_plugin_entry_t *entry, const char *uri, const char *what, const char *first, const char *second)
+{
+    static unsigned char state[65536];
+    char why[OMX_CLAP_LV2_WHY_MAX] = "";
+    struct cycles c = { open_idle(entry, uri, NULL, 0), 0 };
+    struct timespec t0, t1;
+    uint32_t round, settled = 0, named = 0;
+    pthread_t thread;
+    size_t len;
+    int ret;
+
+    if (!c.in)
+        return;
+    if (pthread_create(&thread, NULL, cycles_run, &c) != 0)
+    {
+        CHECK(0, "saved: %s: no thread for its cycles", what);
+        return;
+    }
+    omx_clap_host_publish(c.in, thread);
+    atomic_store(&c.go, 1);
+    for (round = 0; round < SAVED_ROUNDS; round++)
+    {
+        const char *file = round & 1u ? second : first;
+
+        if (omx_clap_lv2_patch_text_set(c.in->plugin, GAINFILE_URI, file, why) != 0)
+            continue;
+        settled += omx_clap_lv2_settle(c.in->plugin, SAVED_WAIT_US) == 0;
+        len = 0;
+        if (omx_clap_host_state_save(c.in, state, sizeof(state) - 1u, &len) != 0)
+            continue;
+        state[len] = '\0';
+        named += strstr((const char *)state, file) != NULL;
+    }
+    CHECK(settled == SAVED_ROUNDS, "saved: %s: the plugin has each file in time (%u of %u, %s)", what, settled, SAVED_ROUNDS, why);
+    CHECK(named == SAVED_ROUNDS, "saved: %s: a state saved right after a file was set names it (%u of %u)", what, named, SAVED_ROUNDS);
+    omx_clap_request_stop(&c.in->stage);
+    CHECK(omx_clap_host_unpublish(c.in, 10, 1000000) == 0, "saved: %s: it stops", what);
+    atomic_store(&c.go, 2);
+    pthread_join(thread, NULL);
+    // no cycle runs any more: the file stays on its way, and the save goes on without it long before its time is over
+    CHECK(omx_clap_lv2_patch_text_set(c.in->plugin, GAINFILE_URI, first, why) == 0, "saved: %s: a file no block takes (%s)", what, why);
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    ret = omx_clap_lv2_settle(c.in->plugin, SAVED_WAIT_US);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    CHECK(ret == -1 && t1.tv_sec - t0.tv_sec < 3, "saved: %s: with no cycle it is told so (%d) and not held up", what, ret);
+    omx_clap_host_close(c.in);
 }
 
 /* a load is newer than every text set before it: the state's label stays, over a set the plugin was not yet given and at a
@@ -530,6 +618,78 @@ int main(int argc, char **argv)
         CHECK(omx_clap_lv2_path_roots(0, NULL, NULL, lv2_why) == 0, "rooted: the roots are cleared");
     }
 
+    /* linked: a host may run in a world of links made for one run, as a worker of plugin-hostd does; a file the plugin names
+     * inside such a bundle is stored by the bundle's own path, so the state and the preset outlive the world */
+    {
+        char world[PATH_MAX / 4], own[PATH_MAX / 4], link[PATH_MAX / 2], inner[PATH_MAX], through[PATH_MAX], preset[PATH_MAX], line[4096];
+        char resolved[PATH_MAX], snap[PATH_MAX / 4];
+        int named = 0, in_world = 0;
+
+        CHECK(realpath(dir, resolved) != NULL, "linked: the test's folder resolves");
+        snprintf(own, sizeof(own), "%.*s/kit.lv2", PATH_MAX / 8, resolved);
+        snprintf(world, sizeof(world), "%.*s/world-w1", PATH_MAX / 8, resolved);
+        snprintf(link, sizeof(link), "%s/kit.lv2", world);
+        snprintf(snap, sizeof(snap), "%.*s/linked", PATH_MAX / 8, resolved);
+        if (mkdir(snap, 0700) != 0 || mkdir(own, 0700) != 0 || mkdir(world, 0700) != 0 || symlink(own, link) != 0)
+            return 2;
+        snprintf(inner, sizeof(inner), "%s/manifest.ttl", own);
+        if (!(f = fopen(inner, "w")) || fclose(f) != 0)
+            return 2;
+        snprintf(inner, sizeof(inner), "%s/gain.txt", own);
+        snprintf(through, sizeof(through), "%s/gain.txt", link);
+        if (!(f = fopen(inner, "w")))
+            return 2;
+        fprintf(f, "-12\n");
+        fclose(f);
+        if (!(a = open_one(entry, NULL, 0)))
+            return 1;
+        unset = level_steady(a);
+        CHECK(find(a, "gainfile", &path) && omx_clap_host_property_set(a, path.id, through, why) == 0, "linked: the path is set (%s)", why);
+        (void)level_after(a, unset, 1e-6f);
+        // with no folder named, then into a folder: the latter is the one loaded below
+        for (named = 0; named < 2; named++)
+        {
+            omx_clap_lv2_state_folder_set(named ? snap : NULL);
+            CHECK(omx_clap_host_state_save(a, state, sizeof(state) - 1u, &state_len) == 0 && state_len > 0, "linked: the state saves");
+            omx_clap_lv2_state_folder_set(NULL);
+            state[state_len] = '\0';
+            CHECK(!strstr((const char *)state, "world-w1") && strstr((const char *)state, "kit.lv2/gain.txt"),
+                  "linked: a state saved %s names the file by its bundle's own path", named ? "into a folder" : "with no folder");
+        }
+        snprintf(preset, sizeof(preset), "%.*s/mine.preset.lv2", PATH_MAX / 8, resolved);
+        CHECK(omx_clap_lv2_preset_save(a->plugin, preset, "mine.ttl", "Mine") == 0, "linked: a preset saves");
+        snprintf(preset, sizeof(preset), "%.*s/mine.preset.lv2/mine.ttl", PATH_MAX / 8, resolved);
+        f = fopen(preset, "r");
+        for (named = 0; f && fgets(line, sizeof(line), f);)
+        {
+            named += strstr(line, inner) != NULL;
+            in_world += strstr(line, "world-w1") != NULL;
+        }
+        CHECK(f && named && !in_world, "linked: the preset names the file by its bundle's own path (%d) and never by the world (%d)", named,
+              in_world);
+        if (f)
+            fclose(f);
+        stop_one(a);
+        CHECK(unlink(link) == 0 && rmdir(world) == 0, "linked: the world is gone");
+        omx_clap_lv2_state_folder_set(snap);
+        {
+            char lwhy[OMX_CLAP_WHY_MAX] = "";
+
+            b = NULL;
+            CHECK(omx_clap_host_open_entry(entry, FIXTURE_URI, &b, lwhy) == 0 && b, "linked: a fresh instance opens (%s)", lwhy);
+            if (!b)
+                return 1;
+            CHECK(omx_clap_host_state_load(b, state, state_len) == 0, "linked: it loads the state");
+            omx_clap_lv2_state_folder_set(NULL);
+            CHECK(omx_clap_host_activate(b, RATE, BLOCK, lwhy) == 0, "linked: it activates (%s)", lwhy);
+            omx_clap_host_publish(b, pthread_self());
+        }
+        restored = level_steady(b);
+        CHECK(fabs(20.0 * log10((double)restored / 0.5) + 12.0) < 0.01, "linked: the state plays at -12.00 dB without the world (%.3f)",
+              20.0 * log10((double)restored / 0.5));
+        stop_one(b);
+    }
+
     /* asked: the value is the plugin's, asked of it, never the host's last write */
     if (!(a = open_uri(entry, ASKED_URI, NULL, 0)))
         return 1;
@@ -565,6 +725,8 @@ int main(int argc, char **argv)
         uint32_t round, loaded = 0, clobbered = 0;
 
         snprintf(other, sizeof(other), "%s/gain-6.txt", dir);
+        saved_at_once(entry, FIXTURE_URI, "a file run() takes", file, other);
+        saved_at_once(entry, ASKED_URI, "a file the worker reads", file, other);
         f = fopen(other, "w");
         if (!f)
             return 2;

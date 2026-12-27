@@ -2,15 +2,15 @@ Breaks the check of fuzz/fuzz_manifest.c:197 (the URI's copy is twice its size).
 Caught by the seed input "whole" of fuzz_manifest.
 
 diff --git a/src/lv2_locate.c b/src/lv2_locate.c
-index 5b7ac67..33013de 100644
+index 212ad2ff..afafb4bc 100644
 --- a/src/lv2_locate.c
 +++ b/src/lv2_locate.c
-@@ -112,7 +112,7 @@ int lv2_locate_manifest_readings(const char *text, const char *uri, size_t *read
+@@ -226,7 +226,7 @@ static char *whole_name(const char *uri, size_t uri_len)
+     char *whole;
  
-     if (uri_len == 0)
-         return 0;
+     OMXC_PRE(uri[uri_len] == '\0');
 -    whole = malloc(uri_len + 3);
 +    whole = malloc(uri_len * 2 + 3);
-     if (!whole)
-         return LV2_LOCATE_READ_FAILED;
-     snprintf(whole, uri_len + 3, "<%s>", uri);
+     if (whole)
+         snprintf(whole, uri_len + 3, "<%s>", uri);
+     OMXC_POST(!whole || whole[uri_len + 1] == '>');

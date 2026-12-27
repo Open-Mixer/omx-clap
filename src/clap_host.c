@@ -831,6 +831,13 @@ static const clap_host_remote_controls_t g_host_remote_controls = { host_remote_
 
 static const char *const g_extension_ids[] = CLAP_HOST_EXTENSIONS_INIT;
 
+/* how long a write waits for room in a full queue: more than a block of 2048 frames at 44100 Hz */
+#define QUEUE_ROOM_US 50000u
+#define BLOCK_END_POLL_US 100u     // the look at a block that is running: a client waits for its answer
+
+/* `valid` of a shadow (host.h), 0 with no write in it */
+enum { SHADOW_QUEUED = 1, SHADOW_TAKEN = 2 };
+
 /* The extensions a plugin asked for and the host did not offer, once per (instance, id): a fixed table shared by every
  * instance, so the public instance keeps its layout and nothing is allocated where get_extension runs, which may be any
  * thread. The lookup and the claim of a slot are one step under a flag, so an id asked from two threads at once is
@@ -1174,6 +1181,7 @@ struct note_block
 {
     struct omx_clap_note_store store;   // at offset 0: freeing note_store frees the block
     struct omx_clap_note_ids ids;
+    struct omx_clap_channel_kept kept[OMX_CLAP_CHANNELS];
 };
 
 /* round `n` up to `a`, a power of two */
@@ -1305,10 +1313,29 @@ static int aux_reserve(struct omx_clap_instance *in)
     return 0;
 }
 
-/* what the instance holds for its note ports, sized after describe: the note input's storage and the note output's ring.
- * Either, once held, is kept to close: a reader may still hold it. */
+/**
+ * Gives `n`, a declared note input's ids, the storage of what its channels last sent.
+ *
+ * PRE: `kept` is OMX_CLAP_CHANNELS values that live as long as `n`, zeroed; the audio thread does not run on `n` yet
+ * POST: none
+ */
+static void note_ids_keep(struct omx_clap_note_ids *n, struct omx_clap_channel_kept *kept)
+{
+    OMXC_PRE(n != NULL && kept != NULL);
+    n->kept = kept;
+    OMXC_INVARIANT(n->n_free <= OMX_CLAP_NOTE_IDS);
+}
+
+/**
+ * What the instance holds for its note ports, sized after describe: the note input's storage and the note output's ring.
+ * Either, once held, is kept to close: a reader may still hold it. Returns 0, or -1 when memory ended.
+ *
+ * PRE: `in` is described (its note port counts are set)
+ * POST: on 0 a declared note input has its store, its ids and its channels' kept values
+ */
 static int capacity_fit(struct omx_clap_instance *in)
 {
+    OMXC_PRE(in != NULL);
     if (CAP_NOTES(in->note_inputs) && !in->note_store)
     {
         struct note_block *nb = calloc(1, sizeof(*nb));
@@ -1317,9 +1344,11 @@ static int capacity_fit(struct omx_clap_instance *in)
             return -1;
         in->note_store = &nb->store;
         in->note_ids = &nb->ids;
+        note_ids_keep(in->note_ids, nb->kept);
     }
     if (CAP_NOTES(in->note_outputs) && !in->note_out && !(in->note_out = calloc(1, sizeof(*in->note_out))))
         return -1;
+    OMXC_POST(!CAP_NOTES(in->note_inputs) || (in->note_store && in->note_ids && in->note_ids->kept));
     return 0;
 }
 
@@ -2395,30 +2424,52 @@ static int bind_stage(struct omx_clap_instance *in)
     return 0;
 }
 
-/* control thread: (re)arm the bypass dry-path delay for the latency just published (#1) — a commanded bypass's dry
+/** The invariant of a bypass delay, checked on the control thread, which alone writes these fields.
+ * PRE: d != NULL, no thread changing it.
+ * POST: none. */
+static void bypass_delay_check(const struct omx_clap_bypass_delay *d)
+{
+    const uint32_t cap = d ? atomic_load(&d->cap) : 0u;
+
+    OMXC_PRE(d != NULL);
+    OMXC_INVARIANT(cap == 0u || (d->ring != NULL && d->channels != 0u && d->frames < cap));
+}
+
+/** control thread: (re)arm the bypass dry-path delay for the latency just published (#1) — a commanded bypass's dry
  * path is then delayed the same frames the wet path costs, so bypass does not shift alignment against the rest of
  * the chain's own compensation. Ringed per main output channel, sized frames + 1 so a full delay never reads the
  * sample just written; frames 0 disarms it, the dry path the immediate copy it always was. The ring is allocated
- * before the audio role is taken and the old one freed after it is released; the swap alone runs under the role, so
- * the RT never sees a half-built ring and neither the RT nor the role's hold allocates. A failed allocation keeps the
- * ring it had. */
+ * before the audio role is taken and the old one freed after it is released, so neither the RT nor the role's hold
+ * allocates. A held stage's block reads the ring as well (omx_clap_bypass_held), so the delay is shut before the role is
+ * taken: the wait for the cycle under way ends the last block that may be reading it, and no block after it touches it
+ * until the new ring is in place.
+ * PRE: in != NULL, the instance's ports known; the control thread.
+ * POST: the delay is of `frames`, or, when its ring could not be allocated, the one it was. */
 static void arm_bypass_delay(struct omx_clap_instance *in, uint32_t frames)
 {
-    struct omx_clap_bypass_delay *const d = &in->bypass_delay;
-    // a ring for each leg of the two-leg lane too, which a mono main output still feeds both of
-    const uint32_t channels = in->main_out.channels > 2u ? in->main_out.channels : 2u;
-    const size_t floats = omx_clap_bypass_delay_floats_slack(channels, frames, in->max_block);
+    struct omx_clap_bypass_delay *d;
     struct omx_clap_role role;
+    uint32_t channels, cap;
+    size_t floats;
     float *ring = NULL, *old;
 
-    if (floats ? frames == d->frames && channels == d->channels && d->cap == frames + 1u + in->max_block : d->ring == NULL)
+    OMXC_PRE(in != NULL && in->max_block > 0u);
+    d = &in->bypass_delay;
+    cap = atomic_load(&d->cap);
+    // a ring for each leg of the two-leg lane too, which a mono main output still feeds both of
+    channels = in->main_out.channels > 2u ? in->main_out.channels : 2u;
+    floats = omx_clap_bypass_delay_floats_slack(channels, frames, in->max_block);
+    if (floats ? frames == d->frames && channels == d->channels && cap == frames + 1u + in->max_block : d->ring == NULL)
         return;     // the ring already serves this latency: nothing to rearm
     if (floats && !(ring = calloc(floats, sizeof(float))))
         return;
+    atomic_store(&d->cap, 0u);      // shut: no block that begins from here on touches the ring
     omx_clap_host_take_role(in, &role);
     old = omx_clap_bypass_delay_set_slack(d, ring, channels, frames, in->max_block);
     omx_clap_host_release_role(in, &role, role.state);
     free(old);
+    bypass_delay_check(d);
+    OMXC_POST(d->frames == frames);
 }
 
 static void publish_latency(struct omx_clap_instance *in)
@@ -3946,8 +3997,8 @@ void omx_clap_host_arm(struct omx_clap_instance *in)
 
 /** Unpublish (host.h): the stop asked of the RT and waited for on the clock, `timeout_us` at most, polling every `poll_us`.
  * PRE: in != NULL.
- * POST: 0 with the stage IDLE and the audio role released; -1 with the stage STOPPING when last looked at, `timeout_us`
- * passed on the clock since the call: a cycle may still answer. */
+ * POST: 0 with the stage IDLE and the audio role released; -1 with the stage PROCESSING again, `timeout_us` passed on the
+ * clock since the call: no cycle answered, and those that come later run the plugin. */
 int omx_clap_host_unpublish(struct omx_clap_instance *in, unsigned poll_us, unsigned timeout_us)
 {
     uint32_t st;
@@ -3961,7 +4012,11 @@ int omx_clap_host_unpublish(struct omx_clap_instance *in, unsigned poll_us, unsi
         if (now_ns() >= deadline)
         {
             OMXC_POST(st == OMX_CLAP_STOPPING);
-            return -1;
+            // the ask is taken back: left standing, the next cycle would stop a plugin nobody arms again. It fails when a
+            // cycle answered since the look above: stopped after all
+            if (atomic_compare_exchange_strong(&in->stage.state, &st, OMX_CLAP_PROCESSING))
+                return -1;
+            continue;
         }
         usleep(poll_us);
     }
@@ -4105,11 +4160,118 @@ uint32_t omx_clap_host_latency(const struct omx_clap_instance *in)
     return atomic_load_explicit(&in->stage.latency_frames, memory_order_relaxed);
 }
 
+static void properties_flush(struct omx_clap_instance *in);
+
+/** Whether the cycles pass the dry through and no longer run the plugin: its bypass or its fault commanded, and the block
+ * that faded to the dry done. Nothing takes what waits in its rings then. Not so for a plugin the trap caught, which is
+ * never called again.
+ * PRE: in != NULL.
+ * POST: none. */
+static int steadily_dry(struct omx_clap_instance *in)
+{
+    OMXC_PRE(in != NULL);
+    return (atomic_load(&in->stage.h.bypass) != 0u || atomic_load(&in->stage.h.fault) != OMX_HOSTED_FAULT_NONE) &&
+           atomic_load(&in->stage.h.rendered_wet) == 0u && !instance_trapped(in);
+}
+
+/** What is queued into the plugin through params.flush, OMX_HOSTED_STAGE_EVENTS_PER_BLOCK at a time. The plugin holds every
+ * write of the host after it, so its own values are the ones to tell.
+ * PRE: the plugin has params.flush, and no cycle runs it: the caller holds the audio role, or the stage is idle or stopped.
+ * POST: nothing is queued. */
+static void queue_flush(struct omx_clap_instance *in)
+{
+    uint32_t i, left;
+
+    OMXC_PRE(in->params != NULL && in->params->flush != NULL);
+    while (omx_clap_queue_pending(&in->stage.queue) > 0)
+    {
+        omx_clap_drain(&in->stage);
+        omx_abi_g(OMX_ABI_GUARD_OF(in), "params.flush", (const void *)in->params->flush, OMX_ABI_A(in->plugin), OMX_ABI_A(&in->stage.in_events),
+                  OMX_ABI_A(&in->stage.out_events), 0, 0, 0);
+        in->stage.n_events = 0;
+    }
+    for (i = 0; i < in->shadow_n; i++)
+        if (in->shadow[i].valid == SHADOW_QUEUED)
+            in->shadow[i].valid = SHADOW_TAKEN;
+    left = omx_clap_queue_pending(&in->stage.queue);
+    OMXC_POST(left == 0);
+}
+
+/** What waits for a plugin no cycle runs, given to it now: the queued values, then the property sets. A plugin that plays
+ * is not touched, its next cycle takes them.
+ * PRE: in != NULL.
+ * POST: with the plugin steadily dry at the call and its params.flush there, no value is queued. */
+static void dry_deliver(struct omx_clap_instance *in)
+{
+    uint32_t left;
+
+    OMXC_PRE(in != NULL);
+    if (!in->active || !steadily_dry(in))
+        return;
+    omx_clap_host_param_deliver(in);
+    if (in->extra_in && omx_msgring_used(in->extra_in) != 0)
+        properties_flush(in);
+    left = omx_clap_queue_pending(&in->stage.queue);
+    OMXC_POST(left == 0 || !in->params || !in->params->flush);
+}
+
+/** Room for one more record in a full queue. A plugin that plays takes OMX_HOSTED_STAGE_EVENTS_PER_BLOCK of them a block and is
+ * waited for, QUEUE_ROOM_US at most; the control thread delivers them itself when no cycle runs it: none came in that
+ * time, the stage is stopped, or it is steadily dry. A plugin that plays is never held out of a block for it.
+ * PRE: in != NULL and active.
+ * POST: 1 with room for a record; 0 with none, for a plugin that takes nothing in either way. */
+static int queue_room(struct omx_clap_instance *in)
+{
+    const uint64_t deadline = deadline_ns(QUEUE_ROOM_US);
+    uint32_t runs, left;
+
+    OMXC_PRE(in != NULL && in->active);
+    runs = atomic_load(&in->stage.h.runs);
+    if (instance_trapped(in))
+        return 0;
+    while ((left = omx_clap_queue_pending(&in->stage.queue)) >= OMX_HOSTED_STAGE_PARAM_QUEUE_DEPTH && !steadily_dry(in) &&
+           !omx_clap_stopped(&in->stage) && now_ns() < deadline)
+        usleep(OMX_HOSTED_STAGE_ROLE_POLL_US);
+    if (left >= OMX_HOSTED_STAGE_PARAM_QUEUE_DEPTH &&
+        (steadily_dry(in) || omx_clap_stopped(&in->stage) || atomic_load(&in->stage.h.runs) == runs))
+    {
+        omx_clap_host_param_deliver(in);
+        left = omx_clap_queue_pending(&in->stage.queue);
+    }
+    OMXC_POST(left <= OMX_HOSTED_STAGE_PARAM_QUEUE_DEPTH);
+    return left < OMX_HOSTED_STAGE_PARAM_QUEUE_DEPTH;
+}
+
+/** A record of the control thread into the queue, which is given room when it is full.
+ * PRE: in != NULL and active.
+ * POST: 0 with it queued behind `*before` others, or -1 with nothing queued. */
+static int queue_push(struct omx_clap_instance *in, clap_id id, uint16_t type, double value, void *cookie, uint32_t *before)
+{
+    int ret;
+
+    OMXC_PRE(in != NULL && in->active && before != NULL);
+    *before = omx_clap_queue_pending(&in->stage.queue);
+    ret = omx_clap_param_push_kind(&in->stage, id, type, value, cookie);
+    if (ret != 0 && queue_room(in))
+    {
+        *before = omx_clap_queue_pending(&in->stage.queue);
+        ret = omx_clap_param_push_kind(&in->stage, id, type, value, cookie);
+    }
+    OMXC_POST(ret != 0 || *before < OMX_HOSTED_STAGE_PARAM_QUEUE_DEPTH);
+    return ret;
+}
+
+/** The bypass (host.h). What was queued before the plugin is engaged again is in it before its first block, so that block
+ * starts at the new values and does not glide to them.
+ * PRE: in != NULL.
+ * POST: the stage's bypass is what was asked. */
 void omx_clap_host_bypass(struct omx_clap_instance *in, int on)
 {
     struct omx_clap_role role;
-    const uint32_t was = in->bypass_wanted;
+    uint32_t was, now;
 
+    OMXC_PRE(in != NULL);
+    was = in->bypass_wanted;
     in->bypass_wanted = on ? 1u : 0u;
     // a bypass, an inactive instance, or an off that was already off: the flag alone. A live engaged stage is never held
     // for a redundant off, which would pass one block dry and fade back in
@@ -4121,6 +4283,12 @@ void omx_clap_host_bypass(struct omx_clap_instance *in, int on)
     // re-engage: a plugin that sat idle through a steady bypass may hold a frozen tail. It is reset here, on the control
     // thread holding the audio role, before the stage resumes; the RT body never calls reset()
     omx_clap_host_take_role(in, &role);
+    if (in->params && in->params->flush && !instance_trapped(in))
+    {
+        queue_flush(in);
+        if (in->extra_in && omx_msgring_used(in->extra_in) != 0)
+            properties_flush(in);
+    }
     if (in->stage.need_reset)
     {
         if (in->plugin->reset)
@@ -4132,6 +4300,8 @@ void omx_clap_host_bypass(struct omx_clap_instance *in, int on)
     }
     omx_clap_set_bypass(&in->stage, 0);
     omx_clap_host_release_role(in, &role, role.state);
+    now = atomic_load(&in->stage.h.bypass);
+    OMXC_POST(now == 0u);
 }
 
 void omx_clap_host_set_tempo(struct omx_clap_instance *in, const struct omx_clap_tempo *tempo)
@@ -4324,66 +4494,100 @@ int omx_clap_host_param_roster(struct omx_clap_instance *in, struct omx_clap_par
     return (int)k;
 }
 
+/** A row write (host.h): queued, with the shadow that answers for it until a cycle has taken it, and delivered at once when
+ * no cycle runs the plugin.
+ * PRE: in != NULL.
+ * POST: 0 with the value queued or in the plugin, or -1 with nothing changed. */
 int omx_clap_host_param_write(struct omx_clap_instance *in, clap_id id, double value)
 {
     clap_param_info_t info;
     struct omx_clap_shadow *s;
+    uint32_t before, under_way, runs;
 
+    OMXC_PRE(in != NULL);
     if (!isfinite(value))
         return -1;   // a NaN or infinity makes the plugin's output non-finite and faults the stage for good
     if (info_of(in, id, &info) != 0 || !is_row(&info))
         return -1;
     if (!in->active)
         return -1;
-    if (omx_clap_param_push(&in->stage, id, value, info.cookie) != 0)
+    if (queue_push(in, id, 0, value, info.cookie, &before) != 0)
         return -1;
     s = shadow_of(in, id, 1);
     if (s)
     {
+        // the block that takes it: the next one, later by one for each full block of records before it, and by one for a
+        // block under way, which may have taken its records already. That one is looked at before the count: a block that
+        // ends in between is counted, never missed.
+        under_way = atomic_load(&in->stage.in_cycle) != 0u;
+        runs = atomic_load(&in->stage.h.runs);
         s->delivered = value;
-        s->cycle = atomic_load_explicit(&in->stage.h.runs, memory_order_relaxed);
-        s->valid = 1;
+        s->cycle = runs + before / OMX_HOSTED_STAGE_EVENTS_PER_BLOCK + under_way;
+        s->valid = SHADOW_QUEUED;
     }
+    dry_deliver(in);
+    OMXC_POST(!s || (s->valid != 0 && s->delivered == value));
     return 0;
 }
 
+/** params.flush on a stage that is idle or stopped (host.h).
+ * PRE: in != NULL.
+ * POST: 0 with nothing queued, or -1. */
 int omx_clap_host_param_flush(struct omx_clap_instance *in)
 {
-    uint32_t st;
+    uint32_t st, left;
 
-    if (!in->active || !in->params)
+    OMXC_PRE(in != NULL);
+    if (!in->active || !in->params || !in->params->flush)
         return -1;
     st = atomic_load_explicit(&in->stage.state, memory_order_acquire);
     if (st != OMX_CLAP_IDLE && st != OMX_CLAP_STOPPED)
         return -1;      // never while the RT drains
-    while (omx_clap_queue_pending(&in->stage.queue) > 0)
-    {
-        omx_clap_drain(&in->stage);
-        omx_abi_g(OMX_ABI_GUARD_OF(in), "params.flush", (const void *)in->params->flush, OMX_ABI_A(in->plugin), OMX_ABI_A(&in->stage.in_events),
-                  OMX_ABI_A(&in->stage.out_events), 0, 0, 0);
-        in->stage.n_events = 0;
-    }
+    queue_flush(in);
+    left = omx_clap_queue_pending(&in->stage.queue);
+    OMXC_POST(left == 0);
     return 0;
 }
 
+/** The queued writes into the plugin with the audio role taken (host.h). Nothing queued takes no role: a cycle that arrives
+ * is not held for it.
+ * PRE: in != NULL.
+ * POST: nothing is queued on an active instance with params.flush. */
 void omx_clap_host_param_deliver(struct omx_clap_instance *in)
 {
     struct omx_clap_role role;
+    uint32_t left;
 
-    if (!in->active || !in->params || !in->params->flush)
+    OMXC_PRE(in != NULL);
+    if (!in->active || !in->params || !in->params->flush || omx_clap_queue_pending(&in->stage.queue) == 0)
         return;
     omx_clap_host_take_role(in, &role);
-    while (omx_clap_queue_pending(&in->stage.queue) > 0)
-    {
-        omx_clap_drain(&in->stage);
-        omx_abi_g(OMX_ABI_GUARD_OF(in), "params.flush", (const void *)in->params->flush, OMX_ABI_A(in->plugin), OMX_ABI_A(&in->stage.in_events),
-                  OMX_ABI_A(&in->stage.out_events), 0, 0, 0);
-        in->stage.n_events = 0;
-    }
+    queue_flush(in);
+    left = omx_clap_queue_pending(&in->stage.queue);
     omx_clap_host_release_role(in, &role, role.state);
+    OMXC_POST(left == 0);
 }
 
-/** Settle (host.h): the queued writes waited for on the clock, `timeout_us` at most; delivered when no cycle took them.
+/** The block that is running now is waited for, up to `deadline`: an empty queue says its values are in a block's list, not
+ * that the plugin has seen them (#91). Nothing to wait for between two blocks.
+ * PRE: in != NULL. Control thread.
+ * POST: the block that ran at the call has ended, or the deadline has passed. */
+static void block_ended(struct omx_clap_instance *in, uint64_t deadline)
+{
+    uint32_t runs, now, cycle;
+
+    OMXC_PRE(in != NULL);
+    runs = atomic_load(&in->stage.h.runs);
+    do
+    {
+        cycle = atomic_load(&in->stage.in_cycle);
+        now = atomic_load(&in->stage.h.runs);
+    } while (cycle != 0 && now == runs && now_ns() < deadline && usleep(BLOCK_END_POLL_US) == 0);
+    OMXC_POST(cycle == 0 || now != runs || now_ns() >= deadline);
+}
+
+/** Settle (host.h): the queued writes waited for on the clock, `timeout_us` at most, and the block that took them;
+ * delivered when no cycle took them, at once when the plugin is steadily dry.
  * PRE: in != NULL.
  * POST: on an active instance with params.flush, nothing is queued or a cycle ran since the call. */
 void omx_clap_host_settle(struct omx_clap_instance *in, unsigned timeout_us)
@@ -4397,14 +4601,16 @@ void omx_clap_host_settle(struct omx_clap_instance *in, unsigned timeout_us)
     deadline = deadline_ns(timeout_us);
     if (!in->active)
         return;
-    while ((left = omx_clap_queue_pending(&in->stage.queue)) > 0 && now_ns() < deadline)
+    while ((left = omx_clap_queue_pending(&in->stage.queue)) > 0 && !steadily_dry(in) && now_ns() < deadline)
         usleep(OMX_HOSTED_STAGE_ROLE_POLL_US);
     ran = atomic_load(&in->stage.h.runs) != runs;
-    if (left > 0 && !ran)
+    if (left > 0 && (!ran || steadily_dry(in)))
     {
         omx_clap_host_param_deliver(in);
         left = omx_clap_queue_pending(&in->stage.queue);
     }
+    else if (left == 0)
+        block_ended(in, deadline);
     OMXC_POST(!in->params || !in->params->flush || left == 0 || ran);
 }
 
@@ -4439,16 +4645,29 @@ int omx_clap_host_param_row_of(struct omx_clap_instance *in, clap_id id, struct 
     return 0;
 }
 
+/** What a param_get answers (host.h). A write that is in the plugin is the plugin's from then on: a load or the plugin itself
+ * may have changed it since.
+ * PRE: in != NULL and value != NULL.
+ * POST: 0 with `*value`, or -1. */
 int omx_clap_host_param_value(struct omx_clap_instance *in, clap_id id, double *value)
 {
-    const struct omx_clap_shadow *s = shadow_of(in, id, 0);
+    struct omx_clap_shadow *s;
+    int ret;
 
-    if (s && s->valid && atomic_load_explicit(&in->stage.h.runs, memory_order_relaxed) <= s->cycle)
+    OMXC_PRE(in != NULL && value != NULL);
+    s = shadow_of(in, id, 0);
+    if (s && s->valid == SHADOW_QUEUED)
     {
-        *value = s->delivered;
-        return 0;
+        if ((int32_t)(atomic_load(&in->stage.h.runs) - s->cycle) <= 0)
+        {
+            *value = s->delivered;
+            return 0;
+        }
+        s->valid = SHADOW_TAKEN;
     }
-    return omx_clap_host_param_read(in, id, value);
+    ret = omx_clap_host_param_read(in, id, value);
+    OMXC_POST(ret == 0 || ret == -1);
+    return ret;
 }
 
 int omx_clap_host_param_compare(struct omx_clap_instance *in, clap_id id, double *applied)
@@ -4482,8 +4701,6 @@ int omx_clap_host_state_save(struct omx_clap_instance *in, void *buf, size_t cap
     *len = b.len;
     return 0;
 }
-
-static void properties_flush(struct omx_clap_instance *in);
 
 /** state.load and preset-load's from_location are main-thread calls and a plugin may answer false while it processes, as
  * most of omx-plugins do, so a running instance is taken out of processing first: the cycles pass its lane through, with the plugin active and its
@@ -4689,6 +4906,9 @@ static void properties_flush(struct omx_clap_instance *in)
     omx_clap_host_release_role(in, &role, role.state);
 }
 
+/** A property set (host.h).
+ * PRE: why != NULL.
+ * POST: 0 with `why` empty, or -1 with the refusal in it. */
 int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const char *value, char why[OMX_CLAP_WHY_MAX])
 {
     unsigned char rec[sizeof(clap_id) + OMX_CLAP_PROPERTY_VALUE_MAX];
@@ -4696,6 +4916,7 @@ int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const c
     size_t len;
     uint32_t i, st;
 
+    OMXC_PRE(why != NULL);
     for (i = 0; in && i < in->n_properties; i++)
         if (omx_clap_host_property_info(in, i, &info) == 0 && info.id == id)
             break;
@@ -4718,11 +4939,12 @@ int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const c
         return -1;
     }
     st = atomic_load_explicit(&in->stage.state, memory_order_acquire);
-    if (st == OMX_CLAP_IDLE || st == OMX_CLAP_STOPPED)
-        properties_flush(in);   // no cycle runs: delivered now
+    if (st == OMX_CLAP_IDLE || st == OMX_CLAP_STOPPED || steadily_dry(in))
+        properties_flush(in);   // no cycle runs the plugin: delivered now
     else
         atomic_store_explicit(&in->sleep.wake, 1u, memory_order_relaxed);   // a sleeping plugin runs the next block
     why[0] = '\0';
+    OMXC_POST(why[0] == '\0');
     return 0;
 }
 
@@ -4792,15 +5014,24 @@ uint32_t omx_clap_host_param_events_dropped(const struct omx_clap_instance *in)
     return atomic_load_explicit(&in->param_out.dropped, memory_order_relaxed);
 }
 
-/* a modulation or a gesture of the host: queued like a write, after the same checks, a record of its own kind carrying
- * the plugin's cookie, and no shadow: the set value is what it was */
+/** A modulation or a gesture of the host: queued like a write, after the same checks, a record of its own kind carrying
+ * the plugin's cookie, and no shadow: the set value is what it was.
+ * PRE: in != NULL.
+ * POST: 0 with it queued or in the plugin, or -1 with nothing changed. */
 static int param_push_tagged(struct omx_clap_instance *in, clap_id id, uint32_t type, double value, uint32_t needs)
 {
     clap_param_info_t info;
+    uint32_t before;
+    int ret;
 
+    OMXC_PRE(in != NULL);
     if (info_of(in, id, &info) != 0 || !is_row(&info) || (info.flags & needs) != needs || !in->active)
         return -1;
-    return omx_clap_param_push_kind(&in->stage, id, (uint16_t)type, value, info.cookie);
+    ret = queue_push(in, id, (uint16_t)type, value, info.cookie, &before);
+    if (ret == 0)
+        dry_deliver(in);
+    OMXC_POST(ret == 0 || ret == -1);
+    return ret;
 }
 
 int omx_clap_host_param_modulate(struct omx_clap_instance *in, clap_id id, double amount)
@@ -4931,11 +5162,18 @@ static void fds_serve(struct omx_clap_instance *in)
     }
 }
 
+/** The control thread's tick (host.h).
+ * PRE: in != NULL.
+ * POST: none. */
 int omx_clap_host_tick(struct omx_clap_instance *in)
 {
-    const uint32_t rescan = atomic_exchange_explicit(&in->params_rescan_flags, 0u, memory_order_relaxed);
-    const uint32_t note_rescan = atomic_exchange_explicit(&in->note_ports_rescan_flags, 0u, memory_order_relaxed);
+    uint32_t rescan, note_rescan;
 
+    OMXC_PRE(in != NULL);
+    // what came in while the bypass faded, or before a fault: no cycle takes it any more
+    dry_deliver(in);
+    rescan = atomic_exchange_explicit(&in->params_rescan_flags, 0u, memory_order_relaxed);
+    note_rescan = atomic_exchange_explicit(&in->note_ports_rescan_flags, 0u, memory_order_relaxed);
     // a rescan of everything is only the plugin's to make while inactive: made while active, it is a restart
     if (rescan)
     {

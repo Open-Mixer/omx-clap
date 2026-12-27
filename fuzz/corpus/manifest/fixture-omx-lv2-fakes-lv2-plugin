@@ -64,6 +64,11 @@
     lv2:binary <omx-lv2-fakes.so> ;
     rdfs:seeAlso <omx-lv2-fakes.ttl> .
 
+<urn:omx:test:srate:hertz:mono#10>
+    a lv2:Plugin ;
+    lv2:binary <omx-lv2-fakes.so> ;
+    rdfs:seeAlso <omx-lv2-fakes.ttl> .
+
 <urn:omx:test:srate-preset:1k>
     a <http://lv2plug.in/ns/ext/presets#Preset> ;
     lv2:appliesTo <urn:omx:test:srate:mono#0> ;

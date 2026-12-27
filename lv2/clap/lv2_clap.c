@@ -2544,6 +2544,18 @@ void omx_clap_lv2_worker_quiesce(const clap_plugin_t *plugin)
         lv2_instance_worker_quiesce(SHIM_OF(plugin)->in);
 }
 
+/** The host's writes waited for, as <omx-clap/lv2.h> has it.
+ * PRE: none (a plugin of another maker has nothing to wait for).
+ * POST: 0 or -1. */
+int omx_clap_lv2_settle(const clap_plugin_t *plugin, uint32_t timeout_us)
+{
+    const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
+    const int ret = s && s->in ? lv2_instance_settle(s->in, timeout_us) : 0;
+
+    OMXC_POST(ret == 0 || ret == -1);
+    return ret;
+}
+
 uint32_t omx_clap_lv2_saved_dir(const clap_plugin_t *plugin, char *buf, uint32_t size)
 {
     const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;

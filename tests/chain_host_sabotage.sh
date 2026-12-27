@@ -26,13 +26,24 @@ parallel=${CHAIN_SABOTAGE_PARALLEL:-$(nproc 2>/dev/null || echo 2)}
 verdicts=$root/build/chain-host-sabotage.verdicts
 started=$(date +%s)
 
-# bounded <log> <command...>: the command with its output in <log>, stopped after $limit seconds and run once more if
-# it was; its status, 124 when both runs were stopped
+# bounded <log> <red> <command...>: the command with its output in <log>, ended as soon as a line matches <red> (an
+# arm is judged by that line alone, and a broken host may take minutes over the lines after it; "" for none), stopped
+# after $limit seconds and run once more if it was; its status, 124 when both runs were stopped
 bounded() {
-    local log=$1 rc
-    shift
+    local log=$1 red=$2 rc pid
+    shift 2
     for _ in 1 2; do
-        timeout --kill-after=10 "$limit" "$@" >"$log" 2>&1
+        timeout --kill-after=10 "$limit" "$@" >"$log" 2>&1 &
+        pid=$!
+        while [ -n "$red" ] && kill -0 "$pid" 2>/dev/null; do
+            if grep -q -E "$red" "$log"; then
+                kill "$pid" 2>/dev/null
+                wait "$pid"
+                return 1
+            fi
+            sleep 0.5
+        done
+        wait "$pid"
         rc=$?
         [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || return "$rc"
         echo "     stopped after ${limit}s: $log"
@@ -43,9 +54,14 @@ bounded() {
 # an arm or drill CHAIN_SABOTAGE_ARMS names, or every one when it names none
 picked() { [ -z "${CHAIN_SABOTAGE_ARMS:-}" ] || [[ " $CHAIN_SABOTAGE_ARMS " == *" $1 "* ]]; }
 
+# the tools the tests run beside the host: one missing turns every arm that needs it red on no check of its own
+for tool in jack_lsp unshare ip; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "FAIL chain host sabotage: $tool is not installed, which every arm that runs a private server needs"; exit 1; }
+done
+
 # the tree every copy starts from, built once: the host, its libraries and every program and plugin the tests run
-(cd "$root" && make -j"$(nproc 2>/dev/null || echo 2)" omx-clap-host tests/jack_identity tests/jack_latency_probe tests/fake.clap \
-    tests/fake_compressor.clap tests/fault-14.clap tests/fake_state.clap tests/fault-0.clap) >"$root/build/chain-host-sabotage.base.log" 2>&1 \
+(cd "$root" && make -j"$(nproc 2>/dev/null || echo 2)" omx-clap-host tests/jack_identity tests/jack_latency_probe tests/jack_synth_probe tests/fake.clap \
+    tests/fake_synth.clap tests/fake_compressor.clap tests/fault-14.clap tests/fake_state.clap tests/fault-0.clap) >"$root/build/chain-host-sabotage.base.log" 2>&1 \
     || { echo "FAIL chain host sabotage: the tree does not build (log $root/build/chain-host-sabotage.base.log)"; exit 1; }
 rm -rf "$verdicts"
 mkdir -p "$verdicts"
@@ -94,7 +110,7 @@ arm_body() {
     log=$dir.log
     copy "$dir" "$file" "$expr" || return
     rebuilt "$dir" "$log.build" omx-clap-host || return
-    bounded "$log" env -C "$dir" LD_LIBRARY_PATH="$dir" make "$target"
+    bounded "$log" "^FAIL .*$fail" env -C "$dir" LD_LIBRARY_PATH="$dir" make "$target"
     rc=$?
     if [ "$rc" -eq 0 ]; then
         echo "FAIL $name: survived, the test stays green with $file broken (log $log)"
@@ -102,8 +118,10 @@ arm_body() {
         echo "FAIL $name: hung twice, stopped after ${limit}s each (log $log)"
         tail -5 "$log" | sed 's/^/     /'
     elif ! grep -q -E "^FAIL .*$fail" "$log"; then
-        echo "FAIL $name: red, but not on \"$fail\" (log $log)"
+        echo "FAIL $name: red, but not on \"$fail\" (log $log; status $rc)"
         grep -E "^FAIL" "$log" | head -5 | sed 's/^/     /'
+        # a run that ended with no FAIL line of its own (a test that did not start, a crash) names its last lines
+        grep -q -E "^FAIL" "$log" || tail -8 "$log" | sed 's/^/     | /'
     else
         echo "ok   $name: red as expected: $(grep -m 1 -E "^FAIL .*$fail" "$log")"
     fi
@@ -119,7 +137,7 @@ drill_body() {
     log=$dir.log
     copy "$dir" "$file" "$expr" || return
     rebuilt "$dir" "$log.build" omx-clap-host || return
-    if bounded "$log" env -C "$dir" LD_LIBRARY_PATH="$dir" CHAIN_HOST_FAULT="$fault" ./tests/chain_host_e2e.sh \
+    if bounded "$log" "" env -C "$dir" LD_LIBRARY_PATH="$dir" CHAIN_HOST_FAULT="$fault" ./tests/chain_host_e2e.sh \
         && grep -q -E "^ok   .*answers the error" "$log"; then
         echo "ok   drill $name: $(grep -m 1 -E "^ok   .*answers the error" "$log" | sed 's/^ok   //'), every instance kept"
     else
@@ -137,7 +155,7 @@ keep_body() {
     log=$dir.log
     copy "$dir" "$file" "$expr" || return
     rebuilt "$dir" "$log.build" omx-clap-host || return
-    if bounded "$log" env -C "$dir" LD_LIBRARY_PATH="$dir" make test-chain-host && grep -q -E "$ok" "$log"; then
+    if bounded "$log" "" env -C "$dir" LD_LIBRARY_PATH="$dir" make test-chain-host && grep -q -E "$ok" "$log"; then
         echo "ok   keep $name: green with the hold: $(grep -m 1 -E "$ok" "$log")"
     else
         echo "FAIL keep $name: red with the hold (log $log)"
@@ -149,7 +167,7 @@ keep_body() {
 # answering, whose run ends on its own and names the line
 keep control src/effects.c '1s|^|/* a copy built and run as every arm is, nothing broken */\n|' '^chain host: 0 failed$'
 stall_body() {
-    if bounded "$root/build/stall-chain-host.log" env -C "$root" ./tests/chain_host_stall.sh; then
+    if bounded "$root/build/stall-chain-host.log" "" env -C "$root" ./tests/chain_host_stall.sh; then
         echo "ok   stall: $(grep -m 1 '^ok   a chain host that stops answering' "$root/build/stall-chain-host.log" | sed 's/^ok   //')"
     else
         echo "FAIL stall: a chain host that stops answering does not end its run as it should (log $root/build/stall-chain-host.log)"
@@ -292,6 +310,51 @@ arm member-slot src/effects.c '/^static int chain_insert(/,/^}$/s/^        omx_c
 # lock held
 keep role-hold src/effects.c '/^static void jack_thread_init(void \*arg)$/,/^}$/s/^}$/    atomic_store(\&g_role_hold_returns, 1);\n}/;s/^static void jack_thread_init(void \*arg)$/static _Atomic int g_role_hold_returns;\n\n&/;/^int effects_add(/,/^}$/s/^    if (jack_activate(effect->jack_client) != 0)$/    int held_polls = 0;\n\n    pthread_mutex_lock(\&g_chain_members);\n    atomic_store(\&g_role_hold_returns, 0);\n    if (jack_activate(effect->jack_client) == 0)\n        while (!atomic_load(\&g_role_hold_returns) \&\& held_polls++ < 10000)\n            usleep(1000);\n    pthread_mutex_unlock(\&g_chain_members);\n    if (!atomic_load(\&g_role_hold_returns))\n        fprintf(stderr, "role hold: the thread-init callback did not return with the lock held\\n");\n    if (!atomic_load(\&g_role_hold_returns))/' \
     '^chain host: 0 failed$'
+
+# 18. a chain whose members have ports of their own (chain_ports, tests/member_ports_e2e.py)
+ports() { arm "ports-$1" src/effects.c "$2" "$3" test-member-ports; }
+# the order is that of the links: the members left in the order they arrived
+ports order 's/^    rack_order(feeds, n, place);$/&\n    for (i = 0; i < n; i++)\n        place[i] = i;/' "the walk.s order is"
+# and the walk itself takes it, not only the read-back: the library never told
+ports walk '/^static int chain_order/,/^}/s/^    ret = omx_clap_chain_order(chain->walk, ids, n);$/    ret = chain->member_ports ? 0 : omx_clap_chain_order(chain->walk, ids, n);/' \
+    'against-the-order-added: output 1'
+# a side chain is a link as any other: the auxiliary outputs read, but only links to a main input counted
+ports side '/^static void rack_links/,/^}/s/^                for (k = 0; member \&\& k < n; k++)$/                for (k = strstr(peers[p], "aux_in") ? n : 0; member \&\& k < n; k++)/' "the side chain.s giver runs first"
+# JACK's figure for a port fed from inside is the one before the call: taken as it is
+ports latency '/^static void rack_port_range/,/^}/s/^    if (inside)$/    if (inside \&\& !range)/' 'latency of effect_'
+# nor is a member's figure read back within the call, PipeWire takes it after it: the members after it told nothing
+ports latency-pass 's/^    effect->rack_range\[mode\] = total;$/    (void)0;/' 'latency of effect_'
+# the client's name is taken as it is or not at all: JACK let to give another
+ports exact 's/JackNoStartServer | JackUseExactName, \&status, NULL, 0/JackNoStartServer, \&status, NULL, 0/' 'fake_compressor.*10 -> resp 10, not resp -201'
+# two members of one name: the second given it too
+ports name '/^static int rack_member_name/,/^}/s/^        if (i == count)$/        if (i <= count)/' '19 reverb -> '
+# links made one after another are read once, after the last: read at each
+ports settle '/^static int rack_settle_ms/,/^}/s/^    return wait;$/    return 0;/' 'the order was made'
+# and the loop wakes for the last of them: no deadline
+ports settle-due '/^int effects_next_due_ms/,/^}/s/^            due = due_min(due, rack_due_ms(&g_chains\[i\]));$/            (void)0;/' "(the last link of a burst is read|the walk.s order is)"
+# a graph whose other links never rest holds them up for so long and no longer: no end to the wait
+# (jackd rebuilds its graph at each link, 0.1 s here, so its links do rest between two: PipeWire shows these two guards)
+[ "${JACK_SERVER:-pipewire}" = jackd ] || ports settle-most '/^static int rack_due_ms/,/^}/s/^            if (now + (uint64_t)due > end)$/            if (0)/' 'apart at most: the order of the links made is read'
+# nor its latencies: JACK's thread waits on though the tick asks
+[ "${JACK_SERVER:-pipewire}" = jackd ] || ports settle-asked '/^static void rack_tick/,/^}/s/^    atomic_store(&chain->latency_asked, .*$/    (void)0;/' 'apart at most: the latency comes through too'
+# in a ring a giver that runs later counts for nothing: its figure of the pass before counted
+ports ring '/^static void rack_port_range/,/^}/s/^        if (member \&\& member->rack_done)$/        if (member)/' 'a ring fed from outside'
+# another client's figures are put in order, and added to no further than they go
+ports figures-order '/^static void range_widen/,/^}/s/each\.min < each\.max ? each\.min : each\.max, high = each\.min < each\.max ? each\.max : each\.min;/each.min, high = each.max;/' '300 to 100 stated by another client'
+# (jackd hands such a figure on; PipeWire drops one past half the range, so its server cannot show this guard)
+[ "${JACK_SERVER:-pipewire}" != jackd ] || ports figures-room '/^static jack_latency_range_t range_behind/,/^}/s/^    total.min = total.min < room ? total.min + own : UINT32_MAX;$/    total.min += own;/' '4294967286 to 4294967286 stated by another client'
+# a member's ports go with it
+ports gone '/^static void chain_extract/,/^}/s/^        rack_ports_off(effect);$/        (void)0;/' 'a removed member leaves no port'
+# its links before it: the port alone, and PipeWire's server logs the error (jackd has no such fault)
+ports leave '/^static void port_leave/,/^}/s/^    if (jack_is_pipewire() \&\& jack_port_connected(port) > 0)$/    if (0)/' '[1-9][0-9]* errors of the server for a port gone'
+# and the client with the last one
+ports close '/^static void chain_drop/,/^}/s/^        rack_close_empty(chain);$/        (void)0;/' 'the last member gone, the client is gone'
+# no chain line on such a chain: its members would be taken for a head's
+ports line '/^int effects_chain(/,/^}/s/^    if (chain \&\& chain->member_ports)$/    if (0)/' 'chain 7 10 11 -> '
+# the connect verb takes a member's port by the name it has alone
+ports connect '/^static const char \*port_now/,/^}/s/^        if (effect->rack_member)$/        if (0)/' 'connect effect_10:out_1 effect_11:in_1'
+# a member runs on its chain's thread as its own audio role
+ports role '/^static int chain_insert(/,/^}$/s/^        omx_clap_host_name_slot(effect->clap, &head->thread_named);$/        (void)0;/' 'pass ran on the audio role'
 
 # the drills: a line JACK (or the library) fails part way. Each must stay green: refused with nothing changed, or
 # answered with every instance kept and the chain its read-back names

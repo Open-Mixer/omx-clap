@@ -32,6 +32,10 @@
  *     on the tick after a display says the scale may have changed (scale_moved, what x_events calls on a new
  *     RESOURCE_MANAGER), only when it did change. The tick reads no scale unless a display said so. A floating
  *     window's plugin is never given one, even on an API that knows its output's scale; nor a removed window's.
+ *  3. A WINDOW THE PLUGIN SAYS IS GONE (closed, was_destroyed): the host answers with gui.destroy, once, as CLAP asks,
+ *     and the next show makes a new one. A window only closed is hidden and shown again, never destroyed.
+ *  4. THE DISPLAY LOST: the windows it held are dropped, each plugin's gui destroyed, and one of another display stays;
+ *     the next show makes a new one.
  */
 
 #include "../src/window.c"
@@ -74,9 +78,12 @@ static int api_connect(void) { return 0; }
 static void api_release(void) { }
 static double api_scale(const struct window *w) { (void)w; g_scale_reads++; return g_output_scale; }
 
+static int g_gone;
+static int api_lost(void) { return g_gone; }
+
 /* both count with the Wayland windows: the tick serves those with no X connection open, as it serves these */
-static const struct window_api g_embedded = { CLAP_WINDOW_API_X11, 0, api_connect, api_release, &g_wl_open, api_scale };
-static const struct window_api g_floating = { CLAP_WINDOW_API_WAYLAND, 1, api_connect, api_release, &g_wl_open, api_scale };
+static const struct window_api g_embedded = { CLAP_WINDOW_API_X11, 0, api_connect, api_release, NULL, &g_wl_open, api_scale };
+static const struct window_api g_floating = { CLAP_WINDOW_API_WAYLAND, 1, api_connect, api_release, NULL, &g_wl_open, api_scale };
 
 /* a plugin instance as the library hands one out: the host object's host_data is the instance */
 static void instance(struct omx_clap_instance *in)
@@ -173,11 +180,67 @@ static void scale_given_again(void)
     window_close(&fl);
 }
 
+static void window_the_plugin_destroyed(void)
+{
+    struct omx_clap_instance in;
+    const char *code = NULL;
+    struct window *w;
+
+    instance(&in);
+    g_creates = g_shows = g_destroys = 0;
+    w = made(&in, &g_floating);
+    CHECK(w && window_unhide(w, &code) == 0 && g_shows == 1, "a floating window made and shown");
+    g_host_gui.closed(&in.host, false);
+    window_idle();
+    CHECK(g_destroys == 0 && window_of(&in) == w && !w->visible, "closed by its user: hidden, the plugin's gui kept (%u destroys)", g_destroys);
+    CHECK(window_show(&in, "t", &code) == 0 && g_creates == 1 && g_shows == 2, "shown again: the same one, no second create");
+    g_host_gui.closed(&in.host, true);
+    window_idle();
+    CHECK(g_destroys == 1 && !window_of(&in), "closed and destroyed: the plugin's gui destroyed once, as CLAP asks (%u destroys)", g_destroys);
+    window_idle();
+    CHECK(g_destroys == 1 && g_wl_open == 0, "and not again on the next tick; no window counted open");
+    w = made(&in, &g_floating);
+    CHECK(w && window_unhide(w, &code) == 0 && g_creates == 2 && g_destroys == 1, "the next show makes a new one");
+    window_close(&in);
+    CHECK(g_destroys == 2 && !window_of(&in), "gone with the plugin");
+}
+
+static void display_lost(void)
+{
+    struct omx_clap_instance a, b, other;
+    const char *code = NULL;
+    struct window *w;
+    uint32_t others = 0;
+    const struct window_api here = { CLAP_WINDOW_API_X11, 1, api_connect, api_release, api_lost, &g_wl_open, NULL };
+    const struct window_api elsewhere = { CLAP_WINDOW_API_X11, 1, api_connect, api_release, NULL, &others, NULL };
+
+    instance(&a);
+    instance(&b);
+    instance(&other);
+    g_creates = g_shows = g_destroys = 0;
+    CHECK(made(&a, &here) && made(&b, &here) && made(&other, &elsewhere), "two windows on one display, a third on another");
+    window_idle();
+    CHECK(g_destroys == 0, "the display answers: the tick destroys none");
+    g_gone = 1;
+    window_idle();
+    CHECK(g_destroys == 2 && !window_of(&a) && !window_of(&b), "the display is lost: both its windows' plugins have their gui destroyed (%u)", g_destroys);
+    CHECK(g_wl_open == 0 && others == 1 && window_of(&other), "none is counted open there, and the other display's window stays");
+    g_gone = 0;
+    w = made(&a, &here);
+    CHECK(w && window_unhide(w, &code) == 0 && g_creates == 4, "the next show makes a new one");
+    window_close(&a);
+    window_close(&other);
+    CHECK(g_destroys == 4 && g_wl_open == 0 && others == 0, "gone with the plugins");
+}
+
 int main(void)
 {
+    setvbuf(stdout, NULL, _IOLBF, 0);   // a contract that aborts takes no line with it
     window_init();
     request_show_before_a_gui();
     scale_given_again();
+    window_the_plugin_destroyed();
+    display_lost();
     if (g_failures)
     {
         printf("window test FAILED (%d)\n", g_failures);

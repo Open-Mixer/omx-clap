@@ -48,6 +48,7 @@
 #include <omx-clap/hosted_stage_limits.h>
 #include "lv2_core.h"
 #include "lv2_locate.h"
+#include "scan_child.h"
 #include "scan_codes.h"
 #include "scan_fields.h"
 #include "scan_panel.h"
@@ -1092,6 +1093,10 @@ static int lv2_found(const char *bundle, void *ctx)
     return 0;
 }
 
+/** The declared LV2 fields of the plugin `uri`, each a row on stdout.
+ * PRE: a URI.
+ * POST: 0 with the rows of the bundle that holds it printed; 1 with the reason on stderr when the adapter, the path or the
+ * bundle could not be read, or no bundle holds it. */
 static int fields_lv2(const char *uri)
 {
     const size_t count = sizeof(g_lv2_fields) / sizeof(g_lv2_fields[0]);
@@ -1104,6 +1109,7 @@ static int fields_lv2(const char *uri)
     size_t i, j;
     int rc;
 
+    OMXC_PRE(uri);
     memset(&config, 0, sizeof(config));
     config.worker_poll_us = OMX_HOSTED_STAGE_WORKER_POLL_US;
     config.worker_ring_bytes = OMX_HOSTED_STAGE_WORKER_RING_BYTES;
@@ -1114,7 +1120,7 @@ static int fields_lv2(const char *uri)
     }
     memset(&find, 0, sizeof(find));
     find.uri = uri;
-    rc = lv2_locate(NULL, uri, lv2_found, &find);
+    rc = lv2_locate_look(NULL) == 0 ? lv2_locate(uri, lv2_found, &find) : LV2_LOCATE_READ_FAILED;
     if (rc == LV2_LOCATE_READ_FAILED)
     {
         // a manifest's own allocation failed: a read failure, never that no bundle holds the URI
@@ -1149,6 +1155,7 @@ static int fields_lv2(const char *uri)
         fprintf(stderr, "omx-clap-scan: %s: %s\n", uri, why);
         return 1;
     }
+    OMXC_POST(find.bundle[0]);
     return 0;
 }
 
@@ -1230,8 +1237,6 @@ static int fields_dump(const char *target, int fd)
     else
         rc = fields_lv2(target + 4);
     fclose(g_out);
-    // the plugin is done with: its time limit is not the pipe's
-    alarm(0);
     if (rc == 0)
     {
         snprintf(head, sizeof(head), "# omx-clap-scan --fields %d\n", FIELDS_VERSION);
@@ -1242,39 +1247,6 @@ static int fields_dump(const char *target, int fd)
     free(dump);
     OMXC_POST(rc == 0 || rc == 1);
     return rc;
-}
-
-/* everything the child writes to fd, to its end; NULL when there is no memory for it */
-static char *read_all(int fd, size_t *size)
-{
-    char *buffer = NULL;
-    size_t have = 0, room = 0;
-
-    for (;;)
-    {
-        ssize_t n;
-
-        if (room - have < 4096)
-        {
-            char *grown = realloc(buffer, room ? room * 2 : 65536);
-
-            if (!grown)
-            {
-                free(buffer);
-                return NULL;
-            }
-            buffer = grown;
-            room = room ? room * 2 : 65536;
-        }
-        n = read(fd, buffer + have, room - have);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        have += (size_t)n;
-    }
-    *size = have;
-    return buffer;
 }
 
 /* the seconds the child gets: FIELDS_TIMEOUT_S, or OMX_CLAP_SCAN_FIELDS_TIMEOUT when it is a whole number in range */
@@ -1301,10 +1273,11 @@ static int fields_timeout(void)
  */
 int scan_fields(const char *target)
 {
-    pid_t pid, waited;
-    int status = 0, pipe_fd[2], timeout = fields_timeout();
+    pid_t pid;
+    int status = 0, fd, timeout = fields_timeout();
+    struct scan_child_end child;
     char *dump;
-    size_t size = 0, head = 0, end = sizeof(DUMP_END) - 1;
+    size_t size, head, end = sizeof(DUMP_END) - 1;
     char version[64];
 
     OMXC_PRE(target != NULL);
@@ -1323,39 +1296,21 @@ int scan_fields(const char *target)
         return status;
     fflush(stdout);
     fflush(stderr);
-    if (pipe(pipe_fd) < 0)
-    {
-        fprintf(stderr, "omx-clap-scan: --fields: no pipe for the dump\n");
-        return 1;
-    }
-    pid = fork();
+    pid = scan_child_start(&fd);
     if (pid < 0)
     {
         fprintf(stderr, "omx-clap-scan: --fields: no process for the dump\n");
-        close(pipe_fd[0]);
-        close(pipe_fd[1]);
         return 1;
     }
     if (pid == 0)
+        _exit(fields_dump(target, fd));
+    scan_child_collect(pid, fd, timeout, &child);
+    dump = child.data;
+    size = child.size;
+    status = child.status;
+    if (child.timed_out || WIFSIGNALED(status))
     {
-        close(pipe_fd[0]);
-        alarm((unsigned)timeout);
-        _exit(fields_dump(target, pipe_fd[1]));
-    }
-    close(pipe_fd[1]);
-    dump = read_all(pipe_fd[0], &size);
-    close(pipe_fd[0]);
-    do
-        waited = waitpid(pid, &status, 0);
-    while (waited < 0 && errno == EINTR);
-    if (waited < 0)
-    {
-        free(dump);
-        return 1;
-    }
-    if (WIFSIGNALED(status))
-    {
-        if (WTERMSIG(status) == SIGALRM)
+        if (child.timed_out)
             fprintf(stderr, "omx-clap-scan: --fields: %s: timed out after %d s\n", target, timeout);
         else
             fprintf(stderr, "omx-clap-scan: --fields: %s: crashed with signal %d (%s)\n", target, WTERMSIG(status), strsignal(WTERMSIG(status)));

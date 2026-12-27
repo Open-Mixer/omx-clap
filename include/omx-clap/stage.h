@@ -298,19 +298,24 @@ static inline struct omx_abi_guard *omx_clap_stage_guard(const struct omx_clap_s
  * bypass does not shift alignment against the rest of the chain's own compensation. One ring of `cap` frames per main
  * output channel, back to back. It lives at the instance's tail, after its guard and keeps_on, so the stage and every
  * field of the instance keep their offsets; the stage reaches it through guard_off (omx_clap_stage_bypass_delay). The
- * control thread arms it holding the audio role (omx_clap_bypass_delay_set); the RT only writes and reads the ring.
- * The RT writes every block it processes into the ring, wet or dry (omx_clap_bypass_feed, omx_clap_bypass_side), and
- * silence for every block a sleeping plugin skips (omx_clap_host_sleep_skip), so the block a bypass is commanded on
- * already finds the input of the frames before it there.
+ * control thread arms it (omx_clap_bypass_delay_set); the RT only writes and reads the ring.
+ * The RT writes every block into the ring, whatever state the stage is in: processed, wet or dry (omx_clap_bypass_feed,
+ * omx_clap_bypass_side), held by the control thread or stopped (omx_clap_bypass_held), and silence for every block a
+ * sleeping plugin skips (omx_clap_host_sleep_skip), so the block a bypass is commanded on already finds the input of the
+ * frames before it there.
+ * Invariant: a held stage's block reads the ring too, so the audio role alone does not keep the RT off it: `cap` does.
+ * A block loads it first, inside its cycle bracket, and touches no other field while it is 0; the control thread stores
+ * 0, waits the cycle under way out as it takes the role, changes the ring and stores the new `cap` last.
+ * @invariant `delay-fits-its-ring`: `cap` is 0 or more than `frames`, and then `ring` holds `channels` rings of it.
  */
 struct omx_clap_bypass_delay
 {
     float *ring;        ///< `channels` rings of `cap` frames each, back to back; NULL while unarmed
-    uint32_t cap;       ///< frames each channel's ring holds: the delay plus one plus the slack (a block); 0 unarmed
+    _Atomic uint32_t cap;   ///< frames each channel's ring holds: the delay plus one plus the slack (a block); 0 unarmed or shut
     uint32_t channels;  ///< channels the ring is sized for (the main output's)
     uint32_t frames;    ///< the delay applied, the latency last published; < cap
-    uint32_t pos;       ///< RT-owned: the next write slot, shared by every channel's ring
-    uint32_t lagged;    ///< RT-owned: 1 while the dry the stage delivered last was the delayed one
+    uint32_t pos;       ///< RT-owned while `cap` is not 0: the next write slot, shared by every channel's ring
+    uint32_t lagged;    ///< RT-owned while `cap` is not 0: 1 while the dry the stage delivered last was the delayed one
 };
 
 /** The instance's tail from its guard on (ABI 20 and 21), as omx-clap/host.h lays it out: where a stage finds its delay. */
@@ -353,22 +358,30 @@ static inline size_t omx_clap_bypass_delay_floats_slack(uint32_t channels, uint3
 }
 
 /**
- * Control thread, holding the audio role: arm the delay on `ring`, omx_clap_bypass_delay_floats(channels, frames)
- * zeroed floats the caller allocated, or disarm it with NULL. Returns the ring it held, which the caller frees once it
- * has released the role. Allocates and frees nothing.
+ * Control thread, holding the audio role of a delay whose `cap` it stored 0 in before it took it, or that no cycle runs on:
+ * arm it on `ring`, omx_clap_bypass_delay_floats_slack(channels, frames, slack) zeroed floats the caller allocated, or
+ * disarm it with NULL. Returns the ring it held, which the caller frees. Allocates and frees nothing.
+ * PRE: `d` is not NULL and no block reads it.
+ * POST: the delay is `ring`'s, empty, or unarmed without one or for no frame or no channel; `cap`, stored last, is what
+ * lets the next block see it.
  */
 static inline float *omx_clap_bypass_delay_set_slack(struct omx_clap_bypass_delay *d, float *ring, uint32_t channels, uint32_t frames,
                                                       uint32_t slack)
 {
-    float *const old = d->ring;
     const int armed = ring != NULL && omx_clap_bypass_delay_floats(channels, frames) != 0u;
+    const uint32_t cap = armed ? frames + 1u + slack : 0u;
+    float *old;
 
+    CLAP_HOST_PRE(d != NULL, "bypass delay: one to arm");
+    old = d->ring;
+    atomic_store(&d->cap, 0u);
     d->ring = armed ? ring : NULL;
-    d->cap = armed ? frames + 1u + slack : 0u;
     d->channels = armed ? channels : 0u;
     d->frames = armed ? frames : 0u;
     d->pos = 0u;
     d->lagged = 0u;
+    atomic_store(&d->cap, cap);
+    CLAP_HOST_POST((d->ring != NULL) == (cap != 0u), "bypass delay: armed on a ring, or unarmed");
     return old;
 }
 
@@ -378,10 +391,43 @@ static inline float *omx_clap_bypass_delay_set(struct omx_clap_bypass_delay *d, 
     return omx_clap_bypass_delay_set_slack(d, ring, channels, frames, 0u);
 }
 
+/** The channels of a MIDI input. */
+#define OMX_CLAP_CHANNELS       16u
+/** The keys of a MIDI channel. */
+#define OMX_CLAP_KEYS           128u
+/** A note's farthest TUNING either way, in semitones: CLAP's own range of the expression. */
+#define OMX_CLAP_TUNING_MAX     120.0
+
+/**
+ * What one channel of a CLAP-dialect input last said for all its notes: a note that starts on the channel later begins
+ * with it (MPE 1.0 §3.3, and a MIDI channel's own bend and pressure). Written and read by the RT; zeroed with its owner.
+ * @invariant `kept-in-range`: `bend` is -1 to 1, `pressure` and `brightness` 0 to 1.
+ */
+struct omx_clap_channel_kept
+{
+    uint32_t have;                                      ///< OMX_CLAP_MPE_MASTER_*_BIT of the values below the channel has sent
+    double bend;                                        ///< its last pitch bend, -1 to 1 of the range in force when a note takes it
+    double pressure;                                    ///< its last channel pressure, 0 to 1
+    double brightness;                                  ///< a zone's member: its last controller 74, 0 to 1
+};
+
+/**
+ * Whether `k`, one channel's kept values or NULL, holds the structure's invariant.
+ *
+ * PRE: none
+ * POST: none
+ */
+static inline int omx_clap_kept_holds(const struct omx_clap_channel_kept *k)
+{
+    return k == NULL || (k->bend >= -1.0 && k->bend <= 1.0 && k->pressure >= 0.0 && k->pressure <= 1.0 && k->brightness >= 0.0 &&
+                         k->brightness <= 1.0);
+}
+
 /**
  * The note ids, the MPE zone and the note ends of one stage (ABI 6). They live beside the stage, at the end of the
  * instance, which binds them to its stage at activate (omx_clap_note_ids_bind). A stage fed through omx_clap_note_in has
  * none, and its notes go with note id -1.
+ * @invariant `free-ids-within-the-pool`: `n_free` is at most OMX_CLAP_NOTE_IDS.
  */
 struct omx_clap_note_ids
 {
@@ -391,7 +437,7 @@ struct omx_clap_note_ids
     _Atomic uint32_t mpe_wanted;                        ///< ABI 6 to 8 consumers' single zone; unused from ABI 9, see struct omx_clap_mpe_zones
     uint32_t mpe;                                       ///< ABI 6 to 8: unused from ABI 9
     uint32_t mpe_members;                               ///< ABI 6 to 8: unused from ABI 9
-    double mpe_master_bend;                             ///< ABI 6 to 8: unused from ABI 9
+    struct omx_clap_channel_kept *kept;                 ///< OMX_CLAP_CHANNELS channels' last values, in the owner's storage; NULL: none are kept
     double mpe_member_bend;                             ///< ABI 6 to 8: unused from ABI 9
     uint8_t rpn[16][2];                                 ///< the RPN each channel selected (controllers 101, 100); 127 none
     int32_t chan_id[16];                                ///< the id of the newest note held on each channel, -1 none: an MPE member's note
@@ -540,13 +586,16 @@ static inline bool omx_clap_out_push(const struct clap_output_events *list, cons
 ************************************************************************************************************************
 */
 
-/** Control thread, holding the audio role (or before the first block): every id free and no key held; the MPE zones
- * (struct omx_clap_mpe_zones, kept beside the ids) are not touched. omx_clap_note_ids_bind calls it; the host calls it again when it resets the plugin,
+/** PRE: no block reads `n`. POST: every id is free.
+ * Control thread, holding the audio role (or before the first block): every id free and no key held; the MPE zones
+ * (struct omx_clap_mpe_zones, kept beside the ids) and the channels' last values (`kept`) are not touched: a player's
+ * hands have not moved. omx_clap_note_ids_bind calls it; the host calls it again when it resets the plugin,
  * whose voices are then gone. */
 static inline void omx_clap_note_ids_reset(struct omx_clap_note_ids *n)
 {
     uint32_t i, k;
 
+    CLAP_HOST_PRE(n != NULL, "note ids reset: ids to free");
     for (i = 0; i < 16; i++)
     {
         n->rpn[i][0] = n->rpn[i][1] = 127;
@@ -558,6 +607,7 @@ static inline void omx_clap_note_ids_reset(struct omx_clap_note_ids *n)
     for (i = 0; i < OMX_CLAP_NOTE_IDS; i++)
         n->free_ids[i] = (uint16_t)(OMX_CLAP_NOTE_IDS - 1u - i);    // popped from the top: id 0 first
     n->n_free = OMX_CLAP_NOTE_IDS;
+    CLAP_HOST_POST(n->n_free == OMX_CLAP_NOTE_IDS, "note ids reset: every id is free");
 }
 
 /** RT: forget id `id` wherever a key or a channel still names it. */
@@ -1555,11 +1605,110 @@ static inline void omx_clap_mpe_take(struct omx_clap_mpe_zones *z, uint32_t zi, 
 }
 
 /**
+ * RT: channel `channel`'s kept values, or NULL when `n` is NULL or keeps none.
+ * PRE: `channel` is 0 to 15.
+ * POST: what is there is in range.
+ */
+static inline struct omx_clap_channel_kept *omx_clap_kept_of(const struct omx_clap_note_ids *n, uint32_t channel)
+{
+    struct omx_clap_channel_kept *k;
+
+    CLAP_HOST_PRE(channel < OMX_CLAP_CHANNELS, "kept of: a MIDI channel");
+    CLAP_HOST_POST(n == NULL || n->n_free <= OMX_CLAP_NOTE_IDS, "INVARIANT free-ids-within-the-pool");
+    k = n != NULL && n->kept != NULL ? &n->kept[channel] : NULL;
+    CLAP_HOST_POST(omx_clap_kept_holds(k), "INVARIANT kept-in-range");
+    return k;
+}
+
+/** RT: keep `unit`, the value of `expression` channel `channel` just sent, for the notes that start on it later.
+ * PRE: `unit` is -1 to 1 for TUNING, 0 to 1 for PRESSURE and BRIGHTNESS. POST: kept, when `n` keeps values. */
+static inline void omx_clap_kept_put(const struct omx_clap_note_ids *n, uint32_t channel, int32_t expression, double unit)
+{
+    struct omx_clap_channel_kept *k = omx_clap_kept_of(n, channel);
+
+    CLAP_HOST_PRE(unit <= 1.0 && unit >= (expression == CLAP_NOTE_EXPRESSION_TUNING ? -1.0 : 0.0), "kept put: a value of full scale");
+    if (k == NULL)
+        return;
+    if (expression == CLAP_NOTE_EXPRESSION_TUNING)
+    {
+        k->bend = unit;
+        k->have |= OMX_CLAP_MPE_MASTER_BEND_BIT;
+    }
+    else if (expression == CLAP_NOTE_EXPRESSION_PRESSURE)
+    {
+        k->pressure = unit;
+        k->have |= OMX_CLAP_MPE_MASTER_PRESSURE_BIT;
+    }
+    else
+    {
+        k->brightness = unit;
+        k->have |= OMX_CLAP_MPE_MASTER_BRIGHTNESS_BIT;
+    }
+    CLAP_HOST_POST(k->have != 0u, "kept put: the channel has sent something");
+}
+
+/** RT: `channel`'s kept bend, -1 to 1; 0 when it sent none or none is kept. PRE: a channel 0 to 15. POST: in range. */
+static inline double omx_clap_kept_bend(const struct omx_clap_note_ids *n, uint32_t channel)
+{
+    const struct omx_clap_channel_kept *k = omx_clap_kept_of(n, channel);
+    double bend;
+
+    CLAP_HOST_PRE(channel < OMX_CLAP_CHANNELS, "kept bend: a MIDI channel");
+    bend = k != NULL && (k->have & OMX_CLAP_MPE_MASTER_BEND_BIT) ? k->bend : 0.0;
+    CLAP_HOST_POST(bend >= -1.0 && bend <= 1.0, "kept bend: a fraction of full scale");
+    return bend;
+}
+
+/**
+ * RT: the TUNING of a note on a member channel of `zone` whose own bend is `bend` (-1 to 1): the member's part by the
+ * members' range plus the master's by its own. MPE adds the two: a note moved by a finger and by the wheel hears both.
+ * PRE: `bend` is -1 to 1.
+ * POST: within CLAP's range of the expression.
+ */
+static inline double omx_clap_mpe_tuning(const struct omx_clap_mpe_zone *zone, double bend)
+{
+    double semitones;
+
+    CLAP_HOST_PRE(bend >= -1.0 && bend <= 1.0, "mpe tuning: a fraction of full scale");
+    semitones = bend * zone->member_bend;
+    if (zone->master_have & OMX_CLAP_MPE_MASTER_BEND_BIT)
+        semitones += zone->master_tuning;
+    semitones = fmin(fmax(semitones, -OMX_CLAP_TUNING_MAX), OMX_CLAP_TUNING_MAX);
+    CLAP_HOST_POST(fabs(semitones) <= OMX_CLAP_TUNING_MAX, "mpe tuning: what CLAP can carry");
+    return semitones;
+}
+
+/**
+ * RT: omx_clap_mpe_take, and the values kept of every channel that enters or leaves zone `zi` are gone with it (MPE 1.0
+ * §2.1: a receiver resets the controls of each such channel). `n` NULL: none are kept.
+ * PRE: `zi` is 0 (lower) or 1 (upper).
+ * POST: the zone has at most 15 members.
+ */
+static inline void omx_clap_mpe_zone_set(const struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z, uint32_t zi, uint32_t members)
+{
+    const uint32_t before = z->zone[zi].members;
+
+    CLAP_HOST_PRE(zi < OMX_CLAP_MPE_ZONES, "mpe zone set: the lower or the upper zone");
+    omx_clap_mpe_take(z, zi, members);
+    for (uint32_t c = 0; c < OMX_CLAP_CHANNELS; c++)
+    {
+        struct omx_clap_channel_kept *k = omx_clap_kept_of(n, c);
+
+        if (k != NULL && (c == (zi == 0 ? 0u : 15u) || omx_clap_mpe_is_member(zi, before, (uint8_t)c) ||
+                          omx_clap_mpe_is_member(zi, z->zone[zi].members, (uint8_t)c)))
+            k->have = 0u;
+    }
+    CLAP_HOST_POST(z->zone[zi].members <= 15u, "mpe zone set: a zone's channels");
+}
+
+/**
  * RT: a controller of the RPN protocol (101 and 100 select, 6 and 38 set), tracked per channel. RPN 0 (pitch bend
  * sensitivity) on a zone's master sets that zone's master_bend, on one of its members its member_bend (semitones from
  * 6, cents from 38). RPN 6 on channel 1 or 16 is MPE's configuration message: its value is the member channel count of
  * the lower or the upper zone (0: no zone), and sets that zone alone. 1 when the controller was read: a selection, or a
  * value the zone took; a port that reads MIDI still gets it raw, a CLAP-only one does not count it unmappable.
+ * PRE: `n` is bound; `channel` is 0 to 15.
+ * POST: none
  */
 static inline int omx_clap_rpn(struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z, uint8_t channel, uint8_t cc,
                                uint8_t value)
@@ -1568,6 +1717,7 @@ static inline int omx_clap_rpn(struct omx_clap_note_ids *n, struct omx_clap_mpe_
     const int role = z ? omx_clap_mpe_role(z, channel, &zi) : 0;
     double *range;
 
+    CLAP_HOST_PRE(n != NULL && channel < OMX_CLAP_CHANNELS, "rpn: the ids' selection of a channel");
     if (cc == 101 || cc == 100)
     {
         n->rpn[channel][cc == 101 ? 0 : 1] = value;
@@ -1577,7 +1727,7 @@ static inline int omx_clap_rpn(struct omx_clap_note_ids *n, struct omx_clap_mpe_
         return 0;
     if (z && n->rpn[channel][1] == 6 && cc == 6 && (channel == 0 || channel == 15))
     {
-        omx_clap_mpe_take(z, channel == 0 ? 0u : 1u, value);
+        omx_clap_mpe_zone_set(n, z, channel == 0 ? 0u : 1u, value);
         return 1;
     }
     if (n->rpn[channel][1] != 0 || role == 0)
@@ -1617,30 +1767,37 @@ static inline int omx_clap_mpe_merge(struct omx_clap_note_ids *n, struct omx_cla
  * RT: the per-note half of omx_clap_mpe_in, for any resolution: `expression` (TUNING, PRESSURE or BRIGHTNESS) of a
  * message on `channel` with `unit` its value, -1 to 1 for TUNING (a bend's fraction of full scale, which the member or
  * master range of the zone turns into semitones) and 0 to 1 for the other two. The MIDI 1.0 input gives it 14 and 7
- * bits, the MIDI 2.0 input (omx_clap_ump_in_ids) 32. 0 when the channel is in no zone: nothing was written.
+ * bits, the MIDI 2.0 input (omx_clap_ump_in_ids) 32. A member's value goes to every note held on its channel and is kept
+ * for the notes that start there later; a note already released no longer hears its channel. TUNING is the sum of the
+ * member's and the master's bend, whichever of the two moved. 0 when the channel is in no zone: nothing was written.
+ * PRE: `n` and `z` are not NULL; `unit` is -1 to 1 for TUNING, 0 to 1 for the other two.
+ * POST: none
  */
 static inline int omx_clap_mpe_apply(struct omx_clap_stage *s, const struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z,
                                      uint32_t time, uint8_t channel, int32_t expression, double unit)
 {
     uint32_t zi = 0;
     const int role = omx_clap_mpe_role(z, channel, &zi);
+    const int bend = expression == CLAP_NOTE_EXPRESSION_TUNING;
     struct omx_clap_mpe_zone *zone = &z->zone[zi];
     double value = unit;
 
+    CLAP_HOST_PRE(n != NULL && unit <= 1.0 && unit >= (bend ? -1.0 : 0.0), "mpe apply: a value of full scale");
     if (role == 0)
         return 0;
-    if (expression == CLAP_NOTE_EXPRESSION_TUNING)
-        value = unit * (role == 2 ? zone->member_bend : zone->master_bend);
     if (role == 2)
     {
-        const int32_t id = n->chan_id[channel];
-
-        omx_clap_expr_slot_id(s, time, expression, id, (int16_t)channel, id >= 0 ? (int16_t)n->ids[id].key : (int16_t)-1, value);
+        omx_clap_kept_put(n, channel, expression, unit);
+        if (bend)
+            value = omx_clap_mpe_tuning(zone, unit);
+        for (uint32_t key = 0; key < OMX_CLAP_KEYS; key++)
+            if (n->key_id[channel][key] >= 0)
+                omx_clap_expr_slot_id(s, time, expression, n->key_id[channel][key], (int16_t)channel, (int16_t)key, value);
         return 1;
     }
-    if (expression == CLAP_NOTE_EXPRESSION_TUNING)
+    if (bend)
     {
-        zone->master_tuning = value;
+        zone->master_tuning = unit * zone->master_bend;
         zone->master_have |= OMX_CLAP_MPE_MASTER_BEND_BIT;
     }
     else if (expression == CLAP_NOTE_EXPRESSION_PRESSURE)
@@ -1655,34 +1812,53 @@ static inline int omx_clap_mpe_apply(struct omx_clap_stage *s, const struct omx_
     }
     for (uint32_t i = 0; i < OMX_CLAP_NOTE_IDS; i++)
         if (n->ids[i].state == 1 && n->ids[i].channel < 16 && omx_clap_mpe_is_member(zi, zone->members, (uint8_t)n->ids[i].channel))
+        {
+            if (bend)
+                value = omx_clap_mpe_tuning(zone, omx_clap_kept_bend(n, (uint32_t)n->ids[i].channel));
             omx_clap_expr_slot_id(s, time, expression, (int32_t)i, n->ids[i].channel, n->ids[i].key, value);
+        }
     return 1;
+}
+
+/** RT: the 14-bit pitch bend of `m`, a pitch bend message, as a fraction of full scale. PRE: `m` holds three bytes.
+ * POST: -1 to 1. */
+static inline double omx_clap_bend_unit(const uint8_t *m)
+{
+    int bend14;
+
+    CLAP_HOST_PRE(m != NULL, "bend unit: a message");
+    bend14 = ((m[2] & 0x7f) << 7 | (m[1] & 0x7f)) - 8192;
+    CLAP_HOST_POST(bend14 >= -8192 && bend14 <= 8191, "bend unit: 14 bits");
+    return (double)bend14 / 8192.0;
 }
 
 /**
  * RT: a message of a channel of an MPE zone that MPE makes per note: pitch bend (TUNING, the member or master range of
- * that zone), channel pressure (PRESSURE, 0 to 1) and controller 74 (BRIGHTNESS, 0 to 1). On a member channel the
- * expression carries the id, channel and key of the newest note held there (the whole channel when none is). On a
- * master it goes to each note held on the member channels of its own zone, with that note's id, channel and key, and
- * the value is kept for the notes that start in the zone later (omx_clap_mpe_note_start). 1 when the message was taken.
+ * that zone), channel pressure (PRESSURE, 0 to 1) and controller 74 (BRIGHTNESS, 0 to 1). On a member channel it goes
+ * to each note held there, on a master to each note held on the member channels of its own zone, one expression per
+ * note with that note's id, channel and key; either way the value is kept for the notes that start there later
+ * (omx_clap_note_start_kept). 1 when the message was taken.
  * It reads the MIDI 1.0 bytes `data` (`size` long, status `type`, on `channel`, at `time`): 14 and 7 bits; omx_clap_mpe_apply
  * does the rest for either input.
+ * PRE: `data` holds `size` bytes.
+ * POST: none
  */
 static inline int omx_clap_mpe_in(struct omx_clap_stage *s, const struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z,
                                   uint32_t time, uint8_t type, uint8_t channel, const uint8_t *data, size_t size)
 {
+    CLAP_HOST_PRE(data != NULL, "mpe in: a message");
     if (type == 0xe0 && size == 3)
-        return omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_TUNING,
-                                  (double)(((int)data[2] << 7 | data[1]) - 8192) / 8192.0);
+        return omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_TUNING, omx_clap_bend_unit(data));
     if (type == 0xd0 && size == 2)
-        return omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_PRESSURE, (double)data[1] / 127.0);
+        return omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_PRESSURE, (double)(data[1] & 0x7f) / 127.0);
     if (type == 0xb0 && size == 3 && data[1] == 74)
-        return omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_BRIGHTNESS, (double)data[2] / 127.0);
+        return omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_BRIGHTNESS, (double)(data[2] & 0x7f) / 127.0);
     return 0;
 }
 
-/** RT, ahead of a message it reads: take the zones the control thread asked for (omx_clap_mpe_zones_want); `z` NULL: none */
-static inline void omx_clap_mpe_wanted_take(struct omx_clap_mpe_zones *z)
+/** RT, ahead of a message it reads: take the zones the control thread asked for (omx_clap_mpe_zones_want); `z` NULL: none.
+ * PRE: none. POST: none */
+static inline void omx_clap_mpe_wanted_take(const struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z)
 {
     if (!z)
         return;
@@ -1692,28 +1868,94 @@ static inline void omx_clap_mpe_wanted_take(struct omx_clap_mpe_zones *z)
             const uint32_t want = atomic_exchange_explicit(&z->wanted[zi], 0u, memory_order_acquire);
 
             if (want & OMX_CLAP_MPE_WANTED)
-                omx_clap_mpe_take(z, zi, (want >> 8) & 0xffu);
+                omx_clap_mpe_zone_set(n, z, zi, (want >> 8) & 0xffu);
         }
 }
 
-/** RT: the note on of `key` on `channel` just started; when the channel is a member of a zone, the note begins with the
- * zone's master values the master sent since the zone was set (bend, pressure, controller 74), as expressions at the note on's frame. */
-static inline void omx_clap_mpe_note_start(struct omx_clap_stage *s, const struct omx_clap_note_ids *n,
-                                           const struct omx_clap_mpe_zones *z, uint32_t time, uint8_t channel, uint8_t key)
+/**
+ * RT: the note on of `key` on `channel` just started: it begins with what its channel said before it, as expressions at
+ * the note on's frame. On a member of a zone the sum of its own and the master's bend, and its own pressure and
+ * controller 74, or the master's where it sent none; on a plain channel its bend and pressure, unless the port reads
+ * MIDI, whose plugin got them raw. `z` NULL: no zone.
+ * PRE: `n` is not NULL; `channel` is 0 to 15 and `key` 0 to 127.
+ * POST: none
+ */
+static inline void omx_clap_note_start_kept(struct omx_clap_stage *s, const struct omx_clap_note_ids *n,
+                                            const struct omx_clap_mpe_zones *z, uint32_t time, uint8_t channel, uint8_t key)
+{
+    static const struct omx_clap_mpe_zone no_zone = { 0 };
+    static const struct omx_clap_channel_kept nothing = { 0 };
+    uint32_t zi = 0;
+    const int role = z ? omx_clap_mpe_role(z, channel, &zi) : 0;
+    const struct omx_clap_mpe_zone *zone = role == 2 ? &z->zone[zi] : &no_zone;
+    const struct omx_clap_channel_kept *k = omx_clap_kept_of(n, channel);
+    int32_t id;
+
+    CLAP_HOST_PRE(n != NULL && channel < OMX_CLAP_CHANNELS && key < OMX_CLAP_KEYS, "note start: a key of a channel");
+    id = n->key_id[channel][key];
+    if (id < 0 || (role != 2 && (s->note_dialects & CLAP_NOTE_DIALECT_MIDI)))
+        return;
+    if (k == NULL)
+        k = &nothing;
+    if ((k->have | zone->master_have) & OMX_CLAP_MPE_MASTER_BEND_BIT)
+        omx_clap_expr_slot_id(s, time, CLAP_NOTE_EXPRESSION_TUNING, id, channel, key,
+                              role == 2 ? omx_clap_mpe_tuning(zone, omx_clap_kept_bend(n, channel)) : k->bend * s->bend_semitones);
+    if ((k->have | zone->master_have) & OMX_CLAP_MPE_MASTER_PRESSURE_BIT)
+        omx_clap_expr_slot_id(s, time, CLAP_NOTE_EXPRESSION_PRESSURE, id, channel, key,
+                              k->have & OMX_CLAP_MPE_MASTER_PRESSURE_BIT ? k->pressure : zone->master_pressure);
+    if ((k->have | zone->master_have) & OMX_CLAP_MPE_MASTER_BRIGHTNESS_BIT)
+        omx_clap_expr_slot_id(s, time, CLAP_NOTE_EXPRESSION_BRIGHTNESS, id, channel, key,
+                              k->have & OMX_CLAP_MPE_MASTER_BRIGHTNESS_BIT ? k->brightness : zone->master_brightness);
+}
+
+/** RT: pitch bend (TUNING, `unit` -1 to 1 of bend_semitones) or channel pressure (PRESSURE, 0 to 1) of a channel in no
+ * zone: the whole channel's, and kept for the notes that start on it later (omx_clap_note_start_kept).
+ * PRE: `unit` is in that range. POST: none */
+static inline void omx_clap_channel_expr(struct omx_clap_stage *s, const struct omx_clap_note_ids *n, uint32_t time, uint8_t channel,
+                                         int32_t expression, double unit)
+{
+    const int bend = expression == CLAP_NOTE_EXPRESSION_TUNING;
+
+    CLAP_HOST_PRE(unit <= 1.0 && unit >= (bend ? -1.0 : 0.0), "channel expr: a value of full scale");
+    omx_clap_kept_put(n, channel, expression, unit);
+    omx_clap_expr_slot(s, time, expression, (int16_t)channel, -1, bend ? unit * s->bend_semitones : unit);
+}
+
+/**
+ * RT: reset all controllers (controller 121) on `channel`: the bend and the pressure that reached the plugin as
+ * expressions go back to none, for the notes held and for those that start later: a member channel's own, a master's
+ * with those of every member of its zone, a plain channel's when the port reads no MIDI (one that does gets the
+ * controller raw). Controller 74 stays, as MIDI's recommended practice has it.
+ * PRE: `channel` is 0 to 15.
+ * POST: the channel keeps no bend.
+ */
+static inline void omx_clap_controllers_reset(struct omx_clap_stage *s, const struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z,
+                                              uint32_t time, uint8_t channel)
 {
     uint32_t zi = 0;
-    const int32_t id = n->key_id[channel][key];
-    const struct omx_clap_mpe_zone *zone;
+    const int role = n && z ? omx_clap_mpe_role(z, channel, &zi) : 0;
 
-    if (id < 0 || omx_clap_mpe_role(z, channel, &zi) != 2)
-        return;
-    zone = &z->zone[zi];
-    if (zone->master_have & OMX_CLAP_MPE_MASTER_BEND_BIT)
-        omx_clap_expr_slot_id(s, time, CLAP_NOTE_EXPRESSION_TUNING, id, channel, key, zone->master_tuning);
-    if (zone->master_have & OMX_CLAP_MPE_MASTER_PRESSURE_BIT)
-        omx_clap_expr_slot_id(s, time, CLAP_NOTE_EXPRESSION_PRESSURE, id, channel, key, zone->master_pressure);
-    if (zone->master_have & OMX_CLAP_MPE_MASTER_BRIGHTNESS_BIT)
-        omx_clap_expr_slot_id(s, time, CLAP_NOTE_EXPRESSION_BRIGHTNESS, id, channel, key, zone->master_brightness);
+    CLAP_HOST_PRE(channel < OMX_CLAP_CHANNELS, "controllers reset: a MIDI channel");
+    if (role == 1)
+        for (uint32_t c = 0; c < OMX_CLAP_CHANNELS; c++)
+        {
+            struct omx_clap_channel_kept *k = omx_clap_kept_of(n, c);
+
+            if (k != NULL && omx_clap_mpe_is_member(zi, z->zone[zi].members, (uint8_t)c))
+                k->have &= ~(OMX_CLAP_MPE_MASTER_BEND_BIT | OMX_CLAP_MPE_MASTER_PRESSURE_BIT);
+        }
+    if (role != 0)
+    {
+        (void)omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_TUNING, 0.0);
+        (void)omx_clap_mpe_apply(s, n, z, time, channel, CLAP_NOTE_EXPRESSION_PRESSURE, 0.0);
+    }
+    else if (!(s->note_dialects & CLAP_NOTE_DIALECT_MIDI))
+    {
+        omx_clap_channel_expr(s, n, time, channel, CLAP_NOTE_EXPRESSION_TUNING, 0.0);
+        omx_clap_channel_expr(s, n, time, channel, CLAP_NOTE_EXPRESSION_PRESSURE, 0.0);
+    }
+    CLAP_HOST_POST(role == 1 || (s->note_dialects & CLAP_NOTE_DIALECT_MIDI) || omx_clap_kept_bend(n, channel) == 0.0,
+                   "controllers reset: no bend is left");
 }
 
 /**
@@ -1728,8 +1970,9 @@ static inline void omx_clap_mpe_note_start(struct omx_clap_stage *s, const struc
  *    full scale is `bend_semitones` either way (default 2, MIDI's default range; RPN 0 is not tracked, so a host that
  *    wants another range sets the field before arming): value = (bend14 - 8192) / 8192 * bend_semitones. All sound off
  *    (controller 120) becomes CLAP_EVENT_NOTE_CHOKE and all notes off (123, and 124 to 127, which imply it)
- *    CLAP_EVENT_NOTE_OFF, both on every key of the channel (key -1). Anything still unmappable (another controller, a
- *    program change, a sysex) is counted, never silently dropped.
+ *    CLAP_EVENT_NOTE_OFF, both on every key of the channel (key -1). Reset all controllers (121) returns the bend and
+ *    the pressure to 0 (omx_clap_controllers_reset). Anything still unmappable (another controller, a program change, a
+ *    sysex) is counted, never silently dropped.
  *  - A MIDI-dialect input whose port does not also declare MIDI_MPE, with note ids and zones: the MIDI 1.0 downgrade of
  *    an MPE zone, a member channel's messages on the zone's master channel (omx_clap_mpe_merge).
  *  - A MIDI_MPE-dialect input: as the MIDI one; the plugin reads the MPE zone itself.
@@ -1741,20 +1984,23 @@ static inline void omx_clap_mpe_note_start(struct omx_clap_stage *s, const struc
  * (omx_clap_note_onoff), poly aftertouch carries its key's id, and with MPE zones `z` (NULL: none read) the zones are
  * read: the configuration messages and RPN 0 (omx_clap_rpn), or a zone the control thread asked for
  * (omx_clap_mpe_zones_want); in a zone, a zone channel's bend, channel pressure and controller 74 become per-note
- * expressions (omx_clap_mpe_in), a master's those of its own zone's notes, whatever else the port reads.
+ * expressions (omx_clap_mpe_in), a master's those of its own zone's notes, whatever else the port reads. A note starts
+ * with what its channel sent before it (omx_clap_note_start_kept).
  * A system byte besides sysex (0xf1 and up) is dropped; a channel message longer than three bytes is counted as unmappable.
  * The types each dialect passes, one line each (doc/reference.md repeats them; tests/dialect_doc_check.sh compares):
- * Passes, CLAP only: note on, note off, all sound off, all notes off, pitch bend, channel pressure, poly pressure.
+ * Passes, CLAP only: note on, note off, all sound off, all notes off, reset all controllers, pitch bend, channel pressure, poly pressure.
  * Counts, CLAP only: other controller, program change, sysex.
  * Passes, CLAP and MIDI: note on, note off, every other channel message, sysex.
  * Passes, MIDI: every channel message, sysex.
  * Passes, MIDI MPE: every channel message, sysex only when the port also declares MIDI.
  * Passes, MIDI 2.0: every channel message as MIDI 2.0, sysex only when the port also declares MIDI.
- * Passes, CLAP and MIDI 2.0: note on, note off, all sound off, all notes off, pitch bend, channel pressure, poly pressure, other controller and program change as MIDI 2.0.
+ * Passes, CLAP and MIDI 2.0: note on, note off, all sound off, all notes off, reset all controllers, pitch bend, channel pressure, poly pressure, other controller and program change as MIDI 2.0.
  * Counts, CLAP and MIDI 2.0: sysex.
  * A full block drops what can be lost first: past OMX_HOSTED_STAGE_NOTES_PER_BLOCK - OMX_CLAP_NOTES_RESERVED a message that is
  * not a release is counted and dropped, and a release only past OMX_HOSTED_STAGE_NOTES_PER_BLOCK (OMX_CLAP_NOTES_RESERVED);
  * past OMX_CLAP_SYSEX_PER_BLOCK a sysex is counted and dropped too. A stage with no note input takes none.
+ * PRE: `data` holds `size` bytes.
+ * POST: none
  */
 static inline void omx_clap_note_in_ids(struct omx_clap_stage *s, struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z,
                                         uint32_t time, const uint8_t *data, size_t size)
@@ -1764,9 +2010,10 @@ static inline void omx_clap_note_in_ids(struct omx_clap_stage *s, struct omx_cla
     uint8_t type, channel;
     union omx_clap_note *slot;
 
+    CLAP_HOST_PRE(size == 0 || data != NULL, "note in: a message");
     if (!s->note_inputs || size == 0 || data[0] < 0x80)
         return;
-    omx_clap_mpe_wanted_take(z);
+    omx_clap_mpe_wanted_take(n, z);
 
     if (data[0] == 0xf0)        // sysex: one complete message, any length
     {
@@ -1824,8 +2071,8 @@ static inline void omx_clap_note_in_ids(struct omx_clap_stage *s, struct omx_cla
     if ((type == 0x80 || type == 0x90) && size == 3)
     {
         omx_clap_note_onoff(s, n, time, channel, data[1] & 0x7f, data[2] & 0x7f, type == 0x90 && data[2]);
-        if (n && z && type == 0x90 && data[2])
-            omx_clap_mpe_note_start(s, n, z, time, channel, data[1] & 0x7f);
+        if (n && type == 0x90 && data[2])
+            omx_clap_note_start_kept(s, n, z, time, channel, data[1] & 0x7f);
         return;
     }
 
@@ -1835,6 +2082,12 @@ static inline void omx_clap_note_in_ids(struct omx_clap_stage *s, struct omx_cla
             return;                             // the host read it, and the port takes no raw MIDI
         if (data[1] == 120 || data[1] >= 123)   // the plugin ends every note of the channel
             omx_clap_note_ids_release_channel(n, channel, s->steady_time + (int64_t)time);
+    }
+    if (type == 0xb0 && size == 3 && data[1] == 121)
+    {
+        omx_clap_controllers_reset(s, n, z, time, channel);
+        if (!also_midi && !also_midi2)
+            return;                             // the host did it, and the port takes no controller
     }
     if (n && z && omx_clap_mpe_in(s, n, z, time, type, channel, data, size))
         return;
@@ -1853,14 +2106,12 @@ static inline void omx_clap_note_in_ids(struct omx_clap_stage *s, struct omx_cla
 
     if (type == 0xe0 && size == 3)              // pitch bend -> relative tuning, the whole channel
     {
-        const int bend14 = ((int)data[2] << 7 | data[1]) - 8192;
-
-        omx_clap_expr_slot(s, time, CLAP_NOTE_EXPRESSION_TUNING, (int16_t)channel, -1, (double)bend14 / 8192.0 * s->bend_semitones);
+        omx_clap_channel_expr(s, n, time, channel, CLAP_NOTE_EXPRESSION_TUNING, omx_clap_bend_unit(data));
         return;
     }
     if (type == 0xd0 && size == 2)              // channel pressure -> the whole channel
     {
-        omx_clap_expr_slot(s, time, CLAP_NOTE_EXPRESSION_PRESSURE, (int16_t)channel, -1, (double)data[1] / 127.0);
+        omx_clap_channel_expr(s, n, time, channel, CLAP_NOTE_EXPRESSION_PRESSURE, (double)(data[1] & 0x7f) / 127.0);
         return;
     }
     if (type == 0xa0 && size == 3)              // poly aftertouch -> one key of the channel, under its note's id
@@ -2150,6 +2401,8 @@ static inline void omx_clap_ump_note_expr(struct omx_clap_stage *s, const struct
  * Passes, UMP to MIDI and MIDI MPE: every channel voice message with a MIDI 1.0 form, downgraded.
  * Counts, UMP to MIDI and MIDI MPE: per-note controllers, per-note pitch bend, per-note management, relative controllers, sysex.
  * Passes, UMP to MIDI 2.0: every MIDI 2.0 channel voice message unchanged.
+ * PRE: `words` holds `count` words.
+ * POST: none
  */
 static inline void omx_clap_ump_in_ids(struct omx_clap_stage *s, struct omx_clap_note_ids *n, struct omx_clap_mpe_zones *z,
                                        uint32_t time, const uint32_t *words, size_t count)
@@ -2157,6 +2410,7 @@ static inline void omx_clap_ump_in_ids(struct omx_clap_stage *s, struct omx_clap
     uint32_t mt, status, channel, w[2];
     uint8_t key;
 
+    CLAP_HOST_PRE(count == 0 || words != NULL, "ump in: a packet");
     if (!s->note_inputs || count == 0)
         return;
     mt = words[0] >> 28;
@@ -2190,7 +2444,7 @@ static inline void omx_clap_ump_in_ids(struct omx_clap_stage *s, struct omx_clap
     }
 
     // the CLAP dialect
-    omx_clap_mpe_wanted_take(z);
+    omx_clap_mpe_wanted_take(n, z);
     status = (w[0] >> 20) & 0xfu;
     channel = (w[0] >> 16) & 0xfu;
     key = (uint8_t)((w[0] >> 8) & 0x7fu);
@@ -2201,8 +2455,8 @@ static inline void omx_clap_ump_in_ids(struct omx_clap_stage *s, struct omx_clap
         omx_clap_note_onoff_v(s, n, time, (uint8_t)channel, key, (double)(w[1] >> 16) / 65535.0, status == 0x9);
         if (w[0] & 0xffu)       // an attribute: the note plays, what it adds is counted, never silently lost
             omx_hosted_count(&s->notes_unmappable, 1);
-        if (n && z && status == 0x9)
-            omx_clap_mpe_note_start(s, n, z, time, (uint8_t)channel, key);
+        if (n && status == 0x9)
+            omx_clap_note_start_kept(s, n, z, time, (uint8_t)channel, key);
         return;
     case 0x6:                   // per-note pitch bend
         omx_clap_ump_note_expr(s, n, time, CLAP_NOTE_EXPRESSION_TUNING, (uint8_t)channel, key,
@@ -2247,16 +2501,16 @@ static inline void omx_clap_ump_in_ids(struct omx_clap_stage *s, struct omx_clap
             omx_clap_ump_down(s, n, z, time, w);
             return;
         }
-        omx_clap_expr_slot(s, time, expression, (int16_t)channel, -1, bend ? unit * s->bend_semitones : unit);
+        omx_clap_channel_expr(s, n, time, (uint8_t)channel, expression, unit);
         return;
     }
     case 0xb:                   // controller
         if (key == 74 && n && z && omx_clap_mpe_apply(s, n, z, time, (uint8_t)channel, CLAP_NOTE_EXPRESSION_BRIGHTNESS, omx_clap_ump_unit(w[1])))
             return;
-        // all sound off, all notes off and the RPN controllers do what they do in MIDI 1.0; the rest of a MIDI 2.0
+        // all sound off, reset all controllers, all notes off and the RPN controllers do what they do in MIDI 1.0; the rest of a MIDI 2.0
         // port's controllers keep their 32 bits
         if ((s->note_dialects & (CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI2)) == CLAP_NOTE_DIALECT_MIDI2 &&
-            !(key == 120 || key >= 123 || key == 6 || key == 38 || (key >= 98 && key <= 101)))
+            !(key == 120 || key == 121 || key >= 123 || key == 6 || key == 38 || (key >= 98 && key <= 101)))
         {
             omx_clap_ump_slot(s, time, w);
             return;
@@ -2763,7 +3017,7 @@ static inline void omx_clap_ring_read(const float *ring, uint32_t cap, uint32_t 
 static inline void omx_clap_bypass_dry(struct omx_clap_stage *s, const float *const *ins, uint32_t n_in, float *const *outs, uint32_t n_out, uint32_t n)
 {
     struct omx_clap_bypass_delay *const d = omx_clap_stage_bypass_delay(s);
-    const uint32_t cap = d ? d->cap : 0u, delay = d ? d->frames : 0u;
+    const uint32_t cap = d ? atomic_load(&d->cap) : 0u, delay = cap ? d->frames : 0u;
     uint32_t pos, c;
 
     CLAP_HOST_PRE((n_out == 0u || outs != NULL) && (n_in == 0u || ins != NULL) && (cap == 0u || delay < cap), "bypass dry: the buffers and the ring");
@@ -2873,13 +3127,15 @@ static inline void omx_clap_bypass_dry(struct omx_clap_stage *s, const float *co
     }
     d->pos = (uint32_t)(((uint64_t)pos + n) % cap);
     d->lagged = 1u;
+    CLAP_HOST_POST(d->pos < cap, "bypass dry: the cursor stays in the ring");
 }
 
 /**
  * RT: a block that is not a commanded bypass's dry one written into the delay's ring, nothing read back: the input of
- * each of the `n_out` channels as omx_clap_bypass_dry maps them. Every processed block passes here or through
- * omx_clap_bypass_dry, so the ring always holds the last `frames` of input and a bypass commanded on any block reads
- * the frames before it, not silence; the one ring of a mono output of a wider input holds the fold (omx_clap_dry_fold),
+ * each of the `n_out` channels as omx_clap_bypass_dry maps them. Every block passes here or through
+ * omx_clap_bypass_dry, one of a held or stopped stage too (omx_clap_bypass_held), so the ring always holds the last
+ * `frames` of input and a bypass commanded on any block reads the frames before it, not silence; the one ring of a
+ * mono output of a wider input holds the fold (omx_clap_dry_fold),
  * the dry such a bypass reads. Nothing to do while the ring is unarmed or for a stage of its own.
  * PRE: `ins` holds `n_in` buffers of `n` samples (NULL allowed when `n_in` is 0).
  * POST: the ring holds this block's dry after the frames before it, `pos` moved by `n`, the stage marked not lagged;
@@ -2888,7 +3144,7 @@ static inline void omx_clap_bypass_dry(struct omx_clap_stage *s, const float *co
 static inline void omx_clap_bypass_feed(struct omx_clap_stage *s, const float *const *ins, uint32_t n_in, uint32_t n_out, uint32_t n)
 {
     struct omx_clap_bypass_delay *const d = omx_clap_stage_bypass_delay(s);
-    const uint32_t cap = d ? d->cap : 0u;
+    const uint32_t cap = d ? atomic_load(&d->cap) : 0u;
     uint32_t pos, c;
 
     CLAP_HOST_PRE(n_in == 0u || ins != NULL, "bypass feed: the inputs");
@@ -2918,6 +3174,7 @@ static inline void omx_clap_bypass_feed(struct omx_clap_stage *s, const float *c
         }
     d->pos = (uint32_t)(((uint64_t)pos + n) % cap);
     d->lagged = 0u;
+    CLAP_HOST_POST(d->pos < cap, "bypass feed: the cursor stays in the ring");
 }
 
 /**
@@ -2926,13 +3183,17 @@ static inline void omx_clap_bypass_feed(struct omx_clap_stage *s, const float *c
  * one), so the fade reads the same dry the steady bypass delivers and no frame jumps at either end of it; 0 when the
  * block was only fed to the ring and its dry is the input as it stands (a steady wet block, a fault's fade, the ring
  * unarmed). `dry[c]` may be `ins[c]`.
+ * PRE: `ins` holds `n_in` buffers of `n` samples (NULL allowed when `n_in` is 0) and `dry` `n_out`.
+ * POST: an armed ring holds this block after the frames before it; `dry` is written only for a 1.
  */
 static inline int omx_clap_bypass_side(struct omx_clap_stage *s, const float *const *ins, uint32_t n_in, float *const *dry, uint32_t n_out,
                                        uint32_t n, int bypassed)
 {
     struct omx_clap_bypass_delay *const d = omx_clap_stage_bypass_delay(s);
+    const uint32_t cap = d ? atomic_load(&d->cap) : 0u;
 
-    if (d == NULL || d->cap == 0u)
+    CLAP_HOST_PRE((n_in == 0u || ins != NULL) && dry != NULL, "bypass side: the inputs and the dry");
+    if (cap == 0u)
         return 0;
     if (!bypassed && !d->lagged)
     {
@@ -2941,7 +3202,31 @@ static inline int omx_clap_bypass_side(struct omx_clap_stage *s, const float *co
     }
     omx_clap_bypass_dry(s, ins, n_in, dry, n_out, n);
     d->lagged = bypassed ? 1u : 0u;
+    CLAP_HOST_POST(d->pos < cap, "bypass side: the cursor stays in the ring");
     return 1;
+}
+
+/**
+ * RT: the dry side of a block the plugin is not called for because the stage is not processing: held by the control
+ * thread (OMX_CLAP_HELD, a flush, a reset, a state load), stopped, or not armed yet. 1 when the delayed dry was written
+ * onto `dry`: for a commanded bypass, and while the dry delivered last was the delayed one, so a bypass lifted in the
+ * hold stays on it until the plugin's first block fades it out. 0 when the block was only fed to the ring and its dry is
+ * the input as it stands. A bypassed plugin's lane so keeps its delay whatever the control thread does with the stage,
+ * and the block the stage comes back on finds the input of the held ones in the ring. `dry[c]` may be `ins[c]`.
+ * PRE: `ins` holds `n_in` buffers of `n` samples (NULL allowed when `n_in` is 0) and `dry` `n_out`.
+ * POST: an armed ring holds this block after the frames before it; `dry` is written only for a 1.
+ */
+static inline int omx_clap_bypass_held(struct omx_clap_stage *s, const float *const *ins, uint32_t n_in, float *const *dry, uint32_t n_out,
+                                       uint32_t n)
+{
+    const struct omx_clap_bypass_delay *const d = omx_clap_stage_bypass_delay(s);
+    const int late = atomic_load_explicit(&s->h.bypass, memory_order_acquire) != 0u || (d != NULL && atomic_load(&d->cap) != 0u && d->lagged != 0u);
+    int wrote;
+
+    CLAP_HOST_PRE((n_in == 0u || ins != NULL) && dry != NULL, "bypass held: the inputs and the dry");
+    wrote = omx_clap_bypass_side(s, ins, n_in, dry, n_out, n, late);
+    CLAP_HOST_POST(late || !wrote, "bypass held: a delayed dry only for a bypass or the one it still leaves");
+    return wrote;
 }
 
 /**
@@ -2978,15 +3263,19 @@ static inline void omx_clap_lane_fold(const struct omx_clap_stage *s, float *l, 
         omx_clap_dry_fold(ins, 2u, l, 0u, n);
 }
 
-/* the two-leg body; 1 when the plugin wrote this block's auxiliary outputs usable, 0 when the caller silences them */
-static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l, float *r, uint32_t n, clap_event_transport_t *t,
-                                             const struct omx_clap_transport *rec, clap_process_status *said)
+/**
+ * RT: the state transitions a block makes before it runs (ARMED to PROCESSING with start_processing, STOPPING to
+ * STOPPED with stop_processing): the state the block runs in. The load and the cycle bracket's store before it are
+ * sequentially consistent, as the control thread's store of the state and its load of `in_cycle` are
+ * (omx_clap_host_take_role): of the two threads one always sees the other.
+ * PRE: `s` has a plugin and the block is inside its cycle bracket (in_cycle is 1).
+ * POST: never STOPPING: a stop asked for is answered by this block; ARMED only when the control thread armed it again since.
+ */
+static inline uint32_t omx_clap_take_state(struct omx_clap_stage *s)
 {
-    int usable;
+    uint32_t st = atomic_load(&s->state);
 
-    uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
-    uint32_t want_wet;
-
+    CLAP_HOST_PRE(s->plugin != NULL, "take state: a stage with a plugin");
     if (st == OMX_CLAP_ARMED && atomic_compare_exchange_strong(&s->state, &st, OMX_CLAP_PROCESSING))
     {
         // the first block after publish: the RT takes the audio role
@@ -3007,11 +3296,32 @@ static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l,
             omx_abi_g(omx_clap_stage_guard(s), "stop_processing", (const void *)s->plugin->stop_processing, OMX_ABI_A(s->plugin), 0, 0, 0, 0, 0);
         st = OMX_CLAP_STOPPED;
     }
-    if (st != OMX_CLAP_PROCESSING)
+    CLAP_HOST_POST(st != OMX_CLAP_STOPPING, "take state: a stop asked for is answered");
+    return st;
+}
+
+/**
+ * RT: the two-leg body of one block, in place on the lane.
+ * PRE: `s` has a plugin, `l` holds `n` samples and `r`, when not NULL, too; the block is inside its cycle bracket.
+ * POST: 1 when the plugin wrote this block's auxiliary outputs usable, 0 when the caller silences them; the plugin's
+ * transport is NULL again.
+ */
+static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l, float *r, uint32_t n, clap_event_transport_t *t,
+                                             const struct omx_clap_transport *rec, clap_process_status *said)
+{
+    uint32_t want_wet;
+    int usable;
+
+    CLAP_HOST_PRE(l != NULL && n > 0u, "run: a lane");
+    if (omx_clap_take_state(s) != OMX_CLAP_PROCESSING)
     {
-        // not processing: the lane carries dry (the fold on a lane that keeps its left leg), and a body that was wet
-        // fades out once
+        float *const lane[2] = { l, r };
+        const float *const ins[2] = { l, r };
+
+        // not processing: the lane carries dry (the fold on a lane that keeps its left leg), delayed while a bypass is
+        // commanded, and a body that was wet fades out once
         omx_clap_lane_fold(s, l, r, n);
+        omx_clap_bypass_held(s, ins, r ? 2u : 1u, lane, r ? 2u : 1u, n);
         if (atomic_load_explicit(&s->h.rendered_wet, memory_order_relaxed) && n <= s->h.max_block)
         {
             memcpy(s->h.in_l, l, n * sizeof(float));
@@ -3067,6 +3377,7 @@ static inline int omx_clap_run_locked_status(struct omx_clap_stage *s, float *l,
         omx_clap_bypass_side(s, ins, r ? 2u : 1u, lane, r ? 2u : 1u, n, atomic_load_explicit(&s->h.bypass, memory_order_acquire) != 0u);
     }
     omx_hosted_run_end_why(&s->h, usable, &s->process_errors, want_wet, l, r, n);
+    CLAP_HOST_POST(s->proc.transport == NULL, "run: the next block's transport is its own");
     return usable == OMX_HOSTED_BLOCK_USABLE;
 }
 
@@ -3195,42 +3506,18 @@ static inline void omx_clap_ports_left(const float *const *ins, float *const *ou
         memcpy(outs[0], ins[0], n * sizeof(float));
 }
 
-/** RT: the state transitions a block makes before it runs (ARMED to PROCESSING with start_processing, STOPPING to
- * STOPPED with stop_processing): the state the block runs in. */
-static inline uint32_t omx_clap_take_state(struct omx_clap_stage *s)
-{
-    uint32_t st = atomic_load_explicit(&s->state, memory_order_acquire);
-
-    if (st == OMX_CLAP_ARMED && atomic_compare_exchange_strong(&s->state, &st, OMX_CLAP_PROCESSING))
-    {
-        if (s->plugin->start_processing == NULL || OMX_ABI_BOOL(omx_abi_g(omx_clap_stage_guard(s), "start_processing", (const void *)s->plugin->start_processing, OMX_ABI_A(s->plugin), 0, 0, 0, 0, 0)))
-        {
-            st = OMX_CLAP_PROCESSING;
-        }
-        else
-        {
-            omx_hosted_count(&s->start_refused, 1);
-            st = OMX_CLAP_STOPPED;
-            atomic_store_explicit(&s->state, st, memory_order_release);
-        }
-    }
-    if (st == OMX_CLAP_STOPPING && atomic_compare_exchange_strong(&s->state, &st, OMX_CLAP_STOPPED))
-    {
-        if (s->plugin->stop_processing && !omx_clap_stage_trapped(s))
-            omx_abi_g(omx_clap_stage_guard(s), "stop_processing", (const void *)s->plugin->stop_processing, OMX_ABI_A(s->plugin), 0, 0, 0, 0, 0);
-        st = OMX_CLAP_STOPPED;
-    }
-    return st;
-}
-
 /**
  * RT, the wide path's body for one block: `ins` one buffer per main input channel, `outs` one per main output channel.
- * Not processing, a block longer than the bounce (counted) or a commanded bypass or a fault carries dry; otherwise the
+ * Not processing, a block longer than the bounce (counted) or a commanded bypass or a fault carries dry, a commanded
+ * bypass's delayed whether the stage is processing or not (omx_clap_bypass_held); otherwise the
  * input is copied into the wide bounce, the plugin runs, and each output channel is clamped (OMX_HOSTED_GUARD_CLAMP,
  * counted in clamped_samples) and scanned (OMX_HOSTED_GUARD_NONFINITE): an unusable block delivers dry and strikes as
  * omx_hosted_run_end_why does. Bypass switches the body hard, with no crossfade, on the block it is commanded. The
  * auxiliary outputs are guarded with the main ones (omx_clap_aux_out_guard). Returns 1 when the plugin wrote them
  * usable, 0 on every dry path, where the caller silences them (omx_clap_aux_out_silence).
+ * PRE: `s` has a plugin, `ins` a buffer of `n` samples per main input channel (NULL allowed for a source), `outs` one per
+ * main output channel; the block is inside its cycle bracket.
+ * POST: every buffer of `outs` is written; the plugin's transport is NULL again.
  */
 static inline int omx_clap_run_ports_locked(struct omx_clap_stage *s, const float *const *ins, float *const *outs, uint32_t n,
                                             clap_event_transport_t *t, const struct omx_clap_transport *rec)
@@ -3240,9 +3527,11 @@ static inline int omx_clap_run_ports_locked(struct omx_clap_stage *s, const floa
     uint32_t c, moved = 0;
     int usable, bypassed;
 
+    CLAP_HOST_PRE(outs != NULL && (n_in == 0u || ins != NULL) && n > 0u, "run ports: the buffers");
     if (omx_clap_take_state(s) != OMX_CLAP_PROCESSING)
     {
-        omx_clap_ports_dry(ins, n_in, outs, n_out, n);
+        if (!omx_clap_bypass_held(s, ins, n_in, outs, n_out, n))
+            omx_clap_ports_dry(ins, n_in, outs, n_out, n);
         atomic_store_explicit(&s->h.rendered_wet, 0, memory_order_release);
         return 0;
     }
@@ -3301,6 +3590,7 @@ static inline int omx_clap_run_ports_locked(struct omx_clap_stage *s, const floa
     for (c = 0; c < n_out; c++)
         memcpy(outs[c], s->wide_out[c], n * sizeof(float));
     atomic_store_explicit(&s->h.rendered_wet, 1, memory_order_release);
+    CLAP_HOST_POST(s->proc.transport == NULL, "run ports: the next block's transport is its own");
     return 1;
 }
 
@@ -3395,6 +3685,9 @@ static inline int omx_clap_outs_finite(const struct omx_clap_stage *s, float *co
  * at the ceiling and an infinity at either one, the only guard left between it and the next member's state
  * (omx_clap_direct_defers). Returns 1 when the plugin's output was delivered, 0 on every dry path, where
  * the caller silences the auxiliary outputs.
+ * PRE: `s` has a plugin; `ins` and `outs` hold a buffer of `n` samples per main channel, as above; the block is inside its
+ * cycle bracket.
+ * POST: every buffer of `outs` is written; the plugin's main buffers are the bounce again and its transport is NULL.
  */
 static inline int omx_clap_run_direct_locked(struct omx_clap_stage *s, const float *const *ins, float *const *outs, uint32_t n,
                                              clap_event_transport_t *t, const struct omx_clap_transport *rec,
@@ -3409,16 +3702,19 @@ static inline int omx_clap_run_direct_locked(struct omx_clap_stage *s, const flo
 
     // the clamp is left to the chain only while this member scans its output: its own clamp is the one thing that makes a
     // NaN or an infinity finite before the member after it is handed the block when the scan is off
+    CLAP_HOST_PRE(ins != NULL && outs != NULL && s->h.n_in == s->h.n_out && n > 0u, "run direct: the buffers");
     defer = defer && omx_clap_direct_defers(s);
     if (omx_clap_take_state(s) != OMX_CLAP_PROCESSING)
     {
-        // held by the control thread or stopped: a body that was wet fades out once, from the plugin's last output,
-        // which the bounce keeps, as the two-leg body does
+        // held by the control thread or stopped: the dry, delayed while a bypass is commanded, and a body that was wet
+        // fades out once, from the plugin's last output, which the bounce keeps, as the two-leg body does
         if (atomic_load_explicit(&s->h.rendered_wet, memory_order_relaxed) && n <= s->h.max_block)
         {
+            if (omx_clap_bypass_held(s, ins, s->h.n_in, bounce_in, s->h.n_out, n))
+                dry = (const float *const *)(uintptr_t)bounce_in;
             for (c = 0; c < s->h.n_out; c++)
             {
-                omx_wetdry_xfade_block(outs[c], bounce_out[c], ins[c], n);
+                omx_wetdry_xfade_block(outs[c], bounce_out[c], dry[c], n);
                 // the kept output is unclamped when the chain clamps: the chain does not clamp a dry block, so this one
                 // clamps its own fade
                 if (defer && (s->h.guards & OMX_HOSTED_GUARD_CLAMP))
@@ -3427,7 +3723,7 @@ static inline int omx_clap_run_direct_locked(struct omx_clap_stage *s, const flo
             if (moved)
                 omx_hosted_count(&s->h.clamped_samples, moved);
         }
-        else
+        else if (!omx_clap_bypass_held(s, ins, s->h.n_in, outs, s->h.n_out, n))
             omx_clap_direct_dry(s, ins, outs, n);
         atomic_store_explicit(&s->h.rendered_wet, 0, memory_order_release);
         return 0;
@@ -3515,6 +3811,7 @@ static inline int omx_clap_run_direct_locked(struct omx_clap_stage *s, const flo
         for (c = 0; c < s->h.n_out; c++)
             memcpy(bounce_out[c], outs[c], n * sizeof(float));
     atomic_store_explicit(&s->h.rendered_wet, want_wet, memory_order_release);
+    CLAP_HOST_POST(s->proc.transport == NULL && main_in->data32 == bounce_in && s->aout[0].data32 == bounce_out, "run direct: the next block's buffers are the stage's own");
     return 1;
 }
 

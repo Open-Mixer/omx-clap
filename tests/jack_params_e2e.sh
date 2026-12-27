@@ -9,7 +9,10 @@
 # in that order, once. A second host runs it with FAKE_MOVER_FLOOD=300, more values than the library's ring holds
 # between two idle ticks: the feedback ends on what the plugin holds, read again. Nothing here touches the PipeWire of
 # the session that runs it. A third runs the same flood while the plugin holds its level, so the ring has no room for the
-# gesture's end: the feedback still closes the gesture it opened, once, after the drop.
+# gesture's end: the feedback still closes the gesture it opened, once, after the drop. A fourth takes another program as
+# its user picks one in the plugin's own window: no event, only params.rescan(CLAP_PARAM_RESCAN_VALUES): the feedback
+# carries each value that moved, once, and none that did not. plugin-hostd saves a plugin whose values it saw move: one
+# that moved in silence would come back after a crash with the sound of before.
 #
 # OMX_CLAP_HOST:    the binary (default ./omx-clap-host)
 # JACK_E2E_PORT:    the socket port (default 5566); the feedback port is the next one
@@ -144,6 +147,17 @@ wait_for "param_gesture 0 0 end"; step $? "the dropped end of level's gesture is
 step $? "one begin and one end, in that order: $(params | grep '^param_gesture 0 0 ' | tr '\n' '|')"
 [ "$(params | grep '^param_set 0 0 ' | tail -1)" = "param_set 0 0 0.750000" ]
 step $? "and level's value is what the plugin holds"
+expect "quit" "resp 0"
+
+# a program picked in the plugin's own window: "read my values again" is all the plugin says
+port=$((port + 2))
+start_host values FAKE_MOVER_AT=100 FAKE_MOVER=values
+expect "add $uri 0" "resp 0"
+expect "param_set 0 0 0.9" "resp 0"
+wait_for "param_set 0 3 0.125000"; step $? "trim, moved with no event, is told after the plugin asks for its values to be read"
+sleep 0.2
+[ "$(params | sort | tr '\n' '|')" = "param_set 0 0 0.250000|param_set 0 3 0.125000|" ]
+step $? "each value that moved, once, and no other: $(params | sort | tr '\n' '|')"
 expect "quit" "resp 0"
 
 if [ "$failures" -eq 0 ]; then

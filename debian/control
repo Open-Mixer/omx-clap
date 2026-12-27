@@ -1,5 +1,5 @@
-# No version floor on any dependency (owner ruling 2026-11-24): the build installs the lower level's published packages; ${shlibs:Depends} and
-# = ${binary:Version} / ${source:Version} are the relations generated at build time.
+# No version is typed on a dependency (owner ruling 2026-11-24): the release step writes the minimum versions, each the one this tree was
+# checked with (owner, 2026-12-22); ${shlibs:Depends} and = ${binary:Version} / ${source:Version} are generated at build time.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Source: omx-clap

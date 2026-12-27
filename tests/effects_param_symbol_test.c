@@ -49,7 +49,23 @@ static int add_fake(int id, const char *path)
         fprintf(stderr, "open %s: %s\n", path, why);
         return -1;
     }
+    if (layout_record(effect, "", PASSTHROUGH) != 0)
+        return -1;
     return omx_clap_host_activate(effect->clap, 48000.0, 64, why);
+}
+
+/* a preset file of the passthrough with these rows, loaded by its path as plugin-hostd hands it on; `reply` its answer */
+static void load_rows(int fx, const char *rows, char *reply, size_t size)
+{
+    char path[] = "/tmp/omx-preset-symbol-XXXXXX";
+    const int fd = mkstemp(path);
+
+    CHECK(fd >= 0 && dprintf(fd, "{\"format\": \"org.openmixer.preset/1\", \"plugin\": {\"id\": \"%s\"}, \"id\": \"x\", \"name\": \"X\", \"params\": [%s]}\n",
+                             PASSTHROUGH, rows) > 0, "a preset file is written");
+    close(fd);
+    snprintf(reply, size, "%d", effects_preset_load_reply(fx, path, reply, size));
+    unlink(path);
+    omx_clap_host_settle(g_effects[fx].clap, 200000);
 }
 
 int main(int argc, char **argv)
@@ -88,6 +104,15 @@ int main(int argc, char **argv)
     CHECK(effects_get_parameter(fx, "thresholdDb", &a) == ERR_HOST_INVALID_PARAM_SYMBOL, "a symbol the contract does not hold: -103");
     CHECK(effects_set_parameter(fx, "process calls", 1.0f) == ERR_HOST_INVALID_PARAM_SYMBOL, "the parameter's name is no symbol: -103");
     CHECK(effects_get_parameter(fx, "4", &a) == ERR_HOST_INVALID_PARAM_SYMBOL, "an id clap.params does not list: -103");
+
+    /* a preset file's rows are named as param_set names them: a plugin's factory presets write the contract's symbol, a
+     * file this host saved writes the id */
+    load_rows(fx, "{\"symbol\": \"latency\", \"value\": 11}", by_id, sizeof(by_id));
+    CHECK(strcmp(by_id, "0") == 0 && effects_get_parameter(fx, "0", &a) == SUCCESS && a == 11.0f, "a preset file with the symbol latency sets parameter 0 (%s, %g)", by_id, a);
+    load_rows(fx, "{\"symbol\": \"0\", \"value\": 12}, {\"symbol\": \"thresholdDb\", \"value\": 1}", by_id, sizeof(by_id));
+    CHECK(strcmp(by_id, "0") == 0 && effects_get_parameter(fx, "0", &a) == SUCCESS && a == 12.0f, "one with the id sets it too, beside a row this plugin has no parameter for (%s, %g)", by_id, a);
+    load_rows(fx, "{\"symbol\": \"thresholdDb\", \"value\": 1}, {\"symbol\": \"ratio\", \"value\": 2}", by_id, sizeof(by_id));
+    CHECK(strcmp(by_id, "0") != 0 && effects_get_parameter(fx, "0", &a) == SUCCESS && a == 12.0f, "a file none of whose rows this plugin has is refused, not answered as loaded (%s, %g)", by_id, a);
 
     omx_clap_host_close(g_effects[fx].clap);
     printf("%d failure(s)\n", g_failures);

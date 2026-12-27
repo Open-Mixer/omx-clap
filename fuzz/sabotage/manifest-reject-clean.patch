@@ -2,14 +2,14 @@ Breaks the check of fuzz/fuzz_manifest.c:233 (the URI's copy is never freed).
 Caught by the seed input "whole" of fuzz_manifest.
 
 diff --git a/src/lv2_locate.c b/src/lv2_locate.c
-index 5b7ac67..4dee3f8 100644
+index 212ad2ff..9dbd07c1 100644
 --- a/src/lv2_locate.c
 +++ b/src/lv2_locate.c
-@@ -117,7 +117,6 @@ int lv2_locate_manifest_readings(const char *text, const char *uri, size_t *read
+@@ -258,7 +258,6 @@ int lv2_locate_manifest_readings(const char *text, const char *uri, size_t *read
+     if (!whole)
          return LV2_LOCATE_READ_FAILED;
-     snprintf(whole, uri_len + 3, "<%s>", uri);
      found = strstr(text, whole) != NULL;
 -    free(whole);
-     if (found)
-         return 1;
- 
+     while (!found && next_declaration(text, &at, &d))
+         found = declares(text, &d, uri, uri_len, &seen, compared);
+     *readings += seen;

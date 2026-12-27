@@ -37,6 +37,8 @@
  * note capacity it replaced was 240 112 B of every instance, 269 856 B of struct alone */
 #define FOOTPRINT_PLAIN_MAX     49152u
 #define FOOTPRINT_PER_PORT_MAX  2048u
+/* a declared note input's ids and what each of its channels last sent */
+#define NOTE_IDS_BYTES          (sizeof(struct omx_clap_note_ids) + OMX_CLAP_CHANNELS * sizeof(struct omx_clap_channel_kept))
 /* a block's notes and the bytes of its sysex slots, what a declared note input holds beside its ids */
 #define NOTE_STORE_BYTES        (OMX_HOSTED_STAGE_NOTES_PER_BLOCK * sizeof(union omx_clap_note) + OMX_CLAP_SYSEX_PER_BLOCK * OMX_CLAP_SYSEX_MAX_BYTES)
 #define BLOCK                   128u
@@ -182,10 +184,9 @@ int main(int argc, char **argv)
           "2. one stereo auxiliary output adds %lld B, at most %u: its storage follows the declared port", b - a, FOOTPRINT_PER_PORT_MAX);
 
     c = footprint(NOTES, &notes);
-    CHECK(c > 0 && a > 0 && c - a >= (long long)sizeof(struct omx_clap_note_ids) &&
-              c - a <= (long long)(sizeof(struct omx_clap_note_ids) + NOTE_STORE_BYTES + FOOTPRINT_PER_PORT_MAX),
-          "3. a declared note input adds %lld B: its ids (%zu) and a block's notes and sysex (%zu), held only where it is declared",
-          c - a, sizeof(struct omx_clap_note_ids), (size_t)NOTE_STORE_BYTES);
+    CHECK(c > 0 && a > 0 && c - a >= (long long)NOTE_IDS_BYTES && c - a <= (long long)(NOTE_IDS_BYTES + NOTE_STORE_BYTES + FOOTPRINT_PER_PORT_MAX),
+          "3. a declared note input adds %lld B: its ids and what its channels last sent (%zu) and a block's notes and sysex (%zu), held only where it is declared",
+          c - a, (size_t)NOTE_IDS_BYTES, (size_t)NOTE_STORE_BYTES);
 
     d = footprint(AUX_MAX, &max);
     CHECK(d > 0 && d >= (long long)(2u * OMX_HOSTED_STAGE_AUX_OUTPUTS * OMX_HOSTED_STAGE_PORT_CHANNELS * sizeof(float *)),

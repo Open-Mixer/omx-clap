@@ -75,7 +75,8 @@ arm() {
 
 arm control "" "" ""
 arm push src/clap_host.c '/^    \/\/ every push wakes: one load while a wake waits/{n;s/omx_clap_host_wake();/(void)0;/}' "moved:"
-arm monitored src/effects.c 's/            return due_min(due, METER_READ_INTERVAL_MS);/            return due;/' "monitored:"
+# the monitored output's deadline is the line before the loop's break; the break stays, the deadline goes
+arm monitored src/effects.c '/^            due = due_min(due, METER_READ_INTERVAL_MS);$/{N;s/^ *due = due_min(due, METER_READ_INTERVAL_MS);\n\( *break;\)$/\1/}' "monitored:"
 arm interval src/main.c 's/    if (wake >= 0)$/    if (0)/' "idle:"
 arm take src/effects.c 's/^    omx_clap_host_wake_take();$/    (void)0;/' "idle:"
 

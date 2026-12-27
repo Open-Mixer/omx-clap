@@ -90,6 +90,7 @@ const char *effects_add_reason(void);
 #define EFFECTS_ADD_REASON_MAX 640
 int effects_pin_expect(int instance, const char *layout);
 int effects_chain_expect(int instance, int chain);
+int effects_chain_ports(int id, const char *client_name);
 int effects_remove(int effect_id);
 int effects_bypass(int effect_id, int value);
 int effects_set_parameter(int effect_id, const char *control_symbol, float value);

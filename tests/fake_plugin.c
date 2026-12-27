@@ -102,10 +102,12 @@
  * with two pages, a get past them appending "<id> remote_controls.get past the count". A call of either from any thread
  * but the one that ran init appends "<id> wrong thread <what>". */
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <clap/clap.h>
 #include <unistd.h>
 
@@ -141,6 +143,7 @@
 typedef struct FAKE_T {
     clap_plugin_t plugin;
     const clap_host_t *host;
+    int processing;                     ///< between start_processing and stop_processing
     uint32_t main_channels;
     uint32_t out_channels;
     uint32_t extra_inputs;
@@ -560,9 +563,11 @@ static void abi_named_arm(const char *call)
 }
 
 #if defined(__aarch64__)
+/* hint #34 is `bti c`: built with -mbranch-protection the file is mapped guarded, and there a call through a pointer that
+ * lands on anything else is SIGILL (an arm64 of v8.5 or later, and qemu); older ones take it for a nop */
 #define FAKE_ABI_STUB(fn) \
     __asm__(".text\n.p2align 2\n.hidden " #fn "\n.globl " #fn "\n" #fn ":\n" \
-            " stp x29, x30, [sp, #-16]!\n mov x29, sp\n bl " #fn "_c\n ldp x29, x30, [sp], #16\n" \
+            " hint #34\n stp x29, x30, [sp, #-16]!\n mov x29, sp\n bl " #fn "_c\n ldp x29, x30, [sp], #16\n" \
             " adrp x9, fake_abi_named\n ldr w9, [x9, :lo12:fake_abi_named]\n cbz w9, 1f\n" \
             " mov x10, #0x7ead\n mov x19, x10\n fmov d15, x10\n" \
             "1: ret\n")
@@ -1023,13 +1028,17 @@ static void plugin_deactivate(const clap_plugin_t *plugin)
 
 static bool plugin_start_processing(const clap_plugin_t *plugin)
 {
-    (void)plugin;
+    fake_t *fake = plugin->plugin_data;
+
+    fake->processing = 1;
     return true;
 }
 
 static void plugin_stop_processing(const clap_plugin_t *plugin)
 {
-    (void)plugin;
+    fake_t *fake = plugin->plugin_data;
+
+    fake->processing = 0;
 }
 
 static void plugin_reset(const clap_plugin_t *plugin)
@@ -1048,7 +1057,7 @@ clap_process_status fake_abi_breaker_process(const clap_plugin_t *plugin, const 
 #if defined(__aarch64__)
 __asm__(".text\n.p2align 2\n.hidden fake_abi_breaker_process\n.globl fake_abi_breaker_process\n"
         "fake_abi_breaker_process:\n"
-        " stp x29, x30, [sp, #-16]!\n mov x29, sp\n bl fake_abi_breaker_c\n ldp x29, x30, [sp], #16\n"
+        " hint #34\n stp x29, x30, [sp, #-16]!\n mov x29, sp\n bl fake_abi_breaker_c\n ldp x29, x30, [sp], #16\n"
         " adrp x9, fake_abi_break\n ldr w9, [x9, :lo12:fake_abi_break]\n cbz w9, 1f\n"
         " mov x10, #0x7ead\n mov x19, x10\n fmov d15, x10\n"
         "1: ret\n");
@@ -1060,6 +1069,15 @@ __asm__(".text\n.p2align 4\n.hidden fake_abi_breaker_process\n.globl fake_abi_br
         " movq $0x7ead, %rbx\n movq $0x7ead, %r15\n"
         "1: ret\n");
 #endif
+
+/* that many milliseconds, a signal or not: a plugin that hangs is not freed by the signal that tells its host to end */
+static void hang_ms(int ms)
+{
+    struct timespec left = { ms / 1000, (long)(ms % 1000) * 1000000l };
+
+    while (nanosleep(&left, &left) != 0 && errno == EINTR)
+        ;
+}
 
 static clap_process_status plugin_process(const clap_plugin_t *plugin, const clap_process_t *process);
 
@@ -1082,9 +1100,12 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
 
     // FAKE_SLOW_PROCESS_MS: each block takes that long, as a plugin stuck in its process does
     if (slow)
-        usleep((useconds_t)atoi(slow) * 1000u);
+        hang_ms(atoi(slow));
 
     fake->process_calls++;
+    // a block before start_processing or after stop_processing is the host's fault: refused, so the host counts it
+    if (!fake->processing)
+        return CLAP_PROCESS_ERROR;
     if (fake->thread_check && !fake->logged_off_role && !fake->thread_check->is_audio_thread(fake->host))
     {
         fake->logged_off_role = 1;
@@ -1355,7 +1376,7 @@ static bool entry_init(const char *path)
     const char *base = path ? strrchr(path, '/') : NULL;
 
     if (ms && base && !strcmp(base + 1, "slow.clap"))
-        usleep((useconds_t)atoi(ms) * 1000u);
+        hang_ms(atoi(ms));
     return true;
 }
 

@@ -14,6 +14,7 @@ tests/idle_hold_test
 tests/clap_chain_test
 tests/clap_chain_tsan
 tests/active_race_tsan
+tests/bypass_delay_race_tsan
 tests/lv2_restart_race_tsan
 tests/clap_scan_test
 tests/crash.clap
@@ -30,6 +31,8 @@ tests/fake_pool_tsan.clap
 tests/thread_pool_test
 tests/effects_meter_test
 tests/effects_param_symbol_test
+tests/effects_file_replace_test
+tests/effects_transport_test
 tests/effects_lv2_add_reads_test
 tests/effects_preset_find_test
 tests/host_words_test

@@ -362,6 +362,9 @@ static void t_log_format(void)
     SAME("%e %.3e %E %.0e %e", 12345.678, 0.000123, 1.5e-300, 5.0, 0.0);
     SAME("%g %g %g %g %g %G %#g %.3g %g", 0.0001, 123456.0, 1234567.0, 100.0, 0.5, 1e-10, 1.0, 3.14159, 0.0);
     SAME("%10.3f|%-10.2e|%+g", -1.5, 1234.5, 2.0);
+    // many digits of a small number, as %.17g writes a value to be read back, and a number below the smallest normal one
+    SAME("%.17g %.16g %.15g %.17g %#.17g", 0.5, 0.0625, 0.0001220703125, 0.0009765625, 0.03125);
+    SAME("%.3g %g %.3e %.6g", 5e-324, 1e-310, 2.5e-320, 0.00012345);
     SAME("%Lf %Lg", (long double)1.25, (long double)0.125);
 
     CHECK(fmt_ours(small, sizeof(small), "%s-%d", "abcdef", 12345) == 12 && !strcmp(small, "abcde"),

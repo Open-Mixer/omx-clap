@@ -26,7 +26,8 @@
  * intent: the tempo, the beats per bar, play or stop, and the anchor, the frame of the graph the command arrived on
  * and the song position there. Every audio thread reads the intent whole once a block and works the position of its
  * block's first frame out of the frames played since the anchor, never by adding a block's increment to the last, so
- * the position carries no drift. With the JACK transport followed, the block's record comes from the JACK position
+ * the position carries no drift. While it plays, the control thread moves the anchor on every few hours
+ * (host_transport_carry), so the frames since it always fit the signed difference of two JACK frames. With the JACK transport followed, the block's record comes from the JACK position
  * instead (host_transport_follow).
  *
  * Header only, not installed. The functions marked RT allocate, lock and call out to nothing.
@@ -43,6 +44,7 @@
 #include <clap/fixedpoint.h>
 
 #include <omx-clap/stage.h>
+#include <omx-contract/check.h>
 
 /** mod-host's ranges for set_bpm and set_bpb: a value outside them answers ERR_JACK_VALUE_OUT_OF_RANGE */
 #define HOST_TRANSPORT_BPM_MIN      20.0
@@ -53,6 +55,10 @@
 #define HOST_TRANSPORT_BPB_DEFAULT  4.0
 /** the note value of a beat: the denominator of the time signature the host hands a plugin */
 #define HOST_TRANSPORT_BEAT_TYPE    4u
+
+/** how far the graph may be past the anchor of a playing transport before the control thread moves the anchor on: half
+ * the 2^31 frames host_transport_at can count, 6 h 12 min at 48 kHz, so the move has hours to be late */
+#define HOST_TRANSPORT_CARRY_FRAMES (1u << 30)
 
 /** What the commands asked for: the control thread's to write, whole, with host_transport_publish. */
 struct host_transport_intent
@@ -250,6 +256,45 @@ static inline struct host_transport_intent host_transport_change(const struct ho
     if (next.bpb <= 0.0)
         next.bpb = HOST_TRANSPORT_BPB_DEFAULT;
     return next;
+}
+
+/** Control thread: the milliseconds from frame `now` of a graph at `rate` until host_transport_carry has a step to make.
+ * PRE: rate is above 0.
+ * POST: 0 when a step is due, -1 when none ever is, for the transport does not play, else above 0. */
+static inline int host_transport_carry_wait_ms(const struct host_transport_intent *t, uint32_t now, double rate)
+{
+    const int32_t since = (int32_t)(now - t->anchor_frame);
+    int wait = -1;
+
+    OMXC_PRE(rate > 0.0);
+    if (t->tempo_set && t->rolling)
+        wait = since >= (int32_t)HOST_TRANSPORT_CARRY_FRAMES
+                   ? 0
+                   : 1 + (int)(((double)HOST_TRANSPORT_CARRY_FRAMES - (since > 0 ? (double)since : 0.0)) * 1000.0 / rate);
+    OMXC_POST(wait >= -1);
+    return wait;
+}
+
+/** Control thread: the anchor of a playing transport moved on by half of HOST_TRANSPORT_CARRY_FRAMES once the graph, at
+ * frame `now`, is all of them past it: it stays hours behind the blocks that read it, so none of them hears the move.
+ * PRE: rate is above 0.
+ * POST: 1 when the anchor moved, for the caller to publish: every frame from the new anchor on has the position it had;
+ *       0 when `t` is as it was. */
+static inline int host_transport_carry(struct host_transport_intent *t, uint32_t now, double rate)
+{
+    const uint32_t step = HOST_TRANSPORT_CARRY_FRAMES / 2u;
+    const uint32_t anchor = t->anchor_frame;
+    int moved = 0;
+
+    OMXC_PRE(rate > 0.0);
+    if (host_transport_carry_wait_ms(t, now, rate) == 0)
+    {
+        host_transport_at(t, anchor + step, rate, &t->anchor_beats, &t->anchor_seconds);
+        t->anchor_frame = anchor + step;
+        moved = 1;
+    }
+    OMXC_POST(t->anchor_frame - anchor == (moved ? step : 0u));
+    return moved;
 }
 
 #endif /* HOST_TRANSPORT_H */

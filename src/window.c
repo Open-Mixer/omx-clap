@@ -74,6 +74,7 @@ struct window_api
     int floating;                   ///< the plugin opens its own window; the host makes none
     int (*connect)(void);           ///< 0 when the display this API shows on answers, -1 when there is none
     void (*release)(void);          ///< the display let go once no window of this API is left
+    int (*lost)(void);              ///< 1 when its connection ended by itself; NULL: the host has none
     uint32_t *open;                 ///< the windows of this API made and not yet destroyed
     double (*scale)(const struct window *w);    ///< the scale of the output w is on (2.0 is 200 %), NULL when unknown
 };
@@ -220,7 +221,6 @@ static xcb_connection_t *g_x;
 static xcb_screen_t *g_screen;
 static xcb_atom_t g_wm_protocols, g_wm_delete, g_net_wm_name, g_utf8_string;
 static uint32_t g_open;             // the X windows made and not yet destroyed: the connection closes at 0
-static int g_x_lost_said;
 
 static xcb_atom_t atom(const char *name)
 {
@@ -231,7 +231,9 @@ static xcb_atom_t atom(const char *name)
     return a;
 }
 
-/* the display DISPLAY names, once: -1 when it is unset or the server refuses the connection */
+/** The connection to the display DISPLAY names, opened once.
+ * PRE: none
+ * POST: 0 with the connection and its screen, or -1 with none when DISPLAY is unset or the server refuses. */
 static int x_connect(void)
 {
     const char *display = getenv("DISPLAY");
@@ -258,7 +260,7 @@ static int x_connect(void)
     g_utf8_string = atom("UTF8_STRING");
     // the root's property changes: a new RESOURCE_MANAGER may name another Xft.dpi, the scale (x_scale)
     xcb_change_window_attributes(g_x, g_screen->root, XCB_CW_EVENT_MASK, (const uint32_t[]){ XCB_EVENT_MASK_PROPERTY_CHANGE });
-    g_x_lost_said = 0;
+    OMXC_POST(g_x != NULL && g_screen != NULL);
     return 0;
 }
 
@@ -271,6 +273,14 @@ static void x_release(void)
         g_x = NULL;
         g_screen = NULL;
     }
+}
+
+/** The X server's end of the connection is gone (it ended, or it was started again); nothing serves the windows on it.
+ * PRE: none
+ * POST: none */
+static int x_lost(void)
+{
+    return g_x && xcb_connection_has_error(g_x);
 }
 
 /* WM_NORMAL_HINTS: a window the plugin cannot resize has its size as both its least and its most */
@@ -403,20 +413,25 @@ static void x_requested(struct window *w, uint32_t req) { (void)w; (void)req; }
  * only for a plugin with none. A plugin that offers X11 embedded but has no set_parent falls to X11 floating when it
  * offers that. Built without xcb, Wayland is the one entry */
 static const struct window_api g_apis[] = {
-    { CLAP_WINDOW_API_WAYLAND, 1, wl_connect, wl_release, &g_wl_open, NULL },
+    { CLAP_WINDOW_API_WAYLAND, 1, wl_connect, wl_release, NULL, &g_wl_open, NULL },
 #ifdef OMX_CLAP_HOST_X11
-    { CLAP_WINDOW_API_X11, 0, x_connect, x_release, &g_open, x_scale },
-    { CLAP_WINDOW_API_X11, 1, x_connect, x_release, &g_open, NULL },
+    { CLAP_WINDOW_API_X11, 0, x_connect, x_release, x_lost, &g_open, x_scale },
+    { CLAP_WINDOW_API_X11, 1, x_connect, x_release, x_lost, &g_open, NULL },
 #endif
 };
 
-/* the plugin's window and the host's gone; the slot free for the next show */
-static void window_drop(struct window *w, int destroy_gui)
+/** The plugin's gui and the host's window destroyed, the display let go with its last window, and the slot free for the
+ * next show. The plugin's destroy is called also for a window the plugin itself, its user or the display took away: CLAP
+ * asks it as the host's answer to closed(was_destroyed), and a plugin whose gui was not destroyed may refuse a second
+ * create.
+ * PRE: the plugin's gui was created and not destroyed since, and it is counted open.
+ * POST: the slot is free, its gui no longer created. */
+static void window_drop(struct window *w)
 {
     struct omx_clap_instance *in = atomic_load_explicit(&w->in, memory_order_relaxed);
 
-    if (w->created && destroy_gui)
-        omx_abi_g(OMX_ABI_GUARD_OF(in), "gui.destroy", (const void *)w->gui->destroy, OMX_ABI_A(in->plugin), 0, 0, 0, 0, 0);
+    OMXC_PRE(in != NULL && w->created && *w->api->open > 0);
+    omx_abi_g(OMX_ABI_GUARD_OF(in), "gui.destroy", (const void *)w->gui->destroy, OMX_ABI_A(in->plugin), 0, 0, 0, 0, 0);
     x_destroy(w);
     x_flush();
     atomic_store_explicit(&w->in, NULL, memory_order_release);
@@ -425,6 +440,31 @@ static void window_drop(struct window *w, int destroy_gui)
     w->xid = 0;
     (*w->api->open)--;
     w->api->release();
+    in = atomic_load_explicit(&w->in, memory_order_relaxed);
+    OMXC_POST(in == NULL && !w->created);
+}
+
+/** The windows of a display whose connection has ended are dropped: they are gone from every screen, and the connection
+ * is opened again only once the last of them is let go. The plugins run on; their next show makes a new window.
+ * PRE: none
+ * POST: no window is left on a display that is lost. */
+static void windows_lost(void)
+{
+    const uint32_t high = atomic_load_explicit(&g_high, memory_order_relaxed);
+    uint32_t gone = 0, left = 0;
+
+    for (uint32_t i = 0; i < high; i++)
+        if (atomic_load_explicit(&g_windows[i].in, memory_order_relaxed) && g_windows[i].created && g_windows[i].api->lost
+            && g_windows[i].api->lost())
+        {
+            window_drop(&g_windows[i]);
+            gone++;
+        }
+    if (gone)
+        fprintf(stderr, "window: the connection to the display is lost, %u windows with it; the plugins run on\n", gone);
+    for (uint32_t i = 0; i < high; i++)
+        left += g_windows[i].created && g_windows[i].api->lost && g_windows[i].api->lost();
+    OMXC_POST(left == 0);
 }
 
 /* the plugin's clap.gui call that answered false, on stderr: the reply carries only hosting.window.refused */
@@ -533,7 +573,9 @@ static const struct window_api *window_api_pick(const clap_plugin_t *plugin, con
 }
 
 #ifdef OMX_CLAP_HOST_X11
-/* an embedding plugin's window after its create: the scale, the size, the host's window made and set as its parent */
+/** An embedding plugin's window after its create: the scale, the size, the host's window made and set as its parent.
+ * PRE: the plugin's gui was created and counted open, and the display is connected.
+ * POST: 0 with the host's window made, or -1 with *code set, the gui destroyed and the slot free. */
 static int x_embed(struct window *w, struct omx_clap_instance *in, const char *title, const char **code)
 {
     const clap_plugin_t *plugin = in->plugin;
@@ -541,6 +583,7 @@ static int x_embed(struct window *w, struct omx_clap_instance *in, const char *t
     clap_window_t parent;
     uint32_t width = 0, height = 0;
 
+    OMXC_PRE(w->created && g_x != NULL);
     window_scale(w, NULL);
     w->resizable = gui->can_resize && OMX_ABI_CALL(NULL, "gui.can_resize", gui->can_resize, plugin);
     if (gui->get_size && OMX_ABI_CALL(NULL, "gui.get_size", gui->get_size, plugin, &width, &height) && width > 0 && height > 0)
@@ -557,23 +600,27 @@ static int x_embed(struct window *w, struct omx_clap_instance *in, const char *t
     if (!OMX_ABI_CALL(NULL, "gui.set_parent", gui->set_parent, plugin, &parent))
     {
         refused_say(in, "set_parent");
-        window_drop(w, 1);
+        window_drop(w);
         *code = CLAP_HOST_CODE_WINDOW_REFUSED;
         return -1;
     }
+    OMXC_POST(w->xid != 0);
     return 0;
 }
 #endif
 
-/* a plugin's own window, as clap.gui orders it: create, the scale, the size, the parent (or the title of a floating
- * one), show */
+/** A plugin's own window, as clap.gui orders it: create, the scale, the size, the parent (or the title of a floating
+ * one), show.
+ * PRE: `in` has no window whose gui is created.
+ * POST: 0 with the window shown, or -1 with *code the reason and no window of `in` left. */
 static int window_make(struct omx_clap_instance *in, const char *title, const char **code)
 {
     const clap_plugin_t *plugin = in->plugin;
     const clap_plugin_gui_t *gui = OMX_ABI_CALL(NULL, "get_extension", plugin->get_extension, plugin, CLAP_EXT_GUI);
     const struct window_api *api;
-    struct window *w;
+    struct window *w = window_of(in);
 
+    OMXC_PRE(!w || !w->created);
     if (!gui || !gui->is_api_supported || !gui->create || !gui->destroy || !gui->show || !gui->hide)
     {
         *code = CLAP_HOST_CODE_WINDOW_UNSUPPORTED;
@@ -606,9 +653,10 @@ static int window_make(struct omx_clap_instance *in, const char *title, const ch
 #endif
     if (window_unhide(w, code) != 0)
     {
-        window_drop(w, 1);
+        window_drop(w);
         return -1;
     }
+    OMXC_POST(w->created && w->visible);
     return 0;
 }
 
@@ -646,7 +694,9 @@ static struct window *window_of_xid(uint32_t xid)
     return NULL;
 }
 
-/* the X events since the last tick, when a connection is open */
+/** The X events since the last tick, when a connection is open.
+ * PRE: none
+ * POST: none */
 static void x_events(void)
 {
     xcb_generic_event_t *e;
@@ -682,11 +732,6 @@ static void x_events(void)
         }
         free(e);
     }
-    if (xcb_connection_has_error(g_x) && !g_x_lost_said)
-    {
-        fprintf(stderr, "window: the X connection is lost; the plugins run on\n");
-        g_x_lost_said = 1;
-    }
 }
 
 static int x_connected(void)
@@ -698,21 +743,24 @@ static void x_events(void) { }
 static int x_connected(void) { return 0; }
 #endif
 
-/* what the plugins asked since the last tick */
+/** What the plugin of this window asked since the last tick.
+ * PRE: the slot is claimed.
+ * POST: none */
 static void window_requests(struct window *w)
 {
     const uint32_t req = atomic_exchange_explicit(&w->requests, 0u, memory_order_acquire);
     struct omx_clap_instance *in = atomic_load_explicit(&w->in, memory_order_relaxed);
     const char *code;
 
+    OMXC_PRE(in != NULL);
     if (!req || !w->created)
         return;
     if (req & (WINDOW_REQ_CLOSED | WINDOW_REQ_DESTROYED))
     {
-        // a floating window its user closed: hidden, or gone with the plugin's window when was_destroyed
+        // a floating window its user closed: hidden, or destroyed when the plugin says its window is (was_destroyed)
         if (req & WINDOW_REQ_DESTROYED)
         {
-            window_drop(w, 0);
+            window_drop(w);
             return;
         }
         x_unmap(w);
@@ -732,10 +780,16 @@ void window_init(void)
     omx_clap_host_offer_gui(&g_host_gui);
 }
 
+/** window.h: the plugin's window shown, made on the first show and again after the display it was on ended.
+ * PRE: `in` is a plugin and `code` takes the reason.
+ * POST: none */
 int window_show(struct omx_clap_instance *in, const char *title, const char **code)
 {
-    struct window *w = window_of(in);
+    struct window *w;
 
+    OMXC_PRE(in != NULL && code != NULL);
+    windows_lost();     // a window on a display that ended since the last tick is no window: a new one is made
+    w = window_of(in);
     if (w && w->created)
         return window_unhide(w, code);
     return window_make(in, title, code);
@@ -750,12 +804,17 @@ int window_hide(struct omx_clap_instance *in)
     return 0;
 }
 
+/** window.h: the plugin's window destroyed, before the plugin is; nothing when it has none.
+ * PRE: none
+ * POST: `in` has no window whose gui is created. */
 void window_close(struct omx_clap_instance *in)
 {
     struct window *w = window_of(in);
 
     if (w && w->created)
-        window_drop(w, 1);
+        window_drop(w);
+    w = window_of(in);
+    OMXC_POST(!w || !w->created);
 }
 
 int window_open(void)
@@ -763,6 +822,9 @@ int window_open(void)
     return x_connected() || g_wl_open;
 }
 
+/** window.h: the idle tick of the windows.
+ * PRE: none
+ * POST: none */
 void window_idle(void)
 {
     const uint32_t high = atomic_load_explicit(&g_high, memory_order_relaxed);
@@ -771,6 +833,7 @@ void window_idle(void)
     if (!x_connected() && !g_wl_open)
         return;
     x_events();
+    windows_lost();
     for (uint32_t i = 0; i < high; i++)
         if (atomic_load_explicit(&g_windows[i].in, memory_order_relaxed))
             window_requests(&g_windows[i]);
@@ -789,11 +852,18 @@ void window_idle(void)
     x_flush();
 }
 
+/** window.h: every window closed and the X connection with them.
+ * PRE: none
+ * POST: no window is open. */
 void window_finish(void)
 {
     const uint32_t high = atomic_load_explicit(&g_high, memory_order_relaxed);
+    uint32_t left = 0;
 
     for (uint32_t i = 0; i < high; i++)
         if (atomic_load_explicit(&g_windows[i].in, memory_order_relaxed) && g_windows[i].created)
-            window_drop(&g_windows[i], 1);
+            window_drop(&g_windows[i]);
+    for (uint32_t i = 0; i < high; i++)
+        left += g_windows[i].created;
+    OMXC_POST(left == 0);
 }

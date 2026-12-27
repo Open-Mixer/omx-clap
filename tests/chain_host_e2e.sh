@@ -241,7 +241,7 @@ series() {
     done
 }
 play() {
-    local phase=$1 files=() recs=(a b c d e f) n=0 spec name first last ready
+    local phase=$1 files=() recs=(a b c d e f) n=0 spec name first last ready rc
     shift
     for spec in "$@"; do
         name=${spec%%=*}
@@ -278,7 +278,18 @@ play() {
     # a feeder still running after a minute is stopped, so the wait below answers and the step is red, not a hang
     timeout 60 tail --pid=$feeder_pid -f /dev/null || kill -9 $feeder_pid 2>/dev/null
     wait $feeder_pid
-    step $? "$phase: played and recorded ($(grep '^done' "$runtime/$phase.feed" || tail -1 "$runtime/$phase.feed"))"
+    rc=$?
+    # a loaded machine loses cycles: the source did not play in them, so no one lag lines the recording up with it, and
+    # the phase is played again, five times at most
+    if [ "$rc" = 0 ] && ! grep -q " skipped=0$" "$runtime/$phase.feed"; then
+        exec 7>&-
+        plays=$((${plays:-1} + 1))
+        echo "     $phase: the server lost cycles ($(grep -o 'skipped=.*' "$runtime/$phase.feed") frames), played again"
+        if [ "$plays" -le 5 ]; then play "$phase" "$@"; plays=1; return; fi
+        step 1 "$phase: the server lost cycles in each of five plays"
+        plays=1
+    fi
+    step "$rc" "$phase: played and recorded ($(grep '^done' "$runtime/$phase.feed" || tail -1 "$runtime/$phase.feed"))"
     exec 7>&-
     for r in $(seq 0 $((n - 1))); do
         ! grep -q " peak_${recs[$r]}=0\( \|$\)" "$runtime/$phase.feed" || step 1 "$phase: recorder ${recs[$r]} heard nothing"

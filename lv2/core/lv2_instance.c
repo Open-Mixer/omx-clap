@@ -139,6 +139,13 @@ _Static_assert(EVENT_HEADER_BYTES % 8u == 0 && EVENT_HEADER_BYTES >= sizeof(LV2_
 
 // how often a quiesce looks at the request ring
 #define QUIESCE_POLL_US                 50u
+// a settle: how often it looks, how long it waits for a block beyond SETTLE_BLOCKS of the longest (none comes to a plugin
+// that is bypassed or stopped), and how many times the worker is asked and answers (Sfizz: once a file) before a plugin that
+// hands it something in every block is taken as settled
+#define SETTLE_POLL_US                  200u
+#define SETTLE_BLOCKS                   4u
+#define SETTLE_BLOCK_US                 50000u
+#define SETTLE_ROUNDS                   4u
 #define WORKER_DRAIN_ROUNDS            1024u
 #define INPUT_SPARES                    3u      // the input sets a run that scheduled work hands the next block to
 
@@ -1061,7 +1068,8 @@ static void patch_forge_inputs(struct lv2_instance *in)
             continue;
         if (used + PATCH_EVENT_BYTES > room)
             break;
-        atomic_store_explicit(&in->patch_dirty[j], 0, memory_order_relaxed);
+        // released: a settle that sees it taken sees in_run set, and waits for this block to end
+        atomic_store_explicit(&in->patch_dirty[j], 0, memory_order_release);
         patch_value_bytes(pp->type, in->patch_pending[j], &i64, &i32, &f64, &f32, &size);
         put64(ev, 0);
         put32(ev + 8, 8u + 2u * PATCH_PROP_BYTES);
@@ -1602,20 +1610,53 @@ int lv2_core_path_roots_set(uint32_t n, const char *const *names, const char *co
     return 0;
 }
 
-/* `absolute` relative to `root` when it is under it, else the token of a declared data root that holds it, else whole:
- * malloc'd, NULL for no path. The one abstraction both maps use, the instance's (the state root) and a state's (its
- * folder) */
+/** The name a path keeps in a state or a preset when no folder and no root holds it: the path itself, but a file of an LV2
+ * bundle that the path reaches through a link is named by the bundle's real path, as lilv's own map names it. A host may
+ * run in a world of links made for one run (a worker of plugin-hostd does), which is gone when the state is loaded.
+ * PRE: `absolute` is not NULL.
+ * POST: malloc'd, never empty for a path that is not; or NULL when memory runs out. */
+static char *path_whole(const char *absolute)
+{
+    char dir[PATH_MAX], real[PATH_MAX], *out = NULL;
+    const char *end;
+    struct stat st;
+
+    OMXC_PRE(absolute != NULL);
+    for (end = absolute[0] == '/' ? strchr(absolute + 1, '/') : NULL; end && !out; end = strchr(end + 1, '/'))
+    {
+        // the outermost link on the way that leads to a bundle: a directory with a manifest
+        if (snprintf(dir, sizeof(dir), "%.*s", (int)(end - absolute), absolute) >= (int)sizeof(dir))
+            break;
+        if (lstat(dir, &st) != 0 || !S_ISLNK(st.st_mode) || !realpath(dir, real) ||
+            snprintf(dir, sizeof(dir), "%s/manifest.ttl", real) >= (int)sizeof(dir) || access(dir, F_OK) != 0)
+            continue;
+        if (!(out = malloc(strlen(real) + strlen(end) + 1u)))
+            return NULL;
+        sprintf(out, "%s%s", real, end);
+    }
+    if (!out)
+        out = strdup(absolute);
+    OMXC_POST(!out || !absolute[0] || out[0] != '\0');
+    return out;
+}
+
+/** `absolute` relative to `root` when it is under it, else the token of a declared data root that holds it, else whole
+ * (path_whole). The one abstraction both maps use, the instance's (the state root) and a state's (its folder).
+ * PRE: none (`root` and `absolute` may be NULL).
+ * POST: malloc'd; or NULL for no path or when memory runs out. */
 static char *path_under(const char *root, const char *absolute)
 {
     const char *rest = rest_under(root, absolute);
-    char *token;
+    char *out;
 
     if (!absolute)
         return NULL;
     if (rest)
-        return strdup(rest);
-    token = root_token(absolute);
-    return token ? token : strdup(absolute);
+        out = strdup(rest);
+    else if (!(out = root_token(absolute)))
+        out = path_whole(absolute);
+    OMXC_POST(!out || rest || out[0] != '\0' || !absolute[0]);
+    return out;
 }
 
 /* `abstract` back: a declared root's token resolved against the root now, a relative path joined to `root`, an absolute
@@ -1775,7 +1816,7 @@ static char *scratch_copy(const struct lv2_instance *in, const char *real, const
 /** A state's state:mapPath, its handle the instance (its map_folder the folder): a file the plugin made in its own
  * directory is copied out first, as lilv's map does; then a path under the folder is stored relative (portable with the
  * folder, owner 2026-12-04), one under a declared data root as the root's token (portable with the root, owner
- * 2026-12-10), any other kept whole.
+ * 2026-12-10), any other kept whole (path_whole).
  * PRE: `h` is an instance whose map_folder is the folder; `absolute` is the plugin's word, NULL included.
  * POST: the malloc'd stored name, or NULL for a NULL `absolute` or no memory. */
 static char *folder_abstract_path(LV2_State_Map_Path_Handle h, const char *absolute)
@@ -1798,7 +1839,7 @@ static char *folder_abstract_path(LV2_State_Map_Path_Handle h, const char *absol
     else if (!(out = root_token(src)) && !copy && resolved)
         out = root_token(real);
     if (!rest && !out && src)
-        out = strdup(src);
+        out = path_whole(src);
     free(copy);
     OMXC_POST(absolute || !out);
     return out;
@@ -1816,8 +1857,8 @@ static char *folder_absolute_path(LV2_State_Map_Path_Handle h, const char *abstr
  * PRE: `h` is an instance whose map_folder is the bundle; `absolute` is the plugin's word, NULL included.
  * POST: NULL for a NULL `absolute` or no memory; else malloc'd: a file of the instance's own directory is copied into
  * the bundle and stored relative to it, as is one already in the bundle, so the bundle can be moved; any other path is
- * stored whole, never as a token, since any LV2 host reads the preset. A file that could not be copied sets map_lost,
- * and the save fails. */
+ * stored whole (path_whole), never as a token, since any LV2 host reads the preset. A file that could not be copied sets
+ * map_lost, and the save fails. */
 static char *bundle_abstract_path(LV2_State_Map_Path_Handle h, const char *absolute)
 {
     struct lv2_instance *in = h;
@@ -1832,7 +1873,7 @@ static char *bundle_abstract_path(LV2_State_Map_Path_Handle h, const char *absol
             in->map_lost = 1;
     }
     rest = rest_under(in->map_folder, copy ? copy : absolute);
-    out = rest ? strdup(rest) : absolute ? strdup(absolute) : NULL;
+    out = rest ? strdup(rest) : absolute ? path_whole(absolute) : NULL;
     free(own);
     free(copy);
     OMXC_POST(absolute || !out);
@@ -2201,22 +2242,33 @@ static void ports_home(struct lv2_instance *in)
             lv2_instance_port_bind(in, i, port_home(in, i));
 }
 
-/* control k's range and default at `rate`: the declared ones, an lv2:sampleRate port's times the rate (the bypass is
- * held at its own value, never scaled) */
+/** Control k's range and default at `rate`: the declared ones, an lv2:sampleRate port's times the rate. A default such a
+ * port states outside its bounds is no fraction: it is the value itself, held inside the range at this rate (the bypass
+ * is held at its own value, never scaled).
+ * PRE: `k` is one of the plugin's controls; `rate` > 0.
+ * POST: `*min` <= `*max`, and the default between them unless k is the bypass. */
 static void control_range_at(const struct lv2_plugin *p, uint32_t k, double rate, float *min, float *max, float *def)
 {
-    const struct lv2_control *c = &p->controls[k];
-    const double f = (c->props & LV2_PROP_SAMPLE_RATE) && c->kind != LV2_CONTROL_BYPASS ? rate : 1.0;
+    const struct lv2_control *c;
+    double f = 1.0;
 
+    OMXC_PRE(p && k < p->n_controls && rate > 0.0);
+    c = &p->controls[k];
+    if ((c->props & LV2_PROP_SAMPLE_RATE) && c->kind != LV2_CONTROL_BYPASS)
+        f = rate;
     *min = (float)(c->min * f);
     *max = (float)(c->max * f);
-    *def = (float)(c->def * f);
+    if (c->kind == LV2_CONTROL_BYPASS || (c->min <= c->def && c->def <= c->max))
+        *def = (float)(c->def * f);
+    else
+        *def = c->def < *min ? *min : c->def > *max ? *max : c->def;
+    OMXC_POST(*min <= *max && (c->kind == LV2_CONTROL_BYPASS || (*min <= *def && *def <= *max)));
 }
 
-/* the lv2:sampleRate controls moved to `rate` before an instantiation at it. Their bounds and default are fractions of
- * the rate (lv2_instance_control_range), their values are not: a value is a frequency, kept as it is and held inside the
- * new range, as a state or a preset (port values) carries it. A value still at the old default is no frequency anybody
- * chose: it takes the new default, the plugin's declared fraction of the rate it now runs at. */
+/* the lv2:sampleRate controls moved to `rate` before an instantiation at it. Their bounds are fractions of the rate
+ * (control_range_at), their values are not: a value is a frequency, kept as it is and held inside the new range, as a
+ * state or a preset (port values) carries it. A value still at the old default is no frequency anybody chose: it takes
+ * the default at the rate the plugin now runs at. */
 static void scale_to(struct lv2_instance *in, double rate)
 {
     const struct lv2_plugin *p = in->plugin;
@@ -3619,6 +3671,114 @@ void lv2_instance_worker_quiesce(struct lv2_instance *in)
     // the worker pops a request only after its work() returned and responded: an empty ring is a serviced one
     while (in && in->worker_running && omx_msgring_used(&in->requests) != 0)
         nanosleep(&poll, NULL);
+}
+
+/* what a settle waits for: a block has taken every property the host wrote, that block is over, the worker has done the
+ * requests up to a mark, the plugin has been given the answers up to a mark */
+enum settle_step { SETTLE_TAKEN, SETTLE_BLOCK_OVER, SETTLE_WORKED, SETTLE_ANSWERED };
+
+/** [main] Whether `step` of a settle is over; `mark` is the ring position the last two are measured by.
+ * PRE: in != NULL.
+ * POST: 0 or 1; nothing is changed. */
+static int settle_over(const struct lv2_instance *in, enum settle_step step, uint32_t mark)
+{
+    uint32_t j;
+    int over = 1;
+
+    OMXC_PRE(in != NULL);
+    switch (step)
+    {
+    case SETTLE_TAKEN:
+        for (j = 0; over && j < in->plugin->n_patches; j++)
+            over = !atomic_load_explicit(&in->patch_dirty[j], memory_order_acquire);
+        for (j = 0; over && j < in->plugin->n_texts; j++)
+            over = !atomic_load_explicit(&in->texts[j].pending_full, memory_order_acquire);
+        break;
+    case SETTLE_BLOCK_OVER:
+        over = !atomic_load(&in->in_run);
+        break;
+    case SETTLE_WORKED:
+        over = (int32_t)(atomic_load_explicit(&in->requests.tail, memory_order_acquire) - mark) >= 0;
+        break;
+    case SETTLE_ANSWERED:
+        over = (int32_t)(atomic_load_explicit(&in->responses.tail, memory_order_acquire) - mark) >= 0;
+        break;
+    }
+    OMXC_POST(over == 0 || over == 1);
+    return over;
+}
+
+/** Microseconds on the clock that never steps.
+ * PRE: none.
+ * POST: none (a count that only grows). */
+static uint64_t monotonic_us(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+/** [main] `step` of a settle waited for until `until` on monotonic_us; one that is over already costs no wait.
+ * PRE: in != NULL.
+ * POST: 0 when it is over, -1 when it was not at `until`. */
+static int settle_wait(const struct lv2_instance *in, enum settle_step step, uint32_t mark, uint64_t until)
+{
+    const struct timespec poll = { 0, (long)SETTLE_POLL_US * 1000L };
+    int over;
+
+    OMXC_PRE(in != NULL);
+    while (!(over = settle_over(in, step, mark)) && monotonic_us() < until)
+        nanosleep(&poll, NULL);
+    OMXC_POST(over || monotonic_us() >= until);
+    return over ? 0 : -1;
+}
+
+/** Until when, on monotonic_us, a step that needs a block waits: `blocks_us` from now, never past `until`.
+ * PRE: none.
+ * POST: at most `until`. */
+static uint64_t settle_block_until(uint64_t until, uint64_t blocks_us)
+{
+    const uint64_t t = monotonic_us() + blocks_us;
+    const uint64_t ret = t < until ? t : until;
+
+    OMXC_POST(ret <= until);
+    return ret;
+}
+
+/** The host's writes waited for (lv2_core.h).
+ * PRE: none (NULL is a no-op).
+ * POST: 0 or -1, as lv2_core.h has them. */
+int lv2_instance_settle(struct lv2_instance *in, uint32_t timeout_us)
+{
+    const uint64_t until = monotonic_us() + timeout_us;
+    uint64_t blocks;
+    uint32_t round;
+    int ret;
+
+    if (!in || !in->lv2_active)
+        return 0;
+    blocks = SETTLE_BLOCK_US + (uint64_t)(SETTLE_BLOCKS * 1e6 * in->max_frames / in->rate);
+    ret = settle_wait(in, SETTLE_TAKEN, 0, settle_block_until(until, blocks));
+    if (ret == 0)
+        ret = settle_wait(in, SETTLE_BLOCK_OVER, 0, settle_block_until(until, blocks));
+    // a block's work is on the request ring once that block is over, and its answer on the other once the request is off
+    // the first: marks, not empty rings, so a plugin that streams through its worker holds nobody up
+    for (round = 0; ret == 0 && in->worker_running && round < SETTLE_ROUNDS; round++)
+    {
+        const int answers = in->worker->work_response != NULL;
+
+        if (omx_msgring_used(&in->requests) == 0 && (!answers || omx_msgring_used(&in->responses) == 0))
+            break;
+        ret = settle_wait(in, SETTLE_WORKED, atomic_load_explicit(&in->requests.head, memory_order_acquire), until);
+        if (ret == 0 && answers)
+            ret = settle_wait(in, SETTLE_ANSWERED, atomic_load_explicit(&in->responses.head, memory_order_acquire),
+                              settle_block_until(until, blocks));
+        if (ret == 0)
+            ret = settle_wait(in, SETTLE_BLOCK_OVER, 0, settle_block_until(until, blocks));
+    }
+    OMXC_POST(ret == 0 || ret == -1);
+    return ret;
 }
 
 int lv2_instance_has_worker(const struct lv2_instance *in)

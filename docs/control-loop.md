@@ -55,6 +55,8 @@ while its work does.
 | the global client's retire or open (`carrier_idle`, `GLOBAL_AFTER_MS`) | start and the first instance | a deadline only while one is pending |
 | queued writes no cycle took (`omx_clap_host_settle`) | the controller's sets on an instance that does not run | a deadline only while the queue holds one |
 | the xruns line's one-a-second limit | `xrun_report_due` | a deadline only while a count waits |
+| the links of a chain with ports for each member (`rack_tick`) | JACK's link callback | a deadline two cycles after the last link, only while one is not read |
+| the anchor of a transport that plays (`transport_idle`) | `transport 1` | a deadline hours away, only while it plays |
 | a plugin window (`window_idle`) | `show_external_ui` | the window's fd or deadline, only while one is shown |
 
 The wake from the audio thread. omx-dsp's `omx-dsp-rt-gate` (`tables/classes.tbl`) puts `sem_post` in the class `wake`:

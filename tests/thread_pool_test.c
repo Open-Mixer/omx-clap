@@ -338,13 +338,14 @@ int main(int argc, char **argv)
     /* the helpers follow the audio thread: a grant that names no priority (what pipewire-jack's
      * jack_client_real_time_priority answers before its thread runs) leaves them in the normal class, and the control
      * tick sets them to the SCHED_FIFO priority the audio thread that asks for tasks really runs at (a busy machine
-     * gives a normal helper next to nothing, so the audio thread did the whole block) */
+     * gives a normal helper next to nothing, so the audio thread did the whole block). It runs as PipeWire's does, with
+     * SCHED_RESET_ON_FORK, which the kernel puts into the class it answers */
     if (helpers && fifo_allowed(2))
     {
         struct sched_param fifo2 = { .sched_priority = 2 }, normal = { .sched_priority = 0 };
 
         CHECK(omx_clap_host_thread_pool_use(in, 1, 0) == 0, "granted the pool with no priority");
-        CHECK(pthread_setschedparam(pthread_self(), SCHED_FIFO, &fifo2) == 0, "the audio thread runs at SCHED_FIFO 2");
+        CHECK(sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &fifo2) == 0, "the audio thread runs at SCHED_FIFO 2");
         g_cfg->probe_sched = 1;
         CHECK(start(in, log, sizeof log) == 0, "activated (%s)", log[0] ? log : "no log line");
         g_st->other_policy = -1;
@@ -362,7 +363,7 @@ int main(int argc, char **argv)
               g_st->other_priority);
         omx_clap_host_thread_pool(&info);
         CHECK(info.priority == 2, "and the pool says priority %d", info.priority);
-        CHECK(pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal) == 0, "the audio thread back in the normal class");
+        CHECK(sched_setscheduler(0, SCHED_OTHER | SCHED_RESET_ON_FORK, &normal) == 0, "the audio thread back in the normal class");
         omx_clap_host_tick(in);
         g_st->other_policy = -1;
         blocks(in, 20, 32, 200);

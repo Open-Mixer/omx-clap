@@ -1190,14 +1190,20 @@ static void t_channel_messages(void) {
 /* ---- 9b. NOTE IDS AND MPE: a CLAP-dialect input fed with the stage's note ids ---- */
 static struct omx_clap_note_ids NI;
 static struct omx_clap_mpe_zones MZ;
+static struct omx_clap_channel_kept KEPT[OMX_CLAP_CHANNELS];
 
-/* a CLAP-only input with note ids, held `hold` frames after a note off; the block's notes emptied */
-static void ni_up(uint32_t hold) {
-  ns_up(1, CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_CLAP);
+/* an input of `preferred` and `dialects` with note ids that keep the channels' last values, held `hold` frames after a
+ * note off; the block's notes emptied */
+static void ni_up_as(uint32_t preferred, uint32_t dialects, uint32_t hold) {
+  ns_up(1, preferred, dialects);
   memset(&NI, 0, sizeof NI);
   memset(&MZ, 0, sizeof MZ);
+  memset(KEPT, 0, sizeof KEPT);
+  NI.kept = KEPT;
   omx_clap_note_ids_bind(&NI, &NS, hold);
 }
+/* a CLAP-only input so */
+static void ni_up(uint32_t hold) { ni_up_as(CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_CLAP, hold); }
 static void ni_in(uint32_t time, const uint8_t *m, size_t n) { omx_clap_note_in_ids(&NS, &NI, &MZ, time, m, n); }
 static void ni_block(void) { NS.n_notes = 0; NS.n_sysex = 0; }
 /* the plugin's NOTE_END for `note_id` (-1: by channel and key), through the sink process() is handed */
@@ -1348,8 +1354,8 @@ static void t_mpe(void) {
         "a member's bend is TUNING of the note on it (id %d, channel 2, key 60), 48 semitones full scale (%g)", a, NS.notes[2].expr.value);
   CHECK(ni_expr(3, CLAP_NOTE_EXPRESSION_PRESSURE, b, 2, 64, 64.0 / 127.0), "a member's channel pressure is PRESSURE of its note (id %d)", b);
   CHECK(ni_expr(4, CLAP_NOTE_EXPRESSION_BRIGHTNESS, a, 1, 60, 1.0), "a member's controller 74 is BRIGHTNESS of its note (id %d)", a);
-  CHECK(ni_expr(5, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, -2.0) && ni_expr(6, CLAP_NOTE_EXPRESSION_TUNING, b, 2, 64, -2.0),
-        "the master's bend reaches each note of its zone, with its id, 2 semitones full scale (%g, %g)", NS.notes[5].expr.value,
+  CHECK(ni_expr(5, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, 8191.0 / 8192.0 * 48.0 - 2.0) && ni_expr(6, CLAP_NOTE_EXPRESSION_TUNING, b, 2, 64, -2.0),
+        "the master's bend, 2 semitones full scale, reaches each note of its zone, with its id, on top of the note's own bend (%g, %g)", NS.notes[5].expr.value,
         NS.notes[6].expr.value);
   CHECK(NS.n_notes == 7 && atomic_load(&NS.notes_unmappable) == 0, "nothing of the zone is counted unmappable (%u)", atomic_load(&NS.notes_unmappable));
 
@@ -1357,14 +1363,13 @@ static void t_mpe(void) {
   ni_block();
   for (i = 0; i < 3; i++) ni_in(0, RPN0_MEMBER[i], 3);
   ni_in(1, BEND3_MIN, 3);
-  CHECK(MZ.zone[0].member_bend == 24.0 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, b, 2, 64, -24.0),
-        "RPN 0 on a member sets 24 semitones: the bottom of the bend is -24 (%g)", NS.notes[0].expr.value);
-  /* a member with no note sounding: its expressions reach the whole channel */
+  CHECK(MZ.zone[0].member_bend == 24.0 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, b, 2, 64, -26.0),
+        "RPN 0 on a member sets 24 semitones: the bottom of the bend is -24, with the master's -2 (%g)", NS.notes[0].expr.value);
+  /* a member with no note held: its messages belong to the next note, not to the one in its release */
   ni_block();
   ni_in(0, OFF2, 3);
   ni_in(1, BRIGHT2_ALONE, 3);
-  CHECK(NS.notes[0].note.note_id == a && ni_expr(1, CLAP_NOTE_EXPRESSION_BRIGHTNESS, -1, 1, -1, 0.0),
-        "after its note off, a member's controller 74 is BRIGHTNESS of the whole channel");
+  CHECK(NS.n_notes == 1 && NS.notes[0].note.note_id == a, "after its note off, a member's controller 74 reaches no note (%u events)", NS.n_notes);
 
   /* the upper zone of two members: channels 15 and 14 are members, 13 is outside and keeps its plain mapping */
   ni_up(1000);
@@ -1372,10 +1377,9 @@ static void t_mpe(void) {
   ni_block();
   ni_in(0, BEND14, 3);
   ni_in(1, BEND13, 3);
-  CHECK(MZ.zone[1].members == 2 && MZ.zone[0].members == 0 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, -1, 13, -1, -48.0) &&
-        ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, -1, 12, -1, -2.0),
-        "the upper zone of 2: channel 14 is a member (-48), channel 13 a plain channel (-2) (%g, %g)", NS.notes[0].expr.value,
-        NS.notes[1].expr.value);
+  CHECK(MZ.zone[1].members == 2 && MZ.zone[0].members == 0 && NS.n_notes == 1 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, -1, 12, -1, -2.0),
+        "the upper zone of 2: channel 14 is a member and waits for a note, channel 13 a plain channel (-2) (%u events, %g)", NS.n_notes,
+        NS.notes[0].expr.value);
   ni_in(2, (const uint8_t[]){0xbf, 6, 0}, 3);
   CHECK(MZ.zone[1].members == 0, "a configuration message of 0 members ends the zone");
 
@@ -1764,8 +1768,10 @@ static void t_mpe_two_zones(void) {
   ni_block();
   ni_bend(14, 0x7f, 0x7f);
   ni_bend(2, 0, 0);
-  CHECK(NS.n_notes == 2 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, up1, 14, 72, FULL * 48.0) && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, lo2, 2, 62, -48.0),
-        "a member's bend is its own note's, 48 semitones, in either zone");
+  CHECK(NS.n_notes == 2 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, up1, 14, 72, FULL * 48.0 - 2.0) &&
+        ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, lo2, 2, 62, -48.0 + FULL * 2.0),
+        "a member's bend is its own note's, 48 semitones, on top of its zone's master, in either zone (%g, %g)", NS.notes[0].expr.value,
+        NS.notes[1].expr.value);
 
   /* a master of a zone with no note held makes no event */
   ni_up(1000);
@@ -1866,7 +1872,7 @@ static void t_mpe_two_zones(void) {
   ni_bend(15, 0, 0);
   ni_bend(14, 0, 0);
   CHECK(NS.n_notes == 3 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, lo1, 1, 60, -12.0) && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, up1, 14, 72, -2.0) &&
-        ni_expr(2, CLAP_NOTE_EXPRESSION_TUNING, up1, 14, 72, -24.0), "each master and member bends over its own zone's range (%g %g %g)",
+        ni_expr(2, CLAP_NOTE_EXPRESSION_TUNING, up1, 14, 72, -26.0), "each master and member bends over its own zone's range (%g %g %g)",
         NS.notes[0].expr.value, NS.notes[1].expr.value, NS.notes[2].expr.value);
   ni_mcm(0, 4);
   CHECK(MZ.zone[0].master_bend == 2.0 && MZ.zone[0].member_bend == 48.0 && MZ.zone[1].member_bend == 24.0,
@@ -1887,6 +1893,171 @@ static void t_mpe_two_zones(void) {
   omx_clap_mpe_zones_want(&MZ, OMX_CLAP_MPE_OFF, 0);
   ni_on(3, 62);
   CHECK(MZ.zone[0].members == 0 && MZ.zone[1].members == 0, "OFF ends both zones");
+}
+
+/* MPE 1.0 section 3.3: a note begins with the bend, pressure and controller 74 its own channel sent last, also while no
+ * note was held there, with the master's bend on top; after its note off its channel no longer moves it */
+static void t_mpe_start(void) {
+  const double FULL = 8191.0 / 8192.0;
+  static const uint8_t RESET[] = {0xb1, 121, 0}, RESET_MASTER[] = {0xb0, 121, 0}, ON1[] = {0x90, 60, 100};
+  int32_t a, b;
+  uint32_t i;
+
+  /* the specification's own order (3.3.1): bend, controller 74, pressure, then the note */
+  ni_up(1000);
+  ni_mcm(0, 15);
+  ni_block();
+  ni_bend(2, 0x7f, 0x7f);
+  ni_cc74(2, 32);
+  ni_press(2, 0);
+  CHECK(NS.n_notes == 0, "MPE: a member's values with no note held there move no note (%u events)", NS.n_notes);
+  ni_on(2, 64);
+  a = ni_id_at(0);
+  CHECK(NS.n_notes == 4 && a >= 0 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 2, 64, FULL * 48.0) &&
+        ni_expr(2, CLAP_NOTE_EXPRESSION_PRESSURE, a, 2, 64, 0.0) && ni_expr(3, CLAP_NOTE_EXPRESSION_BRIGHTNESS, a, 2, 64, 32.0 / 127.0),
+        "MPE: a note begins with the bend, pressure and controller 74 its channel sent before it (%u events, %g)", NS.n_notes, NS.notes[1].expr.value);
+  ni_block();
+  ni_on(3, 67);
+  CHECK(NS.n_notes == 1, "MPE: a note of another member begins with none of them (%u events)", NS.n_notes);
+
+  /* two notes on one member: both follow it */
+  ni_block();
+  ni_on(2, 65);
+  b = ni_id_at(0);
+  ni_block();
+  ni_bend(2, 0, 0);
+  CHECK(NS.n_notes == 2 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, a, 2, 64, -48.0) && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, b, 2, 65, -48.0),
+        "MPE: a member's bend moves every note held on its channel (%u events)", NS.n_notes);
+
+  /* released: the channel is free for the next note, and moves the old one no more; the note still held follows on */
+  ni_block();
+  { const uint8_t off[3] = {0x82, 65, 0}; ni_in(0, off, 3); }
+  ni_bend(2, 0, 64);
+  ni_press(2, 127);
+  CHECK(NS.n_notes == 3 && ni_expr_count(b) == 0 && ni_expr_count(-1) == 0 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 2, 64, 0.0) &&
+        ni_expr(2, CLAP_NOTE_EXPRESSION_PRESSURE, a, 2, 64, 1.0), "MPE: a released note hears its channel no more, the held one does (%u events)", NS.n_notes);
+
+  /* the wheel and the finger add up, whichever moves and whichever came first */
+  ni_up(1000);
+  ni_mcm(0, 15);
+  ni_bend(0, 0, 0);
+  ni_bend(1, 0, 32);
+  ni_block();
+  ni_on(1, 60);
+  a = ni_id_at(0);
+  CHECK(NS.n_notes == 2 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, -24.0 - 2.0), "MPE: a note begins with its own bend and the master's together (%g)",
+        NS.notes[1].expr.value);
+  ni_block();
+  ni_bend(1, 0, 96);
+  ni_bend(0, 0, 96);
+  CHECK(NS.n_notes == 2 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, 24.0 - 2.0) && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, 24.0 + 1.0),
+        "MPE: the finger moves under a held wheel, the wheel over a held finger (%g, %g)", NS.notes[0].expr.value, NS.notes[1].expr.value);
+  ni_rpn0(1, 96);
+  ni_rpn0(0, 96);
+  ni_block();
+  ni_bend(1, 0x7f, 0x7f);
+  ni_bend(0, 0x7f, 0x7f);
+  CHECK(NS.n_notes == 2 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, 120.0), "MPE: the sum stops at CLAP's 120 semitones (%g)", NS.notes[1].expr.value);
+
+  /* the note's own pressure stands before the master's */
+  ni_up(1000);
+  ni_mcm(0, 15);
+  ni_press(0, 100);
+  ni_cc74(0, 100);
+  ni_press(1, 10);
+  ni_block();
+  ni_on(1, 60);
+  a = ni_id_at(0);
+  CHECK(NS.n_notes == 3 && ni_expr(1, CLAP_NOTE_EXPRESSION_PRESSURE, a, 1, 60, 10.0 / 127.0) && ni_expr(2, CLAP_NOTE_EXPRESSION_BRIGHTNESS, a, 1, 60, 100.0 / 127.0),
+        "MPE: a note begins with its own pressure, and the master's controller 74 where it has none (%u events)", NS.n_notes);
+
+  /* the configuration message clears what the zone's channels sent, and only those; a plugin reset does not */
+  ni_up(1000);
+  ni_mcm(0, 3);
+  ni_mcm(15, 3);
+  ni_bend(1, 0, 0);
+  ni_bend(14, 0, 0);
+  omx_clap_note_ids_reset(&NI);
+  ni_mcm(0, 3);
+  ni_block();
+  ni_on(1, 60); ni_on(14, 61);
+  CHECK(NS.n_notes == 3 && ni_expr(2, CLAP_NOTE_EXPRESSION_TUNING, ni_id_at(1), 14, 61, -48.0),
+        "MPE: a zone's configuration message clears its own channels' values, the ids' reset none (%u events)", NS.n_notes);
+  ni_mcm(0, 0);
+  ni_bend(1, 0, 0);
+  omx_clap_mpe_zones_want(&MZ, OMX_CLAP_MPE_LOWER, 3);
+  ni_block();
+  ni_on(1, 62);
+  CHECK(NS.n_notes == 1 && ni_id_at(0) >= 0 && MZ.zone[0].members == 3,
+        "MPE: a channel that enters a zone the host asks for begins it with no bend (%u events)", NS.n_notes);
+
+  /* reset all controllers: a member's own bend and pressure go, the master's those of the zone; controller 74 stays */
+  ni_up(1000);
+  ni_mcm(0, 15);
+  ni_bend(0, 0, 0);
+  ni_bend(1, 0, 0); ni_press(1, 127); ni_cc74(1, 127);
+  ni_bend(2, 0, 0);
+  ni_on(1, 60);
+  a = ni_id_at(0);
+  ni_block();
+  ni_in(0, RESET, 3);
+  CHECK(NS.n_notes == 2 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, NI.key_id[1][60], 1, 60, -2.0) &&
+        ni_expr(1, CLAP_NOTE_EXPRESSION_PRESSURE, NI.key_id[1][60], 1, 60, 0.0) && atomic_load(&NS.notes_unmappable) == 0,
+        "MPE: controller 121 on a member leaves its note the master's bend and no pressure (%u events, %g)", NS.n_notes, NS.notes[0].expr.value);
+  ni_in(0, RESET_MASTER, 3);
+  ni_block();
+  ni_on(2, 61);
+  a = ni_id_at(0);
+  CHECK(ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 2, 61, 0.0), "MPE: controller 121 on the master clears the bend of the zone's channels (%g)",
+        NS.notes[1].expr.value);
+  CHECK(KEPT[1].brightness == 1.0 && KEPT[1].have != 0u, "MPE: controller 121 leaves controller 74 as it was");
+
+  /* outside a zone: a port that reads no MIDI gets a held bend and pressure with each note, one that reads it does not */
+  for (i = 0; i < 2; i++) {
+    ni_up_as(CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_CLAP | (i ? CLAP_NOTE_DIALECT_MIDI : 0u), 1000);
+    ni_bend(0, 0, 0);
+    ni_press(0, 127);
+    ni_block();
+    ni_in(0, ON1, 3);
+    a = ni_id_at(0);
+    CHECK(i ? NS.n_notes == 1
+            : NS.n_notes == 3 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 0, 60, -2.0) && ni_expr(2, CLAP_NOTE_EXPRESSION_PRESSURE, a, 0, 60, 1.0),
+          "%s: a note on a channel whose wheel is held %s (%u events)", i ? "CLAP+MIDI" : "CLAP only", i ? "starts alone, the plugin heard the wheel" : "begins bent",
+          NS.n_notes);
+    ni_block();
+    ni_in(0, RESET_MASTER, 3);
+    CHECK(i ? NS.n_notes == 1 && midi_is(0, 0xb0, 121, 0)
+            : NS.n_notes == 2 && ni_expr(0, CLAP_NOTE_EXPRESSION_TUNING, -1, 0, -1, 0.0) && ni_expr(1, CLAP_NOTE_EXPRESSION_PRESSURE, -1, 0, -1, 0.0),
+          "%s: controller 121 %s (%u events)", i ? "CLAP+MIDI" : "CLAP only", i ? "goes raw" : "ends the channel's bend and pressure", NS.n_notes);
+  }
+
+  /* the same from MIDI 2.0, 32 bits: channel 2 of the zone, then channel 5 of none */
+  ni_up(1000);
+  ni_mcm(0, 15);
+  ni_block();
+  u_in(0, 0x40e10000u, 0u);
+  u_in(0, 0x40b14a00u, 0xffffffffu);
+  u_in(0, 0x40913c00u, 0xffff0000u);
+  a = ni_id_at(0);
+  CHECK(NS.n_notes == 3 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, a, 1, 60, -48.0) && ni_expr(2, CLAP_NOTE_EXPRESSION_BRIGHTNESS, a, 1, 60, 1.0),
+        "MPE from MIDI 2.0: a note begins with what its channel sent before it (%u events)", NS.n_notes);
+  ni_up(1000);
+  u_in(0, 0x40e40000u, 0u);
+  ni_block();
+  u_in(0, 0x40943c00u, 0xffff0000u);
+  CHECK(NS.n_notes == 2 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, ni_id_at(0), 4, 60, -2.0), "MIDI 2.0, no zone: a note on a bent channel begins bent (%u events)",
+        NS.n_notes);
+
+  /* ids that keep no values (their owner gave no room): the notes and their expressions go on, and start plain */
+  ni_up(1000);
+  NI.kept = NULL;
+  ni_mcm(0, 15);
+  ni_bend(1, 0, 0);
+  ni_block();
+  ni_on(1, 60);
+  ni_bend(1, 0, 0);
+  CHECK(NS.n_notes == 2 && ni_expr(1, CLAP_NOTE_EXPRESSION_TUNING, ni_id_at(0), 1, 60, -48.0), "MPE: ids that keep no values still carry the held note's bend (%u events)",
+        NS.n_notes);
 }
 
 /* The survivors of a flood are the messages fed at times 0..n-1 in order: every survivor's time names the message it
@@ -2727,6 +2898,148 @@ static void t_dry_mono_lane(void) {
   CHECK(dry_is_mean(out, 2, 0, 0, 64), "dry mono: run_io's one leg is the mean of the two inputs (%g)", (double)out[1]);
 }
 
+/* ---- 17. THE DRY OF A STAGE THAT IS HELD OR STOPPED: while a bypass is commanded the lane is the input delayed by the
+ * latency, whatever state the stage is in, so what the control thread does to a bypassed plugin meanwhile (a value
+ * delivered, a state loaded, a restart) is not heard: no block of it jumps to the input as it is now, and the ring holds
+ * the input of those blocks after them. Seen on the two-leg lane, the wide body and the direct body of a chain's member;
+ * an engaged stage that is held passes the input as it is now, its ring fed for the bypass that may follow. ---- */
+enum held_body { HELD_TWO_LEGS, HELD_WIDE, HELD_DIRECT };
+
+struct held {
+  struct rig g;
+  enum held_body body;
+  uint32_t lat;
+  int t;                    /* the first frame of the next block */
+  float out[2][MAXB + 8];   /* the lane of the block just run */
+};
+
+static void held_up(struct held *h, enum held_body body) {
+  struct rig *const g = &h->g;
+  float *in[2] = {g->in_l, g->in_r}, *out[2] = {g->out_l, g->out_r};
+  memset(h, 0, sizeof *h);
+  h->body = body, h->lat = pad_latency_frames((double)g_rate);
+  fake_up(&g->f, K_PAD, 2);
+  CHECK(omx_clap_stage_init(&g->st, &(struct omx_hosted_bounce){g->in_l, g->in_r, g->out_l, g->out_r, MAXB}, g->recs, QCAP) == 0 &&
+            g->f.plugin.init(&g->f.plugin) && g->f.plugin.activate(&g->f.plugin, (double)g_rate, 1, MAXB) &&
+            (body != HELD_WIDE || omx_clap_bind_wide(&g->st, in, 2, out, 2) == 0) && omx_clap_bind_ports(&g->st, &g->f.plugin, 2, 2) == 0,
+        "held dry: the stage, two in and two out");
+  rig_tail(g);
+  free(omx_clap_bypass_delay_set_slack(omx_clap_stage_bypass_delay(&g->st),
+                                       calloc(omx_clap_bypass_delay_floats_slack(2, h->lat, MAXB), sizeof(float)), 2, h->lat, MAXB));
+  omx_clap_arm(&g->st);
+}
+/** The next `n` frames of the signal through the stage, by its body: the two legs in place, the others from their own input. */
+static void held_run(struct held *h, uint32_t n) {
+  static float in[2][MAXB + 8];
+  const float *ins[2] = {in[0], in[1]};
+  float *outs[2] = {h->out[0], h->out[1]};
+  dry_block(in, 2, h->t, n);
+  h->t += (int)n;
+  if (h->body == HELD_TWO_LEGS) memcpy(h->out, in, sizeof in);
+  in_rt = 1;
+  if (h->body == HELD_TWO_LEGS) omx_clap_run(&h->g.st, outs[0], outs[1], n);
+  else if (h->body == HELD_WIDE) omx_clap_run_ports(&h->g.st, ins, outs, n);
+  else (void)omx_clap_run_direct_status(&h->g.st, ins, outs, n, NULL, NULL, NULL, 0);
+  in_rt = 0;
+}
+/** The first frame of the block just run that is not the signal `lat` frames behind, times `gain`; -1 when every one is. */
+static int held_off(const struct held *h, uint32_t lat, float gain, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++)
+    for (uint32_t c = 0; c < 2; c++)
+      if (h->out[c][i] != dry_sig(c, h->t - (int)n + (int)i - (int)lat) * gain) return (int)i;
+  return -1;
+}
+/** The first frame of the block just run that is not the one crossfade from the signal at `from`, times `from_gain`, to the
+ * signal at `to`, times `to_gain`; the wide body switches hard, so there its blocks are the second as it stands. */
+static int held_off_fade(const struct held *h, int from, float from_gain, int to, float to_gain, uint32_t n) {
+  float a[MAXB], b[MAXB], want[MAXB];
+  for (uint32_t c = 0; c < 2; c++) {
+    for (uint32_t i = 0; i < n; i++) a[i] = dry_sig(c, from + (int)i) * from_gain, b[i] = dry_sig(c, to + (int)i) * to_gain;
+    if (h->body == HELD_WIDE) memcpy(want, b, sizeof want);
+    else omx_wetdry_xfade_block(want, a, b, n);
+    for (uint32_t i = 0; i < n; i++)
+      if (h->out[c][i] != want[i]) return (int)i;
+  }
+  return -1;
+}
+/** `blocks` blocks of `n`, each the signal `lat` frames behind; the first frame that is not, counted over them, or -1. */
+static int held_blocks(struct held *h, uint32_t blocks, uint32_t n) {
+  int off = -1;
+  for (uint32_t b = 0; b < blocks; b++) {
+    held_run(h, n);
+    if (off < 0 && held_off(h, h->lat, 1.0f, n) >= 0) off = (int)(b * n) + held_off(h, h->lat, 1.0f, n);
+  }
+  return off;
+}
+
+static void t_dry_held(enum held_body body) {
+  static struct held h;
+  static const char *const names[] = {"two legs", "wide", "direct"};
+  const char *const name = names[body];
+  const uint32_t n = 16; /* under the longest latency, so the delay spans blocks at the high rates */
+  int off;
+
+  held_up(&h, body);
+  omx_clap_set_bypass(&h.g.st, 1);
+  off = held_blocks(&h, 6, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: bypassed, the input %u frames behind (first frame off %d)", name, (double)g_rate, h.lat, off);
+  atomic_store(&h.g.st.state, OMX_CLAP_HELD);
+  off = held_blocks(&h, 4, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: bypassed and held, still %u frames behind (first frame off %d)", name, (double)g_rate, h.lat, off);
+  off = held_blocks(&h, 1, MAXB + 8);
+  CHECK(off < 0, "held dry, %s @ %.0f: a held block longer than the bounce too (first frame off %d)", name, (double)g_rate, off);
+  atomic_store(&h.g.st.state, OMX_CLAP_PROCESSING);
+  off = held_blocks(&h, 4, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: given back, the held blocks' input is in the delay (first frame off %d)", name, (double)g_rate, off);
+  omx_clap_request_stop(&h.g.st);
+  off = held_blocks(&h, 4, n);
+  CHECK(off < 0 && atomic_load(&h.g.st.state) == OMX_CLAP_STOPPED, "held dry, %s @ %.0f: stopped, still %u frames behind (first frame off %d)",
+        name, (double)g_rate, h.lat, off);
+  omx_clap_arm(&h.g.st);
+  off = held_blocks(&h, 4, n);
+  CHECK(off < 0 && atomic_load(&h.g.st.state) == OMX_CLAP_PROCESSING && h.g.f.runs == 0,
+        "held dry, %s @ %.0f: armed again, the same and the plugin idles (first frame off %d, %u runs)", name, (double)g_rate, off, h.g.f.runs);
+
+  /* the bypass lifted while the stage is held, as omx_clap_host_bypass does: delayed until the fade into the plugin */
+  atomic_store(&h.g.st.state, OMX_CLAP_HELD);
+  omx_clap_set_bypass(&h.g.st, 0);
+  off = held_blocks(&h, 2, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: the bypass lifted in the hold, delayed until the plugin is back (first frame off %d)", name, (double)g_rate, off);
+  atomic_store(&h.g.st.state, OMX_CLAP_PROCESSING);
+  held_run(&h, n);
+  off = held_off_fade(&h, h.t - (int)n - (int)h.lat, 1.0f, h.t - (int)n, PAD_GAIN, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: then from the delayed input to the plugin (first frame off %d)", name, (double)g_rate, off);
+  held_run(&h, n);
+  CHECK(held_off(&h, 0, PAD_GAIN, n) < 0, "held dry, %s @ %.0f: and the plugin alone", name, (double)g_rate);
+
+  /* engaged and held: from the plugin's last output to the input as it is now, and a bypass commanded there finds the
+   * held blocks' input in the delay */
+  atomic_store(&h.g.st.state, OMX_CLAP_HELD);
+  held_run(&h, n);
+  off = held_off_fade(&h, h.t - 2 * (int)n, PAD_GAIN, h.t - (int)n, 1.0f, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: engaged and held, from the last output to the input (first frame off %d)", name, (double)g_rate, off);
+  for (int b = 0; b < 3; b++) held_run(&h, n);
+  CHECK(held_off(&h, 0, 1.0f, n) < 0, "held dry, %s @ %.0f: which it then passes as it is", name, (double)g_rate);
+  omx_clap_set_bypass(&h.g.st, 1);
+  atomic_store(&h.g.st.state, OMX_CLAP_PROCESSING);
+  off = held_blocks(&h, 4, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: a bypass commanded in the hold reads the held blocks' input (first frame off %d)", name, (double)g_rate, off);
+
+  /* a bypass commanded, and the stage held before the block that would fade to it */
+  omx_clap_set_bypass(&h.g.st, 0);
+  held_run(&h, n), held_run(&h, n);
+  omx_clap_set_bypass(&h.g.st, 1);
+  atomic_store(&h.g.st.state, OMX_CLAP_HELD);
+  held_run(&h, n);
+  off = held_off_fade(&h, h.t - 2 * (int)n, PAD_GAIN, h.t - (int)n - (int)h.lat, 1.0f, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: bypassed and held at once, from the last output to the delayed input (first frame off %d)", name, (double)g_rate, off);
+  off = held_blocks(&h, 3, n);
+  atomic_store(&h.g.st.state, OMX_CLAP_PROCESSING);
+  if (off < 0) off = held_blocks(&h, 3, n);
+  CHECK(off < 0, "held dry, %s @ %.0f: and it stays there (first frame off %d)", name, (double)g_rate, off);
+  free(omx_clap_bypass_delay_set(omx_clap_stage_bypass_delay(&h.g.st), NULL, 0, 0));
+}
+
 int main(void) {
   for (size_t ri = 0; ri < sizeof RATES / sizeof RATES[0]; ri++) {
     g_rate = RATES[ri];
@@ -2752,6 +3065,7 @@ int main(void) {
     t_mpe_midi_downgrade();
     t_ump();
     t_mpe_two_zones();
+    t_mpe_start();
     t_note_priority();
     t_stale_events();
     t_releases_wait();
@@ -2762,6 +3076,7 @@ int main(void) {
     t_input_written();
     for (int slack = -1; slack <= 1; slack++) t_dry_mono(2, slack), t_dry_mono(4, slack); /* no delay; a delay ring with no room for a block; one with */
     t_dry_mono_lane();
+    t_dry_held(HELD_TWO_LEGS), t_dry_held(HELD_WIDE), t_dry_held(HELD_DIRECT);
     t_aux_out_dry();
     CHECK(rt_allocs == 0, "no allocation inside omx_clap_run at %.0f (%d)", (double)g_rate, rt_allocs);
     t_alloc_witness();

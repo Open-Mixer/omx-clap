@@ -65,7 +65,10 @@ Verbs
 
 After a load the host reports every parameter whose value the load moved as mod-host's `param_set <N> <symbol> <value>`
 feedback line, the same line a value the plugin moves by itself gives (plugin-hostd relays it as the parameter-feedback
-event); the plugin's own output events are flushed first, through `clap.params` flush.
+event). The plugin's own output events go out first, then each value that is not the one the controllers know, once: in
+the tick after the reply, and again while the plugin runs its next blocks, for one that takes a load on its audio thread.
+A plugin that asks for its values to be read again (`params.rescan` with `CLAP_PARAM_RESCAN_VALUES`, all it says of a
+program picked in its own window) is read and told the same way.
 
 The file
 --------
@@ -97,8 +100,10 @@ a plugin's factory presets are checked against it there (owner ruling 2026-12-18
 - `id` is minted by the consumer; a save that finds none writes one (the plugin id and the save's time).
 - `carries` is `params` when the plugin has only declared parameters (no `clap.state`), otherwise `params+state`: the
   values and the state body are both read. A `/1` file, or a `/2` that carries `params`, has no `state`.
-- `params`: every parameter row, `symbol` the name `param_set` takes (an LV2 control port's symbol, else the CLAP id
-  in decimal), `value` the plain value printed with 17 significant digits, so it reads back to the same double.
+- `params`: every parameter row, `symbol` a name `param_set` takes: an LV2 control port's symbol, a CLAP id in decimal
+  (what `preset_save` writes) or the symbol of the plugin's parameter contract (what a factory preset writes). A row the
+  plugin has no parameter for is passed over and told on the host's stderr; a file that holds nothing else is
+  `PRESET_INVALID`. `value` the plain value printed with 17 significant digits, so it reads back to the same double.
 - `state.context` is `preset`. `lv2` is read and no longer written: omx-clap-host 0.43.0 and earlier saved an LV2
   plugin's preset in this form, the body its state as Turtle, and `preset_load` still takes such a file by its path.
 - Optional fields `alias` (12 characters at most), `bank`, `tags` and `description` are written by the consumer and

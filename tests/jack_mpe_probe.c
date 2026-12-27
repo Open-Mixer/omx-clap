@@ -22,13 +22,14 @@
 /* Play an MPE phrase into an instrument over jack and print the pitches it came out at (#322, the engine
  * instrument hosting spec's stage 2 proof: two held notes on member channels bent apart measure two pitches moving
  * independently):
- *   jack_mpe_probe [-n] <midi_in port> <audio out port>...
+ *   jack_mpe_probe [-n | -b] <midi_in port> <audio out port>...
  * A client with one midi output and one audio input per audio port given, linked to the ports named. At the rate the
  * server runs, sample-accurately:
  *   0.20 s  the MPE configuration message for a lower zone of 15 members (RPN 6 = 15 on channel 1, then RPN null);
  *           left out with -n, a stream with no zone
  *   0.30 s  KEY_A (A3, 220 Hz) on member channel 2 and KEY_B (F4, 349.23 Hz) on member channel 3, velocity 100
- *   1.70 s  channel 2 bends down BEND_STEPS (one semitone at MPE's 48-semitone member range), channel 3 up as far
+ *   1.70 s  channel 2 bends down BEND_STEPS (one semitone at MPE's 48-semitone member range), channel 3 up as far;
+ *           with -b at 0.25 s instead, before the notes: each note begins at the bend its channel sent before it
  *   3.10 s  controller 74 on channel 2 and channel pressure on channel 3, both 100
  *   3.20 s  both note offs
  * The audio of the linked ports is summed and kept from 0 to 3.30 s; the pitch of each note is the strongest DFT bin
@@ -58,7 +59,7 @@
 
 struct msg
 {
-    double at;                      // seconds from the first cycle
+    double at;                      // seconds from the first cycle after the links are made
     unsigned char b[3];
     unsigned char size;
 };
@@ -67,11 +68,17 @@ static const struct msg g_mcm[] = {
     { 0.20, { 0xb0, 101, 0 }, 3 },  { 0.20, { 0xb0, 100, 6 }, 3 }, { 0.20, { 0xb0, 6, 15 }, 3 },
     { 0.20, { 0xb0, 101, 127 }, 3 }, { 0.20, { 0xb0, 100, 127 }, 3 },
 };
+static const struct msg g_bends[] = {
+    { 1.70, { 0xe1, (8192 - BEND_STEPS) & 0x7f, (8192 - BEND_STEPS) >> 7 }, 3 },
+    { 1.70, { 0xe2, (8192 + BEND_STEPS) & 0x7f, (8192 + BEND_STEPS) >> 7 }, 3 },
+};
+static const struct msg g_bends_before[] = {
+    { 0.25, { 0xe1, (8192 - BEND_STEPS) & 0x7f, (8192 - BEND_STEPS) >> 7 }, 3 },
+    { 0.25, { 0xe2, (8192 + BEND_STEPS) & 0x7f, (8192 + BEND_STEPS) >> 7 }, 3 },
+};
 static const struct msg g_phrase[] = {
     { 0.30, { 0x91, KEY_A, 100 }, 3 },
     { 0.30, { 0x92, KEY_B, 100 }, 3 },
-    { 1.70, { 0xe1, (8192 - BEND_STEPS) & 0x7f, (8192 - BEND_STEPS) >> 7 }, 3 },
-    { 1.70, { 0xe2, (8192 + BEND_STEPS) & 0x7f, (8192 + BEND_STEPS) >> 7 }, 3 },
     { 3.10, { 0xb1, 74, 100 }, 3 },
     { 3.10, { 0xd2, 100, 0 }, 2 },
     { 3.20, { 0x81, KEY_A, 0 }, 3 },
@@ -83,10 +90,12 @@ static jack_port_t *g_midi_out;
 static jack_port_t *g_audio_in[MAX_AUDIO_PORTS];
 static int g_audio_count;
 static int g_zone = 1;
+static int g_bend_before;            // -b: the bends come before the notes
 static double g_rate;
 static float *g_rec;                // END_SECONDS of the summed input
 static uint64_t g_rec_len;
 static uint64_t g_frame;            // owner: the process thread
+static _Atomic int g_linked;        // every link is made: the phrase's clock may start
 static _Atomic int g_done;
 
 /* every message whose frame falls in [start, start + nframes), at its offset */
@@ -113,8 +122,11 @@ static int process(jack_nframes_t nframes, void *arg)
 
     (void)arg;
     jack_midi_clear_buffer(midi);
+    if (!atomic_load(&g_linked))
+        return 0;
     if (g_zone)
         send_due(midi, g_mcm, sizeof(g_mcm) / sizeof(g_mcm[0]), g_frame, nframes);
+    send_due(midi, g_bend_before ? g_bends_before : g_bends, sizeof(g_bends) / sizeof(g_bends[0]), g_frame, nframes);
     send_due(midi, g_phrase, sizeof(g_phrase) / sizeof(g_phrase[0]), g_frame, nframes);
     for (i = 0; i < nframes && g_frame + i < g_rec_len; i++)
     {
@@ -172,9 +184,11 @@ int main(int argc, char **argv)
 
     if (argc > 1 && !strcmp(argv[1], "-n"))
         g_zone = 0, first = 2;
+    else if (argc > 1 && !strcmp(argv[1], "-b"))
+        g_bend_before = 1, first = 2;
     if (argc - first < 2 || argc - first - 1 > MAX_AUDIO_PORTS)
     {
-        fprintf(stderr, "usage: jack_mpe_probe [-n] <midi_in port> <audio out port>...\n");
+        fprintf(stderr, "usage: jack_mpe_probe [-n | -b] <midi_in port> <audio out port>...\n");
         return 2;
     }
     if (!(g_client = jack_client_open("mpe_probe", JackNoStartServer, NULL)))
@@ -193,16 +207,16 @@ int main(int argc, char **argv)
         snprintf(name, sizeof(name), "in_%d", p + 1);
         g_audio_in[p] = jack_port_register(g_client, name, JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0);
     }
-    // the clock starts once every link is made: the first cycle the process callback runs is frame 0
     jack_set_process_callback(g_client, process, NULL);
     if (jack_activate(g_client))
         return 1;
-    // linked before the phrase's first message at 0.20 s: the callback runs from activate, so the links follow at once
+    // the clock starts once every link is made, however long that takes: the first cycle after it is frame 0
     if (jack_connect(g_client, jack_port_name(g_midi_out), argv[first]))
         fprintf(stderr, "jack_mpe_probe: cannot link to %s\n", argv[first]);
     for (int p = 0; p < g_audio_count; p++)
         if (jack_connect(g_client, argv[first + 1 + p], jack_port_name(g_audio_in[p])))
             fprintf(stderr, "jack_mpe_probe: cannot link %s\n", argv[first + 1 + p]);
+    atomic_store(&g_linked, 1);
     while (!atomic_load(&g_done))
         usleep(10000);
     jack_deactivate(g_client);

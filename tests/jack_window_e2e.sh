@@ -91,13 +91,20 @@ for _ in $(seq 50); do [ -S "$runtime/pipewire-0" ] && break; sleep 0.1; done
 [ -S "$runtime/pipewire-0" ] || { echo "pipewire did not come up" >&2; cat "$runtime/pw.log" >&2; exit 2; }
 step 0 "private pipewire on $runtime"
 
-# a free display, its number written by Xvfb itself once it listens
-Xvfb -displayfd 5 -nolisten tcp -screen 0 1024x768x24 5>"$runtime/display" >"$runtime/xvfb.log" 2>&1 &
-pids+=($!)
-for _ in $(seq 100); do [ -s "$runtime/display" ] && break; sleep 0.1; done
-[ -s "$runtime/display" ] || { echo "Xvfb did not come up" >&2; cat "$runtime/xvfb.log" >&2; exit 2; }
-display=":$(head -1 "$runtime/display")"
-step 0 "Xvfb on $display"
+# a free display, its number written by Xvfb itself once it listens; the display before it, when that server is gone
+display=
+xvfb=
+start_display() {
+    rm -f "$runtime/display" "/tmp/.X${display#:}-lock" "/tmp/.X11-unix/X${display#:}"
+    Xvfb $display -displayfd 5 -nolisten tcp -screen 0 1024x768x24 5>"$runtime/display" >"$runtime/xvfb.log" 2>&1 &
+    xvfb=$!
+    pids+=($xvfb)
+    for _ in $(seq 100); do [ -s "$runtime/display" ] && break; sleep 0.1; done
+    [ -s "$runtime/display" ] || { echo "Xvfb did not come up" >&2; cat "$runtime/xvfb.log" >&2; exit 2; }
+    display=":$(head -1 "$runtime/display")"
+    step 0 "Xvfb on $display"
+}
+start_display
 
 host_pid=
 start_host() {
@@ -223,6 +230,21 @@ for _ in $(seq 30); do named "fake gui" || break; sleep 0.1; done
 ! named "fake gui" && ! named "fake gui view"; step $? "and no window of it is left on the display"
 kill -0 "$host_pid" 2>/dev/null; step $? "the host runs on"
 [ "$(x_connections)" = 0 ]; step $? "and keeps no connection to the display, neither its own nor the plugin's ($(x_connections))"
+# ---- the display goes away with a window open, and comes back ----
+expect "add clap:$gui#org.omx-clap-host.test.gui 0" "resp 0"
+expect "show_external_ui 0" "resp 0"
+for _ in $(seq 30); do shown "fake gui" && break; sleep 0.1; done
+shown "fake gui"; step $? "a window is on the display"
+: >"$runtime/gui.log"
+kill -KILL "$xvfb"; wait "$xvfb" 2>/dev/null
+wait_logged "destroy"; step $? "the X server is gone: the plugin's gui is destroyed"
+feed 0
+audio_runs 0 "with the display gone"
+start_display
+expect "show_external_ui 0" "resp 0"
+for _ in $(seq 30); do shown "fake gui view" && break; sleep 0.1; done
+shown "fake gui" && shown "fake gui view"; step $? "the display is back: a show puts the window on it again"
+expect "remove 0" "resp 0"
 expect "remove 1" "resp 0"
 expect "quit" "resp 0"
 sleep 0.3

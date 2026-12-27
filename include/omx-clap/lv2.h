@@ -197,13 +197,23 @@ const char *omx_clap_lv2_resource_hints_why(const clap_plugin_t *plugin);
  * a test that compares two hosts pins the worker's schedule. The real worker thread runs; only the schedule is pinned. */
 void omx_clap_lv2_worker_quiesce(const clap_plugin_t *plugin);
 
+/** [main-thread] Wait until the plugin has every property the host set (omx_clap_lv2_patch_text_set and a number's param):
+ * a host that saves a state or a preset calls it first, with its cycles running on another thread. A file set just before
+ * is the plugin's only when a block has taken it, the plugin's worker has read it and a further block has brought the
+ * answer; a state saved earlier names the file of before, without a word. With nothing on its way it answers at once, or
+ * at the end of the block that runs. A plugin no block comes to (bypassed, stopped) is waited for some 50 ms.
+ * PRE: none (another maker's plugin has nothing to wait for).
+ * POST: 0 when the plugin has them; -1 when one was still on its way after `timeout_us` or no block took it: a save then
+ * holds what the plugin has. */
+int omx_clap_lv2_settle(const clap_plugin_t *plugin, uint32_t timeout_us);
+
 /** [main-thread] The rate the host runs at, when it knows it before it activates a plugin: a plugin created from now on
- * presents its lv2:sampleRate parameters (bounds and default declared as fractions of the rate, the value in Hz) scaled
- * at it, so the activate at that rate leaves their ranges as they were read. Until it is said, and for a rate that is
- * not positive and finite, 48000. An activate at another rate scales them again and calls params.rescan(ALL).
+ * presents its lv2:sampleRate parameters (bounds declared as fractions of the rate, the value in Hz) scaled at it, so
+ * the activate at that rate leaves their ranges as they were read. Until it is said, and for a rate that is not
+ * positive and finite, 48000. An activate at another rate scales them again and calls params.rescan(ALL).
  * PRE: none (any rate; one not positive and finite means 48000).
- * POST: plugins created from now on scale their lv2:sampleRate parameters at `rate` (48000 for one not positive and
- * finite); plugins already created are unchanged. */
+ * POST: none: plugins created from now on scale their lv2:sampleRate parameters at `rate` (48000 for one not positive
+ * and finite); plugins already created are unchanged. */
 void omx_clap_lv2_rate_set(double rate);
 
 /* [main-thread] The code of the last refusal on the calling thread: what create_plugin, init or activate of a plugin

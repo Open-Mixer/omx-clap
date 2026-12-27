@@ -1459,7 +1459,7 @@ static void t_ll_midi_ports(void)
           "ll midi: a control port that declares no range is -1e9..1e9, default 0 (%g..%g, %g)",
           p ? (double)p->controls[0].min : 0.0, p ? (double)p->controls[0].max : 0.0, p ? (double)p->controls[0].def : 0.0);
     CHECK(p && p->controls[1].port == 7 && p->controls[1].min == 0.0f && p->controls[1].max == 1e9f && p->controls[1].def == 0.0f,
-          "ll midi: a control port with a minimum only keeps it, its maximum 1e9, its default the minimum (%g..%g, %g)",
+          "ll midi: a control port with a minimum only keeps it, its maximum 1e9, and its default is 0 (%g..%g, %g)",
           p ? (double)p->controls[1].min : 0.0, p ? (double)p->controls[1].max : 0.0, p ? (double)p->controls[1].def : 0.0);
     lv2_plugin_close(p);
 }

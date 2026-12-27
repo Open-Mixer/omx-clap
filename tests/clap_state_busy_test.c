@@ -123,6 +123,23 @@ int main(int argc, char **argv)
     cycle(in);
     CHECK(atomic_load(&in->stage.state) == OMX_CLAP_PROCESSING, "and it is processing after them");
 
+    // a bypassed plugin is not run: a value set and then a state loaded over it, the host tells the state's
+    {
+        double told = -1.0;
+
+        omx_clap_host_bypass(in, 1);
+        cycle(in);
+        cycle(in);
+        CHECK(omx_clap_host_param_write(in, 0, 3.0) == 0 && omx_clap_host_param_value(in, 0, &told) == 0 && told == 3.0,
+              "bypassed, a value set is told (%g)", told);
+        CHECK(omx_clap_host_state_load(in, &saved, sizeof(saved)) != -1 && value_of(in) == saved, "bypassed, it takes a state");
+        cycle(in);
+        CHECK(omx_clap_host_param_value(in, 0, &told) == 0 && told == saved, "and the host tells the state's value, not the one set before it (%g)", told);
+        omx_clap_host_bypass(in, 0);
+        cycle(in);
+        CHECK(atomic_load(&in->stage.state) == OMX_CLAP_PROCESSING && value_of(in) == saved, "the bypass off, it runs with the state's value");
+    }
+
     // a write whose size wraps past the cap when added to what the stream holds is refused, nothing past the buffer
     // written, and the next save is whole
     {

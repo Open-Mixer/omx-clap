@@ -51,6 +51,7 @@ enum fake_kind
 #define FAKE_HOLD           "urn:omx:test:hold:mono#8"           // a sample-and-hold whose phase runs on across run() calls
 #define FAKE_LONGSYM        "urn:omx:test:longsym:mono#9"        // a pad with a control whose symbol no contract holds
 #define FAKE_SRATE          "urn:omx:test:srate:mono#0"          // a pad with an lv2:sampleRate control (3) and a plain one (4)
+#define FAKE_HERTZ          "urn:omx:test:srate:hertz:mono#10"   // the same pad: control 3 states its default in Hz, 4 none
 
 #define HOLD_PERIOD         3u          // K_HOLD takes a new input sample every this many frames
 

@@ -60,6 +60,7 @@
 
 #include "effects.h"
 #include "live_list.h"
+#include "rack_order.h"
 #include <omx-clap/host.h>
 #include <omx-clap/chain.h>
 #include <omx-clap/meters.h>
@@ -119,11 +120,25 @@ _Static_assert(HOST_REMOTE_PAGE_SLOTS == CLAP_REMOTE_CONTROLS_COUNT, "a remote p
 
 // a write waits for the next cycle this long before the control thread delivers it itself
 #define QUEUE_SETTLE_US         50000
+/* how long a state_save or preset_save waits in all for files its plugins still load: four fifths of plugin-hostd's rpc
+ * timeout, the time a worker has to answer before the daemon kills it with every instance it holds */
+#define SAVE_SETTLE_MS          (PHD_DEFAULT_RPC_TIMEOUT_MS * 8 / 10)
 #define RELAYOUT_UNCHANGED_MAX  8       // relayouts in a row with the main layout unchanged before the reports go unanswered
 
 // the chains plugin-hostd's chain line declares, each run in its head's JACK client (#104, docs/chain.md); plugin-hostd
 // gives every chain a worker of its own, so a host runs one, and holds this many
 #define CHAINS_MAX              64
+
+// what a chain with a port for each member (chain_ports) owes its next tick: its links moved; its latencies are to be
+// asked again
+#define RACK_LINKS              1u
+#define RACK_LATENCY            2u
+// the cycles after a link in the graph before such a chain reads links and latencies: a link is taken at the next cycle,
+// and a client that asks jackd for either before that sleeps 1.1 cycles in the call (rack_settle_ms)
+#define RACK_SETTLE_CYCLES      2u
+// the cycles what such a chain owes waits at most, while a graph whose links never rest keeps telling of new ones
+#define RACK_SETTLE_MOST_CYCLES 20u
+_Static_assert(OMX_CLAP_CHAIN_MEMBERS_MAX <= RACK_ORDER_MAX, "a member of such a chain is one bit of rack_order's word");
 
 // a chain line's refusal of one member, by name (member_fits), on stderr
 #define CHAIN_WHY_MAX           128
@@ -172,6 +187,15 @@ typedef struct LV2_PARAM_T {
 
 struct CHAIN_T;
 
+/** A row's value as the controllers know it: what the plugin held when the table was made, then what the last line or
+ * the last param_set said. NaN is a value they were never told. */
+typedef struct PARAM_TOLD_T {
+    clap_id id;                             ///< the row's parameter
+    double value;                           ///< the value as they know it
+} param_told_t;
+
+/** An instance: its client, its plugin and what the host keeps for it.
+ * @invariant `told-rows`: a table with no row has no memory, one with rows has it. */
 typedef struct EFFECT_T {
     int instance;
     jack_client_t *jack_client;             // a chain member's is its head's, borrowed: the frame clock, the rate, the block
@@ -182,6 +206,12 @@ typedef struct EFFECT_T {
      * instance alone, changed only with chain_gate closed, which the cycle enters around reading it */
     struct CHAIN_T *chain;
     uint32_t chain_member;
+    /* a member of a chain with a port for each member (chain_ports): its ports, main, auxiliary and note, are its own on
+     * the chain's client, "<client_name>:<port>", and it reads and writes them itself (rack_stage) */
+    int rack_member;
+    jack_latency_range_t rack_range[2];     // the latency its ports answer with, by jack_latency_callback_mode_t: rack_member_latency's
+    int rack_done;                          // this pass of rack_latency has given it its figure; under g_chain_members
+    uint64_t rack_arrival;                  // its place in the order the members arrived, the rule of rack_order
     struct CHAIN_T *_Atomic chain_run;
     struct omx_cycle_gate chain_gate;
     /* the main output ports a chain's cycle writes on its head's client: the head's own, then those registered after
@@ -233,8 +263,10 @@ typedef struct EFFECT_T {
     jack_port_t *midi_out_port;             // the plugin's note output, when it has one
     _Atomic uint32_t midi_out_full;         // messages midi_out had no room for
     struct omx_clap_instance *clap;
-    _Atomic uint32_t latency_published;     // written by the thread that adds or restarts the instance, read by the idle thread and the chain
-    _Atomic uint32_t latency_run;           // between its client's ports: its own, or as a head the chain's sum
+    // the plugin's own, read by JACK's threads. omx-contract: one writer: the control thread
+    _Atomic uint32_t latency_published;
+    // between its client's ports: its own, or as a head the chain's sum. omx-contract: one writer: the control thread
+    _Atomic uint32_t latency_run;
     const clap_plugin_meters_t *meters;
     const clap_plugin_gain_adjustment_metering_t *gain_adjustment;
     _Atomic uint32_t gain_adjustment_bits;  // the float the audio thread published after its last cycle
@@ -253,6 +285,12 @@ typedef struct EFFECT_T {
     uint32_t pool_late_seen;                // its thread-pool late count the last tick saw (pool_late_note)
     clap_id *gestures_open;                 // the parameters whose gesture begin went out on the feedback port, no end yet
     uint32_t gestures_open_count, gestures_open_cap;
+    param_told_t *told;                     // the rows' values as the controllers know them, told_n of them
+    uint32_t told_n;
+    int told_made;                          // the table was made: a plugin with no row has none and is not asked again
+    int load_look;                          // LOAD_LOOK_*: a load whose values are still to be looked at
+    uint32_t load_run, load_seen;           // the blocks the plugin had run at the load, and at the last look since
+    int64_t load_until;                     // no tick is asked for that load any more past this moment (monotonic_ms)
     _Atomic double rate;                    // the graph's rate: at the add, then at each tick that applied a change
     struct host_transport_intent intent;    // the host's transport as this instance's audio thread last read it whole
     struct omx_clap_transport_src transport_src;  // the record the audio thread works out each block and the plugin reads
@@ -263,15 +301,26 @@ typedef struct EFFECT_T {
 
 static void presets_forget(effect_t *effect);
 
-/* a chain the chain line declared: the library's chain the head's cycle runs, and its members in order, the head first,
+/** A chain the chain line declared: the library's chain the head's cycle runs, and its members in order, the head first,
  * changed by the control thread and read by the head's buffer-size callback on JACK's thread, both under
- * g_chain_members */
+ * g_chain_members.
+ * @invariant `members-in-table`: count is at most OMX_CLAP_CHAIN_MEMBERS_MAX */
 typedef struct CHAIN_T {
     int id;                                 // plugin-hostd's number of the chain; -1 for a free slot
     struct omx_clap_chain *walk;
     effect_t *head;
-    effect_t *_Atomic members[OMX_CLAP_CHAIN_MEMBERS_MAX];
+    effect_t *_Atomic members[OMX_CLAP_CHAIN_MEMBERS_MAX]; // omx-contract: one writer: the control thread
     _Atomic uint32_t count;
+    /* a chain with a port for each member (chain_ports), declared before its first member and until the host ends. Its
+     * head is no instance: a carrier of the chain's client (instance -1, no plugin, in no table), open while the chain
+     * has a member. The rest is the control thread's, but `moved`, RACK_* bits any thread sets, `linked_ms`, and
+     * `latency_asked`, a bit for each jack_latency_callback_mode_t the tick sets and JACK's thread takes */
+    int member_ports;
+    _Atomic uint32_t moved;
+    _Atomic uint64_t linked_ms;             // when JACK last told of a link, now_ms's clock; its thread's to write
+    _Atomic uint32_t latency_asked;         // the tick asks for the latencies: they are worked out, new links or not
+    uint64_t moved_ms;                      // when the control thread first saw `moved` set; 0 when it is not
+    uint64_t arrivals;                      // the members that ever joined
 } chain_t;
 
 /* a client of its own made ready for a member that leaves its chain, before the chain changes (client_ready) */
@@ -311,7 +360,7 @@ static int g_chain_expects[MAX_INSTANCES];
  * add first and never opens one. */
 #define GLOBAL_AFTER_MS 200
 static jack_client_t *g_jack_global_client;
-static _Atomic(jack_client_t *) g_carrier;
+static _Atomic(jack_client_t *) g_carrier; // omx-contract: one writer: the control thread
 static int xrun_cb(void *arg);
 static void client_started(effect_t *effect);
 static void client_stopping(effect_t *effect);
@@ -368,15 +417,20 @@ static struct live_list g_live = { g_live_ids, 0 };
 
 #define LIVE_EACH_INSTANCE(id)  LIVE_EACH(&g_live, id)
 
-/* the one place an instance's client is set: the live list follows the slot's client between none and some */
+/** The one place an instance's client is set: the live list follows the slot's client between none and some.
+ * PRE: effect is a slot of g_effects, or the carrier of a chain with a port for each member (instance -1).
+ * POST: its client is `client`; a slot is in the live list while it has one, a carrier never is. */
 static void effect_client_set(effect_t *effect, jack_client_t *client)
 {
-    const int id = (int)(effect - g_effects);
     const int was = effect->jack_client != NULL, now = client != NULL;
+    int id;
 
+    OMXC_PRE(effect != NULL);
     effect->jack_client = client;
-    if (was == now)
+    OMXC_POST(effect->jack_client == client);
+    if (was == now || effect->instance < 0)
         return;
+    id = (int)(effect - g_effects);
     if (now)
         live_add(&g_live, id);
     else
@@ -524,23 +578,27 @@ static pthread_mutex_t g_chain_members = PTHREAD_MUTEX_INITIALIZER;
 // an instance's resize_named waits for chain_members_reconcile
 static _Atomic uint32_t g_named_pending;
 
-/* under g_chain_members: `fn` on each member after the head of the chain `effect` heads; nothing for an instance that
- * heads none */
+/** Under g_chain_members: `fn` on each member after the head of the chain `effect` heads; on every one when the head is
+ * the carrier of a chain with a port for each member, which is none of them.
+ * PRE: g_chain_members is held.
+ * POST: every such member was handed to fn; none for an instance that heads no chain. */
 static void chain_followers_walk(const effect_t *effect, void (*fn)(effect_t *member, void *arg), void *arg)
 {
     const chain_t *chain = atomic_load_explicit(&effect->chain_run, memory_order_relaxed);
     uint32_t count, i;
 
+    OMXC_PRE(effect != NULL && fn != NULL);
     if (!chain)
         return;
     count = atomic_load_explicit(&chain->count, memory_order_relaxed);
-    for (i = 1; i < count && i < OMX_CLAP_CHAIN_MEMBERS_MAX; i++)
+    for (i = chain->member_ports ? 0 : 1; i < count && i < OMX_CLAP_CHAIN_MEMBERS_MAX; i++)
     {
         effect_t *member = atomic_load_explicit(&chain->members[i], memory_order_relaxed);
 
         if (member && member->clap)
             fn(member, arg);
     }
+    OMXC_POST(i >= count || i == OMX_CLAP_CHAIN_MEMBERS_MAX);
 }
 
 static void follower_resize(effect_t *member, void *arg)
@@ -559,8 +617,11 @@ static void named_apply(effect_t *effect)
         chain_followers_walk(effect, follower_resize, &nframes);
 }
 
-/* the control thread, each tick and after each instance's restart, resize and relayout: what JACK's threads named while
- * g_chain_members was held, applied under it. A name published after the flag is taken sets it again, for the next. */
+/** The control thread, each tick and after each instance's restart, resize and relayout: what JACK's threads named while
+ * g_chain_members was held, applied under it, so the caller does not hold it. A name published after the flag is taken
+ * sets it again, for the next: JACK's thread may name one at any moment, so nothing stands still to be checked after.
+ * PRE: none
+ * POST: none */
 static void chain_members_reconcile(void)
 {
     unsigned i;
@@ -571,6 +632,9 @@ static void chain_members_reconcile(void)
     // event-driven, not per tick, and a slot that is no longer live may still hold a name: all slots, as before
     for (i = 0; i < MAX_INSTANCES; i++)
         named_apply(&g_effects[i]);
+    for (i = 0; i < CHAINS_MAX; i++)
+        if (g_chains[i].member_ports)
+            named_apply(g_chains[i].head);
     pthread_mutex_unlock(&g_chain_members);
 }
 
@@ -1024,7 +1088,300 @@ static int process(jack_nframes_t nframes, void *arg)
     return 0;
 }
 
-/* the plugin's latency on top of what reaches the ports of the other direction */
+/* the frames of the cycle this thread runs a chain with a port for each member in: the library's walk carries one float
+ * from stage to stage there, never the sound, which goes from port to port */
+static __thread jack_nframes_t t_rack_frames;
+
+/** A member with ports of its own, in its chain's cycle: the instance from its own input ports to its own output ports,
+ * inside its own gate. An input's buffer is asked for here and not before the walk: JACK mixes it from the ports linked
+ * to it as they are at the call, so a member the walk ran earlier in this cycle is heard in this cycle.
+ * PRE: ctx is a member with its ports registered, called from rack_process.
+ * POST: its output ports carry this cycle. */
+static void rack_stage(void *ctx, const float *const *inputs, float *const *outputs, uint32_t frames)
+{
+    effect_t *effect = ctx;
+    const jack_nframes_t nframes = t_rack_frames;
+    const float *in[OMX_HOSTED_STAGE_PORT_CHANNELS];
+    float *out[OMX_HOSTED_STAGE_PORT_CHANNELS];
+    uint32_t c;
+
+    OMXC_RT_PRE(effect->rack_member && nframes > 0);
+    (void)inputs, (void)outputs, (void)frames;
+    for (c = 0; c < effect->in_ports; c++)
+        in[c] = jack_port_get_buffer(effect->input_ports[c], nframes);
+    for (c = 0; c < effect->out_ports; c++)
+        out[c] = jack_port_get_buffer(effect->output_ports[c], nframes);
+    process_gated(effect, in, out, nframes, omx_cycle_gate_enter(&effect->gate));
+    omx_cycle_gate_leave(&effect->gate);
+    OMXC_RT_POST(!effect->out_ports || out[effect->out_ports - 1]);
+}
+
+/** The cycle of the client of a chain with a port for each member: the library's walk, every member a rack_stage.
+ * PRE: arg is the chain's carrier.
+ * POST: every member in the walk ran once, in the walk's order. */
+static int rack_process(jack_nframes_t nframes, void *arg)
+{
+    effect_t *carrier = arg;
+    const chain_t *chain = atomic_load_explicit(&carrier->chain_run, memory_order_relaxed);
+    const float nothing = 0.0f;
+    float dropped = 0.0f;
+    const float *in[1] = { &nothing };
+    float *out[1] = { &dropped };
+    int ret;
+
+    OMXC_RT_PRE(chain && chain->member_ports);
+    cycle_thread_name(carrier);
+    t_rack_frames = nframes;
+    ret = omx_clap_chain_process_ports(chain->walk, in, 1, out, 1, 1);
+    (void)ret;
+    OMXC_RT_POST(ret == OMX_CLAP_CHAIN_OK);
+    return 0;
+}
+
+/** What a chain with a port for each member owes its next tick (rack_tick), noted from any thread, and the control
+ * thread's loop woken for it. That thread may take the bits before this returns, so they are not looked for again.
+ * PRE: bits are RACK_* bits.
+ * POST: none */
+static void rack_moved(chain_t *chain, uint32_t bits)
+{
+    OMXC_PRE(chain->member_ports && bits && !(bits & ~(RACK_LINKS | RACK_LATENCY)));
+    atomic_fetch_or(&chain->moved, bits);
+    omx_clap_host_wake();
+}
+
+/** The monotonic clock in milliseconds.
+ * PRE: none
+ * POST: none */
+static uint64_t now_ms(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+/** The time of some of the graph's cycles.
+ * PRE: the client is open.
+ * POST: the milliseconds, rounded up, never 0; 0 only for a graph that states no rate. */
+static uint64_t cycles_ms(jack_client_t *client, uint32_t cycles)
+{
+    OMXC_PRE(client != NULL);
+    const uint64_t rate = jack_get_sample_rate(client);
+    const uint64_t ms = rate ? cycles * 1000u * (uint64_t)jack_get_buffer_size(client) / rate + 1 : 0;
+
+    OMXC_POST(!rate == !ms);
+    return ms;
+}
+
+/** The milliseconds until the graph's last link is surely taken (RACK_SETTLE_CYCLES), so that links made one after another
+ * are read once, after the last, and no read waits for a cycle. Any client's link counts, so a graph that never rests
+ * has no end here: the control thread's wait has one (rack_due_ms), and JACK's thread follows it (latency_asked).
+ * PRE: the chain is one with a port for each member, its client open.
+ * POST: 0 when it is, else at most the cycles' own time rounded up. */
+static int rack_settle_ms(const chain_t *chain)
+{
+    const uint64_t settle = cycles_ms(chain->head->jack_client, RACK_SETTLE_CYCLES);
+    // the stamp first, then the clock: a link told of in between is no time to come
+    const uint64_t linked = atomic_load(&chain->linked_ms), since = now_ms() - linked;
+    const int wait = since < settle ? (int)(settle - since) : 0;
+
+    OMXC_PRE(chain->member_ports);
+    OMXC_POST(wait >= 0 && (uint64_t)wait <= settle);
+    return wait;
+}
+
+/** JACK's thread: two ports of the graph were linked or their link ended. JACK tells every client of every link, and each
+ * is waited for (rack_settle_ms); one with an end that is not the chain's moves nothing else here; for any other the tick
+ * reads the links again (rack_moved). A port already gone cannot be asked and counts as the chain's.
+ * PRE: arg is the carrier of a chain with a port for each member.
+ * POST: none */
+static void rack_port_connect(jack_port_id_t a, jack_port_id_t b, int connected, void *arg)
+{
+    const effect_t *carrier = arg;
+    const jack_port_t *from = jack_port_by_id(carrier->jack_client, a), *to = jack_port_by_id(carrier->jack_client, b);
+
+    chain_t *chain = atomic_load_explicit(&carrier->chain_run, memory_order_relaxed);
+
+    OMXC_PRE(chain != NULL);
+    (void)connected;
+    atomic_store(&chain->linked_ms, now_ms());
+    if ((!from || jack_port_is_mine(carrier->jack_client, from)) && (!to || jack_port_is_mine(carrier->jack_client, to)))
+        rack_moved(chain, RACK_LINKS);
+}
+
+/** The member of a chain with a port for each member that a port of the graph belongs to.
+ * PRE: name is a port's full name, the caller is the control thread or holds g_chain_members.
+ * POST: the member, or NULL for a port of another client. */
+static effect_t *rack_member_of(const chain_t *chain, const char *name)
+{
+    const char *client = chain->head->client_name;
+    const size_t client_len = strlen(client);
+    const uint32_t count = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    effect_t *found = NULL;
+    uint32_t i;
+
+    OMXC_PRE(chain->member_ports && name);
+    if (strncmp(name, client, client_len) || name[client_len] != ':')
+        return NULL;
+    for (i = 0; i < count && !found; i++)
+    {
+        effect_t *member = atomic_load_explicit(&chain->members[i], memory_order_relaxed);
+        const size_t len = strlen(member->client_name);
+
+        if (!strncmp(name + client_len + 1, member->client_name, len) && name[client_len + 1 + len] == ':')
+            found = member;
+    }
+    OMXC_POST(!found || found->rack_member);
+    return found;
+}
+
+/** A range widened by another, which any client may have stated: its two ends are put in order first.
+ * PRE: total is empty (min UINT32_MAX, max 0) or in order.
+ * POST: total is in order and holds both ends. */
+static void range_widen(jack_latency_range_t *total, jack_latency_range_t each)
+{
+    const uint32_t low = each.min < each.max ? each.min : each.max, high = each.min < each.max ? each.max : each.min;
+
+    OMXC_PRE(total->min <= total->max || (total->min == UINT32_MAX && total->max == 0));
+    if (low < total->min)
+        total->min = low;
+    if (high > total->max)
+        total->max = high;
+    OMXC_POST(total->min <= low && total->max >= high && total->min <= total->max);
+}
+
+/** What a range becomes behind a plugin's own latency: the one place that adds them, whatever another client stated.
+ * PRE: total is empty (min UINT32_MAX, max 0) or in order.
+ * POST: the range in order, own added to both ends and none past UINT32_MAX; an empty one counts as 0. */
+static jack_latency_range_t range_behind(jack_latency_range_t total, uint32_t own)
+{
+    const uint32_t room = UINT32_MAX - own;
+
+    OMXC_PRE(total.min <= total.max || (total.min == UINT32_MAX && total.max == 0));
+    if (total.min > total.max)
+        total.min = 0;
+    total.min = total.min < room ? total.min + own : UINT32_MAX;
+    total.max = total.max < room ? total.max + own : UINT32_MAX;
+    OMXC_POST(total.min >= own && total.min <= total.max);
+    return total;
+}
+
+/** What reaches a member's port: the range JACK worked out for it, or, linked to a port of the chain's own client, the
+ * widest over all its peers. A peer inside answers with the figure this pass gave its member, never with the one read
+ * back from JACK: PipeWire takes a range set here only once the callback has returned. One this pass has not reached
+ * is the way back of a loop and counts for nothing: its figure of the pass before holds this port's own.
+ * PRE: port is a port of a member of the chain, g_chain_members held.
+ * POST: range holds it, in order; for a port with a peer inside, the port does too. */
+static void rack_port_range(const chain_t *chain, jack_port_t *port, jack_latency_callback_mode_t mode, jack_latency_range_t *range)
+{
+    jack_client_t *client = chain->head->jack_client;
+    const char **peers = jack_port_get_connections(port);
+    jack_latency_range_t each;
+    int inside = 0, i;
+
+    OMXC_PRE(client && port && range);
+    *range = (jack_latency_range_t){ UINT32_MAX, 0 };
+    for (i = 0; peers && peers[i]; i++)
+    {
+        const effect_t *member = rack_member_of(chain, peers[i]);
+        jack_port_t *peer = member ? NULL : jack_port_by_name(client, peers[i]);
+
+        inside |= member != NULL;
+        if (member && member->rack_done)
+            each = member->rack_range[mode];
+        else if (peer)
+            jack_port_get_latency_range(peer, mode, &each);
+        else
+            continue;
+        range_widen(range, each);
+    }
+    jack_free(peers);
+    if (inside)
+    {
+        *range = range_behind(*range, 0);
+        jack_port_set_latency_range(port, mode, range);
+    }
+    else
+    {
+        jack_port_get_latency_range(port, mode, &each);
+        *range = (jack_latency_range_t){ UINT32_MAX, 0 };
+        range_widen(range, each);
+    }
+    OMXC_POST(range->min <= range->max);
+}
+
+/** One member's latencies in one direction: what reaches its main ports on one side (its note port when it has none
+ * there), its own latency added, on every port of the other side.
+ * PRE: effect is a member of a chain with a port for each member, g_chain_members held.
+ * POST: the ports of the other side answer with the sum, and rack_range holds it for the members after this one,
+ * which count it (rack_done). */
+static void rack_member_latency(const chain_t *chain, effect_t *effect, jack_latency_callback_mode_t mode)
+{
+    const int capture = mode == JackCaptureLatency;
+    jack_port_t *const *from = capture ? effect->input_ports : effect->output_ports;
+    jack_port_t *const *to = capture ? effect->output_ports : effect->input_ports;
+    jack_port_t *const *to_aux = capture ? effect->aux_out_ports : effect->aux_in_ports;
+    jack_port_t *from_note = capture ? effect->midi_port : effect->midi_out_port;
+    jack_port_t *to_note = capture ? effect->midi_out_port : effect->midi_port;
+    const uint32_t n_from = capture ? effect->in_ports : effect->out_ports, n_to = capture ? effect->out_ports : effect->in_ports;
+    const uint32_t n_aux = capture ? effect->aux_out_count : effect->aux_in_count;
+    const uint32_t own = atomic_load_explicit(&effect->latency_published, memory_order_relaxed);
+    jack_latency_range_t range, total = { UINT32_MAX, 0 };
+    uint32_t c;
+
+    OMXC_PRE(effect->rack_member && chain->member_ports);
+    for (c = 0; c < n_from || (c == 0 && from_note); c++)
+    {
+        rack_port_range(chain, n_from ? from[c] : from_note, mode, &range);
+        range_widen(&total, range);
+    }
+    total = range_behind(total, own);
+    effect->rack_range[mode] = total;
+    effect->rack_done = 1;
+    for (c = 0; c < n_to; c++)
+        jack_port_set_latency_range(to[c], mode, &total);
+    for (c = 0; c < n_aux; c++)
+        jack_port_set_latency_range(to_aux[c], mode, &total);
+    if (to_note)
+        jack_port_set_latency_range(to_note, mode, &total);
+    OMXC_POST(effect->rack_done && total.min >= own);
+}
+
+/** The latencies of a chain with a port for each member: member by member in the walk's order, from the last one back
+ * for the way to the playback, so that each finds its givers' figures already new. JACK's thread never waits: while the
+ * control thread changes the members, or a link is not taken yet, it leaves the figures as they are and has them asked
+ * again; asked by the tick itself (latency_asked), it waits for no more links, or a graph that never rests would never
+ * have its latencies. The server holds its own lock over this call, so a wait here is one for whoever links next.
+ * PRE: arg is the chain's carrier.
+ * POST: every member's ports answer, none having come or gone meanwhile, or RACK_LATENCY is noted. */
+static void rack_latency(jack_latency_callback_mode_t mode, void *arg)
+{
+    const effect_t *carrier = arg;
+    chain_t *chain = atomic_load_explicit(&carrier->chain_run, memory_order_relaxed);
+    const uint32_t asked = 1u << mode;
+    uint32_t count, i;
+
+    OMXC_PRE(chain && chain->member_ports);
+    if ((!(atomic_load(&chain->latency_asked) & asked) && rack_settle_ms(chain) > 0) || pthread_mutex_trylock(&g_chain_members) != 0)
+    {
+        rack_moved(chain, RACK_LATENCY);
+        return;
+    }
+    atomic_fetch_and(&chain->latency_asked, ~asked);
+    count = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    for (i = 0; i < count; i++)
+        atomic_load_explicit(&chain->members[i], memory_order_relaxed)->rack_done = 0;
+    for (i = 0; i < count; i++)
+        rack_member_latency(chain, atomic_load_explicit(&chain->members[mode == JackCaptureLatency ? i : count - 1 - i], memory_order_relaxed),
+                            mode);
+    // omx-contract: atomic read: the control thread writes a rack's count under g_chain_members, which this thread holds
+    OMXC_POST(count == atomic_load_explicit(&chain->count, memory_order_relaxed));
+    pthread_mutex_unlock(&g_chain_members);
+}
+
+/** JACK's thread: the plugin's latency on top of what reaches the ports of the other direction.
+ * PRE: arg is the instance whose client it is.
+ * POST: the ports of the other side answer with a range in order, its own latency in it; none without a plugin. */
 static void latency(jack_latency_callback_mode_t mode, void *arg)
 {
     effect_t *effect = arg;
@@ -1032,6 +1389,7 @@ static void latency(jack_latency_callback_mode_t mode, void *arg)
     jack_latency_range_t range, total;
     uint32_t c, from_count, to_count, own;
 
+    OMXC_PRE(effect != NULL);
     if (!effect->clap)
         return;
 
@@ -1055,18 +1413,12 @@ static void latency(jack_latency_callback_mode_t mode, void *arg)
     for (c = 0; c < from_count; c++)
     {
         jack_port_get_latency_range(from[c], mode, &range);
-        if (range.min < total.min)
-            total.min = range.min;
-        if (range.max > total.max)
-            total.max = range.max;
+        range_widen(&total, range);
     }
-    if (total.min == UINT32_MAX)
-        total.min = 0;
 
     // a chain's head answers for every member, itself too: the library's sum of their latencies, between its ports
     own = atomic_load_explicit(&effect->latency_run, memory_order_relaxed);
-    total.min += own;
-    total.max += own;
+    total = range_behind(total, own);
     for (c = 0; c < to_count; c++)
         jack_port_set_latency_range(to[c], mode, &total);
     // a chain's head: the outputs registered after its own for the chain's last member carry the same latency; skipped
@@ -1079,14 +1431,25 @@ static void latency(jack_latency_callback_mode_t mode, void *arg)
             jack_port_set_latency_range(effect->output_ports[c], mode, &total);
         pthread_mutex_unlock(&g_chain_members);
     }
+    OMXC_POST(total.min >= own && total.min <= total.max);
 }
 
-/* control thread: the figure the latency callback answers with, and a recompute so the graph asks. A chain's member
- * states it to the chain instead, whose sum the head's ports answer with (chain_latency_changed) */
+/** Control thread: the figure the latency callback answers with, and a recompute so the graph asks. A chain's member
+ * states it to the chain instead, whose sum the head's ports answer with (chain_latency_changed); one with ports of its
+ * own answers on them, asked at the next tick (rack_tick).
+ * PRE: the instance has its plugin.
+ * POST: latency_published is the plugin's figure, and in a client of its own the one its ports answer with. */
 static void publish_latency(effect_t *effect)
 {
+    OMXC_PRE(effect->clap != NULL);
     effect->latency_published = omx_clap_host_latency(effect->clap);
     fprintf(stderr, "effect_%i: latency %u frames\n", effect->instance, effect->latency_published);
+    if (effect->rack_member)
+    {
+        if (effect->chain)
+            rack_moved(effect->chain, RACK_LATENCY);
+        return;
+    }
     if (effect->chain)
     {
         omx_clap_chain_member_latency_set(effect->chain->walk, effect->chain_member, effect->latency_published);
@@ -1094,6 +1457,7 @@ static void publish_latency(effect_t *effect)
     }
     atomic_store_explicit(&effect->latency_run, effect->latency_published, memory_order_relaxed);
     jack_recompute_total_latencies(effect->jack_client);
+    OMXC_POST(atomic_load_explicit(&effect->latency_run, memory_order_relaxed) == effect->latency_published);
 }
 
 /* one side's auxiliary ports bound to its blocks, `frames` long each, or unbound with `frames` 0: 0, or -1 when a
@@ -1202,25 +1566,46 @@ static const char *note_port_name(const effect_t *effect, bool is_input)
     return name;
 }
 
-/* one side's auxiliary ports as aux_register kept them registered on the instance's client, a JACK port per channel
- * named by port_jack_name: SUCCESS or ERR_JACK_PORT_REGISTER. Before jack_activate: no cycle runs. */
+/* the bytes a port's name takes on its client, a member's own name before it */
+#define CLIENT_PORT_NAME_SIZE   (REQUESTED_CLIENT_NAME_BUF_SIZE + LAYOUT_PORT_NAME_SIZE + 1)
+
+/** The name the instance's port `name` has on its client: `name`, or "<member>:<name>" for a member with ports of its own
+ * on its chain's client, as the same plugin's ports read in a client of its own.
+ * PRE: name is the port's own name.
+ * POST: the name, in buf when it is longer than the port's own. */
+static const char *client_port_name(const effect_t *effect, const char *name, char buf[CLIENT_PORT_NAME_SIZE])
+{
+    OMXC_PRE(name && name[0]);
+    if (!effect->rack_member)
+        return name;
+    snprintf(buf, CLIENT_PORT_NAME_SIZE, "%s:%s", effect->client_name, name);
+    OMXC_POST(buf[0] != '\0');
+    return buf;
+}
+
+/** One side's auxiliary ports as aux_register kept them registered on the instance's client, a JACK port per channel
+ * named by port_jack_name.
+ * PRE: no cycle runs the instance yet.
+ * POST: SUCCESS with every port made, or ERR_JACK_PORT_REGISTER. */
 static int aux_ports_register(effect_t *effect, bool is_input)
 {
     const uint32_t n = is_input ? effect->aux_in_n : effect->aux_out_n;
     const uint32_t *widths = is_input ? effect->aux_in_widths : effect->aux_out_widths;
     jack_port_t **jack = is_input ? effect->aux_in_ports : effect->aux_out_ports;
     uint32_t p, k, c = 0;
-    char name[LAYOUT_PORT_NAME_SIZE];
+    char name[LAYOUT_PORT_NAME_SIZE], full[CLIENT_PORT_NAME_SIZE];
 
+    OMXC_PRE(effect->jack_client != NULL);
     for (p = 0; p < n; p++)
         for (k = 0; k < widths[p]; k++)
         {
             port_jack_name(effect, name, is_input, p, k);
-            jack[c] = jack_port_register(effect->jack_client, name, JACK_DEFAULT_AUDIO_TYPE,
+            jack[c] = jack_port_register(effect->jack_client, client_port_name(effect, name, full), JACK_DEFAULT_AUDIO_TYPE,
                                          is_input ? JackPortIsInput : JackPortIsOutput, 0);
             if (!jack[c++])
                 return ERR_JACK_PORT_REGISTER;
         }
+    OMXC_POST(!c || jack[c - 1]);
     return SUCCESS;
 }
 
@@ -1253,17 +1638,46 @@ static void aux_ports_on_head(effect_t *effect, jack_client_t *head)
     }
 }
 
-/* a member's auxiliary ports given up by the head's client: the walk no longer runs it */
+/** Whether the JACK this host runs on is PipeWire's: its library names itself so in its version, JACK's own does not.
+ * PRE: none.
+ * POST: none. */
+static bool jack_is_pipewire(void)
+{
+    const char *version = jack_get_version_string();
+
+    return version && strstr(version, "PipeWire");
+}
+
+/** A port that leaves its client while the client runs on, on PipeWire its links first and by themselves. PipeWire tells
+ * the client to take or let go of each link's buffers, and the client answers for a port already gone with an error; the
+ * server keeps the error and takes it for the failure of the node's next start, the one a change of the buffer size makes.
+ * The node then stays suspended in the server's book: no other JACK client sees a port of it, a port may not be made, and
+ * its cycle may stop, until the graph is reckoned again. The client cannot tell: its own view of itself says running.
+ * JACK's own server has no such fault, and each unlinking there waits for a cycle: it takes the links with the port.
+ * PRE: port is one of client's.
+ * POST: none; a refusal is JACK's own to say. */
+static void port_leave(jack_client_t *client, jack_port_t *port)
+{
+    OMXC_PRE(client && port && jack_port_is_mine(client, port));
+    if (jack_is_pipewire() && jack_port_connected(port) > 0)
+        jack_port_disconnect(client, port);
+    jack_port_unregister(client, port);
+}
+
+/** A member's auxiliary ports given up by the head's client: the walk no longer runs it.
+ * PRE: the ports the member holds are head's.
+ * POST: none; the member still names them, aux_ports_forget ends that. */
 static void aux_ports_off_head(effect_t *effect, jack_client_t *head)
 {
     uint32_t c;
 
+    OMXC_PRE(effect && head);
     for (c = 0; c < effect->aux_in_count; c++)
         if (effect->aux_in_ports[c])
-            jack_port_unregister(head, effect->aux_in_ports[c]);
+            port_leave(head, effect->aux_in_ports[c]);
     for (c = 0; c < effect->aux_out_count; c++)
         if (effect->aux_out_ports[c])
-            jack_port_unregister(head, effect->aux_out_ports[c]);
+            port_leave(head, effect->aux_out_ports[c]);
 }
 
 /* the instance holds no auxiliary port any more: the client they were on closed, or gave them up */
@@ -1433,8 +1847,12 @@ static int client_borrowed(const effect_t *effect)
     return effect->chain && effect->chain->head != effect;
 }
 
+/** The end of an instance: its client, its plugin and what the host kept for it.
+ * PRE: effect is not NULL, and no command reaches it any more.
+ * POST: nothing of it is left: the slot is empty. */
 static void instance_free(effect_t *effect)
 {
+    OMXC_PRE(effect != NULL);
     // the client goes first: no cycle can run the stage while the plugin is stopped and destroyed. A chain member's is
     // its head's: it left the chain's walk first (chain_drop)
     if (effect->jack_client && !client_borrowed(effect))
@@ -1465,6 +1883,7 @@ static void instance_free(effect_t *effect)
     free(effect->lv2_params);
     free(effect->clap_path);
     free(effect->gestures_open);
+    free(effect->told);
     free(effect->note_ring_buf);
     if (effect->trace_ring_buf && g_note_trace)
         note_trace_drain(effect);   // what its last cycles were handed, before the ring goes
@@ -1476,6 +1895,7 @@ static void instance_free(effect_t *effect)
     free(effect->ump_cycle);
     effect_client_set(effect, NULL);
     memset(effect, 0, sizeof(effect_t));
+    OMXC_POST(effect->clap == NULL && effect->told == NULL);
 }
 
 /* the file and the plugin in it, then the core's judgment of the layout: a file or an id that isn't there is an invalid
@@ -1570,14 +1990,18 @@ static int lv2_data_bundle(const char *bundle, void *ctx)
     return 0;
 }
 
-/* the bundle on the LV2 path that holds `uri`, and the plugin in it through the adapter, judged as a CLAP plugin is: a
- * URI no bundle holds is an invalid URI, anything the adapter or the core refuses an instantiation error, with its
- * hosting code on stderr and in the reply */
+/** The bundle on the LV2 path that holds `uri`, and the plugin in it through the adapter, judged as a CLAP plugin is. The
+ * path is looked at here, once an add, so a bundle installed since the last add is found; what the look before read of a
+ * manifest that has not changed since is not read again (lv2_locate.h).
+ * PRE: a URI, and an effect with no plugin yet.
+ * POST: SUCCESS with the plugin open in the effect; else ERR_HOST_INVALID_URI for a URI no bundle holds, or
+ * ERR_HOST_INSTANTIATION for anything the path, the adapter or the core refuses, with its code on stderr and in the reply. */
 static int open_lv2(const char *uri, effect_t *effect)
 {
     struct lv2_search search;
     char why[OMX_CLAP_WHY_MAX];
 
+    OMXC_PRE(uri && effect && !effect->clap);
     memset(&search, 0, sizeof(search));
     search.uri = uri;
     if (!g_lv2_ready)
@@ -1586,7 +2010,7 @@ static int open_lv2(const char *uri, effect_t *effect)
         snprintf(g_add_reason, sizeof(g_add_reason), "%s", OMX_HOSTING_NO_REALISATION);
         return ERR_HOST_INSTANTIATION;
     }
-    switch (lv2_locate(NULL, uri, lv2_candidate, &search))
+    switch (lv2_locate_look(NULL) == 0 ? lv2_locate(uri, lv2_candidate, &search) : LV2_LOCATE_READ_FAILED)
     {
     case LV2_LOCATE_READ_FAILED:
         // a manifest's own allocation failed: a read failure, never that no bundle holds the URI
@@ -1608,7 +2032,7 @@ static int open_lv2(const char *uri, effect_t *effect)
     }
     effect->lv2_entry = search.entry;
     // the plugin's presets in bundles of their own (the user's, a distribution's) join the world before any is listed
-    if (lv2_locate_data(NULL, uri, lv2_data_bundle, NULL) == LV2_LOCATE_READ_FAILED)
+    if (lv2_locate_data(uri, lv2_data_bundle, NULL) == LV2_LOCATE_READ_FAILED)
         fprintf(stderr, "%s: a manifest on the LV2 path could not be read: some of its presets may not list\n", uri);
     // the rate the graph runs at, when a client of this host already knows it: an lv2:sampleRate parameter is then
     // presented at the rate the plugin is activated at, with no rescan after the activate
@@ -1626,6 +2050,7 @@ static int open_lv2(const char *uri, effect_t *effect)
         fprintf(stderr, "%s: %s\n", uri, g_add_reason);
         return ERR_HOST_INSTANTIATION;
     }
+    OMXC_POST(effect->clap && effect->lv2_entry);
     return SUCCESS;
 }
 
@@ -1719,18 +2144,72 @@ static int clap_param_get(struct omx_clap_instance *clap, clap_id id, double *va
     return SUCCESS;
 }
 
-/* a state the plugin would not give, or a file that could not be written: the save's own code, never the load's */
+/** A state's or a preset's file written whole or not at all: beside its name first, then moved onto it, so a disk that
+ * fills up or a host that dies on the way leaves the file of the save before.
+ * PRE: `path` and `data` are not NULL.
+ * POST: 0, and `path` is a file of the `size` bytes of `data`; or -1, and `path` is what it was. */
+static int file_replace(const char *path, const void *data, size_t size)
+{
+    char tmp[PATH_MAX];
+    size_t written;
+    FILE *file;
+    int length, ret;
+
+    OMXC_PRE(path != NULL && data != NULL);
+    length = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (length < 0 || (size_t)length >= sizeof(tmp) || !(file = fopen(tmp, "wb")))
+        return -1;
+    written = fwrite(data, 1, size, file);
+    ret = fclose(file) == 0 && written == size && rename(tmp, path) == 0 ? 0 : -1;
+    if (ret != 0)
+        unlink(tmp);
+    OMXC_POST(ret != 0 || written == size);
+    return ret;
+}
+
+/** Milliseconds on the clock that never steps.
+ * PRE: none.
+ * POST: none (a count that only grows). */
+static int64_t monotonic_ms(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/** Wait until `clap` has what the host wrote, so a save holds it: the queued parameters, and for an LV2 plugin a file or
+ * value set just before (a block, the plugin's worker, its answer: Sfizz's state names a kit once it is loaded). One not
+ * done at `until` on monotonic_ms is saved as the plugin has it, and stderr names it: a save that waited longer would be
+ * cut off by the daemon, with the plugin's worker.
+ * PRE: `clap` is not NULL.
+ * POST: none (the instance is what it was; how far it came is the plugin's). */
+static void save_settle(struct omx_clap_instance *clap, int effect_id, int64_t until)
+{
+    int64_t left;
+
+    OMXC_PRE(clap != NULL);
+    omx_clap_host_settle(clap, QUEUE_SETTLE_US);
+    left = until - monotonic_ms();
+    if (omx_clap_lv2_settle(clap->plugin, left > 0 ? (uint32_t)left * 1000u : 0u) != 0)
+        fprintf(stderr, "effect_%d has not taken the file or value set last: saved as the plugin has it now\n", effect_id);
+}
+
+/** The plugin's state in the file `filename`. A state the plugin would not give, or a file that could not be written: the
+ * save's own code, never the load's, and the file of the save before stays.
+ * PRE: `clap` and `filename` are not NULL.
+ * POST: SUCCESS and the file is the state; ERR_INVALID_OPERATION for a plugin without state; else
+ *       OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP; the file is what it was but on SUCCESS. */
 static int clap_state_save(struct omx_clap_instance *clap, const char *filename)
 {
     size_t length = 0;
     uint8_t *buffer;
-    FILE *file;
-    int ok;
+    int ret;
 
+    OMXC_PRE(clap != NULL && filename != NULL);
     if (!clap->state)
         return ERR_INVALID_OPERATION;
 
-    omx_clap_host_settle(clap, QUEUE_SETTLE_US);
     buffer = malloc(OMX_HOSTED_STAGE_STATE_MAX_BYTES);
     if (!buffer || omx_clap_host_state_save(clap, buffer, OMX_HOSTED_STAGE_STATE_MAX_BYTES, &length) != 0)
     {
@@ -1738,16 +2217,10 @@ static int clap_state_save(struct omx_clap_instance *clap, const char *filename)
         return OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
     }
 
-    file = fopen(filename, "wb");
-    if (!file)
-    {
-        free(buffer);
-        return OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
-    }
-    ok = fwrite(buffer, 1, length, file) == length;
-    ok = fclose(file) == 0 && ok;
+    ret = file_replace(filename, buffer, length) == 0 ? SUCCESS : OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
     free(buffer);
-    return ok ? SUCCESS : OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
+    OMXC_POST(ret == SUCCESS || ret == OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP);
+    return ret;
 }
 
 static int clap_state_load(struct omx_clap_instance *clap, const char *filename)
@@ -2146,6 +2619,14 @@ static int floats_differ(float a, float b)
 #define PARAM_GESTURE_FEEDBACK  "param_gesture %i %s %s"
 /* the parameter events taken per batch, and the values one batch holds back to send the last of each */
 #define PARAM_EVENTS_BATCH      64
+/* the least move a param_set line shows: half of the last digit it carries (%f) */
+#define PARAM_LINE_STEP         5e-7
+/* a load's values are looked at in the next tick, and again as the plugin runs: one that takes a load in its next block
+ * and has its worker's answer in the two after holds it all once it has run this many. A tick is asked for that long,
+ * LOAD_LOOK_MS at most: past that no block runs, and the look waits for the tick that finds one has */
+#define LOAD_LANDS_RUNS         4u
+#define LOAD_LOOK_MS            2000
+enum { LOAD_LOOK_NONE, LOAD_LOOK_NOW, LOAD_LOOK_AGAIN };
 
 /* what a feedback line names a parameter by: an LV2 control port's symbol, else the CLAP id in decimal */
 static const char *param_name(const effect_t *effect, clap_id id, char *buf, size_t size)
@@ -2168,6 +2649,142 @@ static void param_set_feedback(const effect_t *effect, clap_id id, double value)
     OMXC_PRE(effect != NULL);
     (void)phd_number_print(line, sizeof(line), PARAM_SET_FEEDBACK, effect->instance, param_name(effect, id, name, sizeof(name)), value);
     socket_send_feedback(line);
+}
+
+/** The table's row of a parameter, `at` tried first: a walk in the roster's own order finds each at once.
+ * PRE: effect is not NULL.
+ * POST: the row, or NULL when the parameter is none of the table's. */
+static param_told_t *param_told_of(effect_t *effect, clap_id id, uint32_t at)
+{
+    uint32_t i;
+
+    OMXC_PRE(effect != NULL);
+    if (at < effect->told_n && effect->told[at].id == id)
+        return &effect->told[at];
+    for (i = 0; i < effect->told_n && effect->told[i].id != id; i++)
+        ;
+    OMXC_POST(i == effect->told_n || effect->told[i].id == id);
+    return i < effect->told_n ? &effect->told[i] : NULL;
+}
+
+/** The controllers know this value of a row: a line told it, or one of them set it.
+ * PRE: effect is not NULL.
+ * POST: none: a parameter that is no row has no value here. */
+static void param_told(effect_t *effect, clap_id id, double value)
+{
+    param_told_t *row;
+
+    OMXC_PRE(effect != NULL);
+    row = param_told_of(effect, id, UINT32_MAX);
+    if (row)
+        row->value = value;
+}
+
+/** Make the table of the rows' values, or make it again after the plugin's rows changed: one walk of the plugin's
+ * parameters. A row it had keeps its value; a new row was never told, and neither was any when events were dropped
+ * before the first table. A plugin whose parameters do not read keeps the table it had.
+ * PRE: effect is not NULL and holds a plugin.
+ * POST: the table is made. */
+static void param_told_make(effect_t *effect)
+{
+    struct omx_clap_param_row *rows = NULL;
+    param_told_t *made;
+    int n, i, known;
+
+    OMXC_PRE(effect != NULL && effect->clap != NULL);
+    known = !effect->told_made && omx_clap_host_param_events_dropped(effect->clap) == effect->param_events_dropped;
+    n = omx_clap_host_param_roster(effect->clap, &rows, NULL);
+    made = n > 0 ? calloc((size_t)n, sizeof(*made)) : NULL;
+    if (made || n == 0)
+    {
+        for (i = 0; i < n; i++)
+        {
+            const param_told_t *had = param_told_of(effect, rows[i].id, (uint32_t)i);
+
+            made[i].id = rows[i].id;
+            if (had)
+                made[i].value = had->value;
+            else if (!known || omx_clap_host_param_read(effect->clap, rows[i].id, &made[i].value) != 0)
+                made[i].value = NAN;
+        }
+        free(effect->told);
+        effect->told = made;
+        effect->told_n = (uint32_t)n;
+    }
+    free(rows);
+    effect->told_made = 1;
+    OMXC_POST(effect->told_made);
+}
+
+/** A value the plugin moved by itself, told as it says it.
+ * PRE: effect is not NULL.
+ * POST: none: there may be no controller. */
+static void param_moved(effect_t *effect, clap_id id, double value)
+{
+    OMXC_PRE(effect != NULL);
+    param_set_feedback(effect, id, value);
+    param_told(effect, id, value);
+}
+
+/** Tell the controllers each row whose value is no longer the one they know, as the plugin reads it now.
+ * PRE: effect is not NULL and holds a plugin.
+ * POST: none: there may be no controller. */
+static void param_values_tell(effect_t *effect)
+{
+    double value;
+    uint32_t i;
+
+    OMXC_PRE(effect != NULL && effect->clap != NULL);
+    OMXC_INVARIANT((effect->told != NULL) == (effect->told_n > 0));
+    for (i = 0; i < effect->told_n; i++)
+    {
+        if (omx_clap_host_param_read(effect->clap, effect->told[i].id, &value) != 0 || !isfinite(value) ||
+            fabs(value - effect->told[i].value) < PARAM_LINE_STEP)
+            continue;
+        param_set_feedback(effect, effect->told[i].id, value);
+        effect->told[i].value = value;
+    }
+}
+
+/** A state or a preset is about to be loaded: from here on a value that differs from what the controllers know is told.
+ * PRE: effect is not NULL and holds a plugin.
+ * POST: the table is made and the next tick looks at the values. */
+static void param_values_load(effect_t *effect)
+{
+    OMXC_PRE(effect != NULL && effect->clap != NULL);
+    if (!effect->told_made)
+        param_told_make(effect);
+    effect->load_look = LOAD_LOOK_NOW;
+    effect->load_run = atomic_load_explicit(&effect->clap->stage.h.runs, memory_order_relaxed);
+    effect->load_until = monotonic_ms() + LOAD_LOOK_MS;
+    OMXC_POST(effect->told_made && effect->load_look == LOAD_LOOK_NOW);
+}
+
+/** Control thread, at the idle rate, after the plugin's own events: the values nothing told yet. A load moved them, or
+ * the plugin asked for its values to be read again (params.rescan), which is all it says of a program its user picked in
+ * its own window.
+ * PRE: effect is not NULL and holds a plugin.
+ * POST: a load past its first look waits only for blocks the plugin has not run yet. */
+static void param_values_notify(effect_t *effect)
+{
+    uint32_t rescan, runs;
+    int look;
+
+    OMXC_PRE(effect != NULL && effect->clap != NULL);
+    rescan = omx_clap_host_params_rescanned(effect->clap);
+    runs = atomic_load_explicit(&effect->clap->stage.h.runs, memory_order_relaxed);
+    look = (rescan & (CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_ALL)) != 0;
+    if (rescan & (CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_ALL))
+        param_told_make(effect);
+    if (effect->load_look == LOAD_LOOK_NOW || (effect->load_look == LOAD_LOOK_AGAIN && runs != effect->load_seen))
+    {
+        look = 1;
+        effect->load_seen = runs;
+        effect->load_look = runs - effect->load_run < LOAD_LANDS_RUNS ? LOAD_LOOK_AGAIN : LOAD_LOOK_NONE;
+    }
+    if (look)
+        param_values_tell(effect);
+    OMXC_POST(effect->load_look != LOAD_LOOK_NOW);
 }
 
 static void param_gesture_feedback(const effect_t *effect, clap_id id, int begin)
@@ -2214,19 +2831,25 @@ static void param_gesture_notify(effect_t *effect, clap_id id, int begin)
     param_gesture_feedback(effect, id, begin);
 }
 
-/* control thread, at the idle rate: the values the plugin moved by itself, the last of each parameter per batch, and its
+/** Control thread, at the idle rate: the values the plugin moved by itself, the last of each parameter per batch, and its
  * gestures, in order (a value held back goes out before a gesture on the same parameter). Only a row is reported: a
- * read-only parameter is an output, monitor_output's. When the library dropped events for want of room, every row's
- * value goes out as the plugin reads it now, so the controller misses no final value, and every gesture still open is
- * ended, so the controller is not left holding one whose end was among the dropped (a gesture the plugin still holds
- * reads as let go; the plugin's next begin opens it again). */
+ * read-only parameter is an output, monitor_output's. When the library dropped events for want of room, every value the
+ * controllers do not know goes out as the plugin reads it now, so they miss no final value, and every gesture still
+ * open is ended, so a controller is not left holding one whose end was among the dropped (a gesture the plugin still
+ * holds reads as let go; the plugin's next begin opens it again). An instance's first tick makes the table of what the
+ * controllers know, before it tells anything.
+ * PRE: effect is not NULL and holds a plugin.
+ * POST: the table is made. */
 static void param_events_notify(effect_t *effect)
 {
     struct omx_clap_param_event ev[PARAM_EVENTS_BATCH];
-    struct { clap_id id; double value; } held[PARAM_EVENTS_BATCH];
-    const uint32_t dropped = omx_clap_host_param_events_dropped(effect->clap);
-    uint32_t n, i, j, k;
+    param_told_t held[PARAM_EVENTS_BATCH];
+    uint32_t dropped, n, i, j, k;
 
+    OMXC_PRE(effect != NULL && effect->clap != NULL);
+    dropped = omx_clap_host_param_events_dropped(effect->clap);
+    if (!effect->told_made)
+        param_told_make(effect);
     while ((n = omx_clap_host_param_events_take(effect->clap, ev, PARAM_EVENTS_BATCH)) > 0)
     {
         k = 0;
@@ -2247,27 +2870,22 @@ static void param_events_notify(effect_t *effect)
                 ;
             if (j < k)
             {
-                param_set_feedback(effect, held[j].id, held[j].value);
+                param_moved(effect, held[j].id, held[j].value);
                 held[j] = held[--k];
             }
             param_gesture_notify(effect, ev[i].id, ev[i].kind == OMX_CLAP_PARAM_EVENT_GESTURE_BEGIN);
         }
         for (j = 0; j < k; j++)
-            param_set_feedback(effect, held[j].id, held[j].value);
+            param_moved(effect, held[j].id, held[j].value);
     }
     if (dropped != effect->param_events_dropped)
     {
-        const uint32_t count = omx_clap_host_param_count(effect->clap);
-        struct omx_clap_param_row row;
-        double value;
-
         effect->param_events_dropped = dropped;
-        for (i = 0; i < count; i++)
-            if (omx_clap_host_param_row(effect->clap, i, &row) == 0 && omx_clap_host_param_read(effect->clap, row.id, &value) == 0)
-                param_set_feedback(effect, row.id, value);
+        param_values_tell(effect);
         while (effect->gestures_open_count > 0)
             param_gesture_notify(effect, effect->gestures_open[effect->gestures_open_count - 1], 0);
     }
+    OMXC_POST(effect->told_made);
 }
 
 /* control thread: a monitor that ends. Nothing reads it again, and what the reader kept of it (a held reduction, a lit clip
@@ -2378,28 +2996,32 @@ static int layout_record(effect_t *effect, const char *pin, const char *id)
     return 0;
 }
 
-/* the instance's main ports, in_ports inputs and out_ports outputs named by port_jack_name, registered on `client`
- * into `inputs` and `outputs`: SUCCESS or ERR_JACK_PORT_REGISTER. Before jack_activate: no cycle runs. */
+/** The instance's main ports, in_ports inputs and out_ports outputs named by port_jack_name, registered on `client`
+ * into `inputs` and `outputs`.
+ * PRE: no cycle runs the instance on that client yet.
+ * POST: SUCCESS with every port made, or ERR_JACK_PORT_REGISTER. */
 static int main_ports_register_on(const effect_t *effect, jack_client_t *client, jack_port_t **inputs, jack_port_t **outputs)
 {
     const uint32_t in_ports = effect->in_ports, out_ports = effect->out_ports;
-    char port_name[LAYOUT_PORT_NAME_SIZE];
+    char port_name[LAYOUT_PORT_NAME_SIZE], full[CLIENT_PORT_NAME_SIZE];
     uint32_t c;
 
+    OMXC_PRE(client != NULL);
     for (c = 0; c < in_ports; c++)
     {
         port_jack_name(effect, port_name, true, LAYOUT_PORT_MAIN, c);
-        inputs[c] = jack_port_register(client, port_name, JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0);
+        inputs[c] = jack_port_register(client, client_port_name(effect, port_name, full), JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0);
         if (!inputs[c])
             return ERR_JACK_PORT_REGISTER;
     }
     for (c = 0; c < out_ports; c++)
     {
         port_jack_name(effect, port_name, false, LAYOUT_PORT_MAIN, c);
-        outputs[c] = jack_port_register(client, port_name, JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0);
+        outputs[c] = jack_port_register(client, client_port_name(effect, port_name, full), JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0);
         if (!outputs[c])
             return ERR_JACK_PORT_REGISTER;
     }
+    OMXC_POST((!in_ports || inputs[in_ports - 1]) && (!out_ports || outputs[out_ports - 1]));
     return SUCCESS;
 }
 
@@ -2431,11 +3053,13 @@ static void callbacks_set(effect_t *effect)
  * without the UMP type among them: jack2 has none). */
 static int note_port_register(const effect_t *effect, jack_client_t *client, jack_port_t **port)
 {
+    char full[CLIENT_PORT_NAME_SIZE];
+
     OMXC_PRE(effect->clap->note_inputs > 0 && client != NULL);
     *port = NULL;
     if (g_ump_input == UMP_INPUT_ALSA)
         return 0;
-    *port = jack_port_register(client, note_port_name(effect, true),
+    *port = jack_port_register(client, client_port_name(effect, note_port_name(effect, true), full),
                                g_ump_input == UMP_INPUT_JACK ? UMP_JACK_PORT_TYPE : JACK_DEFAULT_MIDI_TYPE, JackPortIsInput, 0);
     if (!*port && g_ump_input == UMP_INPUT_JACK)
         fprintf(stderr, "effect_%d: the JACK server makes no port of type \"%s\" (--ump-input=jack needs PipeWire's JACK)\n",
@@ -2566,15 +3190,18 @@ static int member_fits(const effect_t *effect, const effect_t *head, char *why)
     return 0;
 }
 
-/* the main outputs of `head`'s client a chain's cycle writes made `n` (never fewer than its own): the ports past its own
+/** The main outputs of `head`'s client a chain's cycle writes made `n` (never fewer than its own): the ports past its own
  * registered (out_<k>, the names a head that wide would have) before the cycles may write them, or, fewer, the cycles
  * kept from them before they are unregistered. A port JACK will not register stops the count there, said on stderr: the
- * library then matches the last member's output to the ports there are. JACK is asked for the latencies again. */
+ * library then matches the last member's output to the ports there are. JACK is asked for the latencies again.
+ * PRE: head is a chain's head, with a client of its own.
+ * POST: after a change every output the cycles write has its port, and none is left past them. */
 static void head_outputs_set(effect_t *head, uint32_t n)
 {
     char port_name[LAYOUT_PORT_NAME_SIZE];
     uint32_t c, was = atomic_load_explicit(&head->chain_outputs, memory_order_relaxed);
 
+    OMXC_PRE(head && head->jack_client);
     if (was < head->out_ports)
         was = head->out_ports;
     if (n < head->out_ports)
@@ -2599,10 +3226,11 @@ static void head_outputs_set(effect_t *head, uint32_t n)
     omx_cycle_gate_open(&head->chain_gate);
     for (c = n; c < was; c++)
     {
-        jack_port_unregister(head->jack_client, head->output_ports[c]);
+        port_leave(head->jack_client, head->output_ports[c]);
         head->output_ports[c] = NULL;
     }
     jack_recompute_total_latencies(head->jack_client);
+    OMXC_POST((n == 0u || head->output_ports[n - 1u]) && (n >= was || !head->output_ports[n]));
 }
 
 /* control thread, after every change of a chain's members: its output is as wide as the head's own output, or its
@@ -2615,22 +3243,33 @@ static void chain_outputs(chain_t *chain)
     head_outputs_set(chain->head, last->out_ports);
 }
 
-/* control thread: a chain as it stands, on stderr, after every change: the read-back of a chain (docs/chain.md); its
- * output ports made as wide as its last member's output first (chain_outputs) */
+/** Control thread: a chain as it stands, on stderr, after every change: the read-back of a chain (docs/chain.md); its
+ * output ports made as wide as its last member's output first (chain_outputs), a chain whose members have ports of their
+ * own having none.
+ * PRE: the chain runs.
+ * POST: one line on stderr; the library's walk and the host's table have the same members. */
 static void chain_say(chain_t *chain)
 {
     struct omx_clap_chain_report report;
     const uint32_t count = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    const effect_t *head = chain->head;
     uint32_t i;
 
-    chain_outputs(chain);
+    OMXC_PRE(chain->walk != NULL && head != NULL);
+    OMXC_INVARIANT(count <= OMX_CLAP_CHAIN_MEMBERS_MAX);
+    if (!chain->member_ports)
+        chain_outputs(chain);
     omx_clap_chain_report_init(&report);
     omx_clap_chain_report(chain->walk, &report);
     fprintf(stderr, "chain %d:", chain->id);
     for (i = 0; i < count; i++)
         fprintf(stderr, " effect_%d", atomic_load_explicit(&chain->members[i], memory_order_relaxed)->instance);
-    fprintf(stderr, " in effect_%d's client, latency %u frames, walk %u\n", chain->head->instance, report.latency,
+    if (chain->member_ports)
+        fprintf(stderr, " with ports of their own in client %s, walk %u\n", head->client_name, report.revision);
+    else
+        fprintf(stderr, " in effect_%d's client, latency %u frames, walk %u\n", head->instance, report.latency,
             report.revision);
+    OMXC_POST(report.members == count);
 }
 
 /* the library's latency_changed, on the control thread: the head's ports answer with the members' new sum */
@@ -2642,10 +3281,12 @@ static void chain_latency_changed(void *ctx, uint32_t frames)
     jack_recompute_total_latencies(chain->head->jack_client);
 }
 
-/* `effect` into the chain's members at `position` and on the head's thread, then into the walk there, a stage of the
- * host's own (chain_stage): when this returns the head's next cycle runs it. The member's role reads the head's slot,
- * which each of the head's cycles names (cycle_thread_name), so a thread the head gets meanwhile is this member's too.
- * 0, or the library's refusal, the members as they were. */
+/** `effect` into the chain's members at `position` and on the head's thread, then into the walk there, a stage of the
+ * host's own (chain_stage; rack_stage for a member with ports of its own): when this returns the head's next cycle runs
+ * it. The member's role reads the head's slot, which each of the head's cycles names (cycle_thread_name), so a thread the
+ * head gets meanwhile is this member's too.
+ * PRE: the instance is in no chain; one with ports of its own has them registered.
+ * POST: 0 with the instance the chain's member at position, or the library's refusal, the members as they were. */
 static int chain_insert(chain_t *chain, effect_t *effect, uint32_t position)
 {
     struct omx_clap_chain_member member;
@@ -2659,12 +3300,21 @@ static int chain_insert(chain_t *chain, effect_t *effect, uint32_t position)
     // passes it) sounds the same at place=chain and at place=own (#310)
     const int layer = effect != head && chain_source(effect);
 
+    OMXC_PRE(effect->chain == NULL && effect->rack_member == chain->member_ports);
     omx_clap_chain_member_init(&member);
     member.process = layer && effect->in_ports ? chain_stage_source : chain_stage;
     member.ctx = effect;
     member.in_channels = layer || effect->in_ports == 0u ? 0u : effect->in_ports;
     member.out_channels = effect->out_ports;
     member.latency = effect->latency_published;
+    if (effect->rack_member)
+    {
+        // the sound goes from port to port: the walk gives this member its turn and carries nothing
+        member.process = rack_stage;
+        member.in_channels = member.out_channels = 1;
+        member.latency = 0;
+        effect->rack_arrival = chain->arrivals++;
+    }
     if (position > count)
         return OMX_CLAP_CHAIN_ERR_ARG;
     if (count == OMX_CLAP_CHAIN_MEMBERS_MAX)
@@ -2681,16 +3331,22 @@ static int chain_insert(chain_t *chain, effect_t *effect, uint32_t position)
     atomic_store_explicit(&chain->count, count + 1, memory_order_relaxed);
     pthread_mutex_unlock(&g_chain_members);
     effect->chain = chain;
-    if (effect != head)
+    if (effect != head && !effect->rack_member)
         aux_ports_on_head(effect, head->jack_client);
     ret = omx_clap_chain_add(chain->walk, &member, position, &effect->chain_member);
     if (ret == OMX_CLAP_CHAIN_OK)
+    {
+        OMXC_POST(effect->chain == chain && atomic_load_explicit(&chain->members[position], memory_order_relaxed) == effect);
         return 0;
+    }
     effect->chain = NULL;
     if (effect != head)
     {
-        aux_ports_off_head(effect, head->jack_client);
-        aux_ports_forget(effect);
+        if (!effect->rack_member)
+        {
+            aux_ports_off_head(effect, head->jack_client);
+            aux_ports_forget(effect);
+        }
         omx_clap_host_name_slot(effect->clap, &effect->thread_named);
     }
     pthread_mutex_lock(&g_chain_members);
@@ -2723,15 +3379,66 @@ static int chain_order(chain_t *chain, effect_t *const *order, uint32_t n)
     return 0;
 }
 
-/* `effect` out of the walk, the chain closing around it (when the library's call returns no cycle runs it), and out of
- * the chain's members. Its client is still the head's: the caller gives it one or frees it. */
+/** A member's own ports made on its chain's client (chain_ports): main, auxiliary and note, "<member>:<port>".
+ * PRE: the client is open, no cycle runs the instance, its auxiliary ports are counted (aux_register).
+ * POST: SUCCESS, or ERR_JACK_PORT_REGISTER with those made still there, for rack_ports_off. */
+static int rack_ports_on(effect_t *effect)
+{
+    char full[CLIENT_PORT_NAME_SIZE];
+    int error;
+
+    OMXC_PRE(effect->rack_member && !effect->chain && effect->jack_client);
+    if ((error = main_ports_register(effect)) != SUCCESS || (error = aux_ports_register(effect, true)) != SUCCESS
+        || (error = aux_ports_register(effect, false)) != SUCCESS)
+        return error;
+    if (effect->clap->note_inputs && note_port_register(effect, effect->jack_client, &effect->midi_port) != 0)
+        return ERR_JACK_PORT_REGISTER;
+    if (effect->clap->note_outputs
+        && !(effect->midi_out_port = jack_port_register(effect->jack_client, client_port_name(effect, note_port_name(effect, false), full),
+                                                        JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0)))
+        return ERR_JACK_PORT_REGISTER;
+    OMXC_POST(!effect->clap->note_outputs || effect->midi_out_port);
+    return SUCCESS;
+}
+
+/** A member's own ports given up by its chain's client, as many as there are.
+ * PRE: no cycle runs the instance, and it is no member any more (or not yet): JACK's latency callback reads a member's.
+ * POST: the instance has no port. */
+static void rack_ports_off(effect_t *effect)
+{
+    uint32_t c;
+
+    OMXC_PRE(effect->rack_member && !effect->chain && effect->jack_client);
+    for (c = 0; c < OMX_HOSTED_STAGE_PORT_CHANNELS; c++)
+    {
+        if (effect->input_ports[c])
+            port_leave(effect->jack_client, effect->input_ports[c]);
+        if (effect->output_ports[c])
+            port_leave(effect->jack_client, effect->output_ports[c]);
+        effect->input_ports[c] = effect->output_ports[c] = NULL;
+    }
+    aux_ports_off_head(effect, effect->jack_client);
+    aux_ports_forget(effect);
+    if (effect->midi_port)
+        port_leave(effect->jack_client, effect->midi_port);
+    if (effect->midi_out_port)
+        port_leave(effect->jack_client, effect->midi_out_port);
+    effect->midi_port = effect->midi_out_port = NULL;
+    OMXC_POST(!effect->input_ports[0] && !effect->output_ports[0] && !effect->midi_port && !effect->midi_out_port);
+}
+
+/** `effect` out of the walk, the chain closing around it (when the library's call returns no cycle runs it), and out of
+ * the chain's members. Its client is still the head's: the caller gives it one or frees it.
+ * PRE: effect is a member of chain.
+ * POST: it is in no chain and has no port on the head's client. */
 static void chain_extract(chain_t *chain, effect_t *effect)
 {
     const uint32_t count = atomic_load_explicit(&chain->count, memory_order_relaxed);
     uint32_t i, k;
 
+    OMXC_PRE(effect->chain == chain);
     omx_clap_chain_remove(chain->walk, effect->chain_member);
-    if (effect != chain->head)
+    if (effect != chain->head && !effect->rack_member)
     {
         aux_ports_off_head(effect, chain->head->jack_client);
         aux_ports_forget(effect);
@@ -2748,6 +3455,9 @@ static void chain_extract(chain_t *chain, effect_t *effect)
     atomic_store_explicit(&chain->members[k], NULL, memory_order_relaxed);
     pthread_mutex_unlock(&g_chain_members);
     effect->chain = NULL;
+    if (effect->rack_member)
+        rack_ports_off(effect);
+    OMXC_POST(!effect->chain && k == count - 1);
 }
 
 /* an instance whose own client is deactivated (its cycles stopped, member_stop), or that has none (a member moving
@@ -3008,19 +3718,29 @@ static chain_t *chain_slot_free(void)
     return NULL;
 }
 
-/* the library's chain for `head`, to run in the slot `chain`: made before anything changes, since it is the one step of
- * forming a chain that can fail. SUCCESS, or ERR_MEMORY_ALLOCATION said on stderr. */
+/** The library's chain for `head`, to run in the slot `chain`: made before anything changes, since it is the one step of
+ * forming a chain that can fail. One channel for a chain whose members have ports of their own (rack_stage), and no sum
+ * of latencies: each member's ports answer for it.
+ * PRE: chain->member_ports says which of the two it is.
+ * POST: SUCCESS with the library's chain in walk, or ERR_MEMORY_ALLOCATION said on stderr. */
 static int chain_walk_make(chain_t *chain, int id, const effect_t *head, struct omx_clap_chain **walk)
 {
     struct omx_clap_chain_config config;
 
+    OMXC_PRE(head != NULL && walk != NULL);
     omx_clap_chain_config_init(&config);
-    config.channels = walk_width(head);
-    config.latency_changed = chain_latency_changed;
+    config.channels = chain->member_ports ? 1 : walk_width(head);
+    config.latency_changed = chain->member_ports ? NULL : chain_latency_changed;
     config.ctx = chain;
     if (omx_clap_chain_create(&config, walk) == OMX_CLAP_CHAIN_OK)
+    {
+        OMXC_POST(*walk != NULL);
         return SUCCESS;
-    fprintf(stderr, "chain %d: the library's chain cannot be made for effect_%d\n", id, head->instance);
+    }
+    if (chain->member_ports)
+        fprintf(stderr, "chain %d: the library's chain cannot be made\n", id);
+    else
+        fprintf(stderr, "chain %d: the library's chain cannot be made for effect_%d\n", id, head->instance);
     return ERR_MEMORY_ALLOCATION;
 }
 
@@ -3061,15 +3781,264 @@ static void chain_end(chain_t *chain)
     publish_latency(head);
 }
 
-/* a member that is not the head out of its chain and freed: `remove` of it */
+/** The client of a chain with a port for each member, opened under the chain's own name for its first member. The name is
+ * taken as it is or not at all: whoever links the members' ports knows them by it.
+ * PRE: the chain has no member.
+ * POST: SUCCESS with the client active, or the error with none. */
+static int rack_open(chain_t *chain)
+{
+    effect_t *carrier = chain->head;
+    const uint32_t count = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    jack_status_t status;
+    jack_client_t *client;
+
+    OMXC_PRE(chain->member_ports && !carrier->jack_client && !count);
+    client = open_as(carrier->client_name, JackNoStartServer | JackUseExactName, &status, NULL, 0);
+    if (!client)
+    {
+        fprintf(stderr, "chain %d: no client \"%s\" (jack status 0x%x)\n", chain->id, carrier->client_name, (unsigned)status);
+        return ERR_JACK_CLIENT_CREATION;
+    }
+    effect_client_set(carrier, client);
+    atomic_store_explicit(&carrier->thread_named, (pthread_t)0, memory_order_relaxed);
+    jack_set_thread_init_callback(client, jack_thread_init, carrier);
+    jack_set_process_callback(client, rack_process, carrier);
+    jack_set_buffer_size_callback(client, buffer_size, carrier);
+    jack_set_sample_rate_callback(client, sample_rate, carrier);
+    jack_set_latency_callback(client, rack_latency, carrier);
+    jack_set_port_connect_callback(client, rack_port_connect, carrier);
+    jack_set_xrun_callback(client, xrun_cb, client);
+    if (jack_activate(client) != 0)
+    {
+        fprintf(stderr, "chain %d: client \"%s\" cannot be activated\n", chain->id, carrier->client_name);
+        jack_client_close(client);
+        effect_client_set(carrier, NULL);
+        return ERR_JACK_CLIENT_ACTIVATION;
+    }
+    client_started(carrier);
+    OMXC_POST(carrier->jack_client != NULL);
+    return SUCCESS;
+}
+
+/** The client of a chain with a port for each member closed once no member is left; the declaration stays.
+ * PRE: the chain is one with a port for each member.
+ * POST: the client is closed when the chain has no member, as it was otherwise. */
+static void rack_close_empty(chain_t *chain)
+{
+    effect_t *carrier = chain->head;
+
+    OMXC_PRE(chain->member_ports);
+    if (atomic_load_explicit(&chain->count, memory_order_relaxed) || !carrier->jack_client)
+        return;
+    client_stopping(carrier);
+    jack_client_close(carrier->jack_client);
+    effect_client_set(carrier, NULL);
+    atomic_store(&chain->moved, 0);
+    atomic_store(&chain->latency_asked, 0);
+    chain->moved_ms = 0;
+    fprintf(stderr, "chain %d: no member left, client %s closed\n", chain->id, carrier->client_name);
+    OMXC_POST(!carrier->jack_client && !carrier->own_active);
+}
+
+/** The name of a member's ports before their ':': the one the add gives, as a client of its own would take it, else
+ * effect_<n>, with _<n> after it when another member has it already.
+ * PRE: effect is joining chain, which has a port for each member.
+ * POST: 0 with client_name the name, no other member's; -1 when both are taken. */
+static int rack_member_name(const chain_t *chain, effect_t *effect, const char *client_name)
+{
+    const uint32_t count = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    const size_t limit = (size_t)jack_client_name_size() - 1;
+    char base[REQUESTED_CLIENT_NAME_BUF_SIZE] = "", suffix[16];
+    uint32_t i;
+    int tried;
+
+    OMXC_PRE(chain->member_ports && effect->rack_member);
+    if (client_name)
+        sanitize_client_name(base, sizeof(base), client_name, limit);
+    if (!base[0])
+        snprintf(base, sizeof(base), "effect_%d", effect->instance);
+    for (tried = 0; tried < 2; tried++)
+    {
+        snprintf(suffix, sizeof(suffix), "_%d", effect->instance);
+        if (tried && strlen(base) + strlen(suffix) > limit)
+            base[limit - strlen(suffix)] = '\0';
+        snprintf(effect->client_name, sizeof(effect->client_name), "%s%s", base, tried ? suffix : "");
+        for (i = 0; i < count; i++)
+            if (!strcmp(atomic_load_explicit(&chain->members[i], memory_order_relaxed)->client_name, effect->client_name))
+                break;
+        if (i == count)
+        {
+            OMXC_POST(effect->client_name[0]);
+            return 0;
+        }
+    }
+    fprintf(stderr, "chain %d: effect_%d: a member is named %s already\n", chain->id, effect->instance, effect->client_name);
+    return -1;
+}
+
+/** The links between the members of a chain with a port for each member, as JACK has them now: feeds[i] has the bit k when
+ * an output of by_arrival[i], main, auxiliary or note, is linked to a port of by_arrival[k].
+ * PRE: by_arrival holds the chain's n members, its client is open.
+ * POST: feeds holds n words, with no bit of a member there is not. */
+static void rack_links(const chain_t *chain, effect_t *const *by_arrival, uint32_t n, uint64_t *feeds)
+{
+    const effect_t *carrier = chain->head;
+    uint32_t i, c, k;
+
+    OMXC_PRE(chain->member_ports && carrier->jack_client && n <= RACK_ORDER_MAX);
+    for (i = 0; i < n; i++)
+    {
+        const effect_t *from = by_arrival[i];
+        const uint32_t ports = from->out_ports + from->aux_out_count + (from->midi_out_port ? 1 : 0);
+
+        feeds[i] = 0;
+        for (c = 0; c < ports; c++)
+        {
+            const jack_port_t *port = c < from->out_ports ? from->output_ports[c]
+                                    : c < from->out_ports + from->aux_out_count ? from->aux_out_ports[c - from->out_ports]
+                                    : from->midi_out_port;
+            const char **peers = jack_port_get_all_connections(carrier->jack_client, port);
+            uint32_t p;
+
+            for (p = 0; peers && peers[p]; p++)
+            {
+                const effect_t *member = rack_member_of(chain, peers[p]);
+
+                for (k = 0; member && k < n; k++)
+                    if (by_arrival[k] == member)
+                        feeds[i] |= (uint64_t)1 << k;
+            }
+            jack_free(peers);
+        }
+        OMXC_POST(n == RACK_ORDER_MAX || !(feeds[i] >> n));
+    }
+}
+
+/** The milliseconds until a chain with a port for each member has work for its tick: until the links rest, and at most
+ * RACK_SETTLE_MOST_CYCLES after the first of them was seen here, however many more come.
+ * PRE: the caller is the control thread, the chain one with a port for each member.
+ * POST: -1 when nothing moved, 0 when the tick is due. */
+static int rack_due_ms(chain_t *chain)
+{
+    int due = -1;
+
+    OMXC_PRE(chain->member_ports);
+    if (atomic_load(&chain->moved))
+    {
+        const uint64_t now = now_ms();
+
+        if (!chain->moved_ms)
+            chain->moved_ms = now;
+        due = 0;
+        if (chain->head->jack_client)
+        {
+            const uint64_t end = chain->moved_ms + cycles_ms(chain->head->jack_client, RACK_SETTLE_MOST_CYCLES);
+
+            due = rack_settle_ms(chain);
+            if (now + (uint64_t)due > end)
+                due = now < end ? (int)(end - now) : 0;
+        }
+    }
+    OMXC_POST(due >= -1);
+    return due;
+}
+
+/** The control thread's tick of a chain with a port for each member, for what moved since the last one: the members put in
+ * the order their links ask for (rack_order), published as one walk and only when it is another, and JACK asked for the
+ * latencies again. The links JACK tells of one by one are read once here, when the last is taken or the wait has been
+ * its longest; until then what moved stays noted, and the loop wakes for it (rack_due_ms).
+ * PRE: the chain is one with a port for each member.
+ * POST: the walk's order is that of the links read, unless the library refused it, said on stderr; or what moved is
+ * still noted. */
+static void rack_tick(chain_t *chain)
+{
+    const int due = rack_due_ms(chain) == 0;
+    const uint32_t moved = due ? atomic_exchange(&chain->moved, 0) : 0, n = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    effect_t *by_arrival[OMX_CLAP_CHAIN_MEMBERS_MAX], *order[OMX_CLAP_CHAIN_MEMBERS_MAX];
+    uint64_t feeds[OMX_CLAP_CHAIN_MEMBERS_MAX];
+    uint32_t place[OMX_CLAP_CHAIN_MEMBERS_MAX], i, k;
+    int another = 0, ret = 0;
+
+    OMXC_PRE(chain->member_ports);
+    if (due)
+        chain->moved_ms = 0;
+    if (!moved || !n)
+        return;
+    for (i = 0; i < n; i++)
+    {
+        effect_t *member = atomic_load_explicit(&chain->members[i], memory_order_relaxed);
+
+        for (k = i; k > 0 && by_arrival[k - 1]->rack_arrival > member->rack_arrival; k--)
+            by_arrival[k] = by_arrival[k - 1];
+        by_arrival[k] = member;
+    }
+    rack_links(chain, by_arrival, n, feeds);
+    rack_order(feeds, n, place);
+    for (i = 0; i < n; i++)
+    {
+        order[i] = by_arrival[place[i]];
+        another |= order[i] != atomic_load_explicit(&chain->members[i], memory_order_relaxed);
+    }
+    if (another)
+    {
+        if ((ret = chain_order(chain, order, n)) != 0)
+            fprintf(stderr, "chain %d: the order of its links is refused (%d)\n", chain->id, ret);
+        chain_say(chain);
+    }
+    atomic_store(&chain->latency_asked, 1u << JackCaptureLatency | 1u << JackPlaybackLatency);
+    jack_recompute_total_latencies(chain->head->jack_client);
+    for (i = 0; i < n; i++)
+        OMXC_POST(ret != 0 || atomic_load_explicit(&chain->members[i], memory_order_relaxed) == order[i]);
+}
+
+/** The chains with a port for each member at the host's end: each declaration forgotten once its members are gone.
+ * PRE: no more command comes.
+ * POST: no such chain without a member is left. */
+static void racks_forget(void)
+{
+    uint32_t i;
+
+    for (i = 0; i < CHAINS_MAX; i++)
+    {
+        chain_t *chain = &g_chains[i];
+        effect_t *carrier = chain->head;
+
+        if (!chain->member_ports || atomic_load_explicit(&chain->count, memory_order_relaxed))
+            continue;
+        OMXC_INVARIANT(!carrier->jack_client);
+        omx_clap_chain_destroy(chain->walk);
+        free(carrier);
+        memset(chain, 0, sizeof(*chain));
+        chain->id = -1;
+    }
+    for (i = 0; i < CHAINS_MAX; i++)
+    {
+        const uint32_t count = atomic_load_explicit(&g_chains[i].count, memory_order_relaxed);
+
+        OMXC_POST(!g_chains[i].member_ports || count);
+    }
+}
+
+/** A member that is not the head out of its chain and freed: `remove` of it. The last one out of a chain with a port for
+ * each member takes the chain's client with it.
+ * PRE: effect is in a chain and is not its head.
+ * POST: the slot is empty. */
 static void chain_drop(effect_t *effect)
 {
     chain_t *chain = effect->chain;
+    const effect_t *head = chain ? chain->head : NULL;
 
+    OMXC_PRE(head && head != effect);
     chain_extract(chain, effect);
     effect_client_set(effect, NULL);
     instance_free(effect);
     chain_say(chain);
+    if (chain->member_ports)
+    {
+        rack_moved(chain, RACK_LINKS | RACK_LATENCY);
+        rack_close_empty(chain);
+    }
+    OMXC_POST(!effect->clap && !effect->chain);
 }
 
 /* a chain line whose head is not `chain`'s (effects_chain, its checks done), everything that can fail before the first
@@ -3340,14 +4309,6 @@ static int xrun_cb(void *arg)
     return 0;
 }
 
-static uint64_t now_ms(void)
-{
-    struct timespec t;
-
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
-}
-
 /* the global client opened and made the carrier, active, with no port and no process callback, so that its frame clock
  * runs: SUCCESS, or the error with no global client */
 static int global_open(void)
@@ -3397,12 +4358,16 @@ static void client_started(effect_t *effect)
     }
 }
 
-/* an instance's own client is about to stop or close: when it carries, the role goes first to another instance's own
- * client that is active, else to the global client, opened and active before this one stops */
+/** An instance's own client, or that of a chain with a port for each member, is about to stop or close: when it carries,
+ * the role goes first to another such client that is active, else to the global client, opened and active before this one
+ * stops.
+ * PRE: the client is still open.
+ * POST: the client carries nothing. */
 static void client_stopping(effect_t *effect)
 {
     int k;
 
+    OMXC_PRE(effect != NULL);
     if (!effect->own_active)
         return;
     effect->own_active = 0;
@@ -3414,10 +4379,17 @@ static void client_stopping(effect_t *effect)
             atomic_store_explicit(&g_carrier, g_effects[k].jack_client, memory_order_release);
             return;
         }
+    for (k = 0; k < CHAINS_MAX; k++)
+        if (g_chains[k].member_ports && g_chains[k].head->own_active)
+        {
+            atomic_store_explicit(&g_carrier, g_chains[k].head->jack_client, memory_order_release);
+            return;
+        }
     if (g_jack_global_client)
         atomic_store_explicit(&g_carrier, g_jack_global_client, memory_order_release);
     else if (global_open() != SUCCESS)
         atomic_store_explicit(&g_carrier, NULL, memory_order_release);
+    OMXC_POST(atomic_load_explicit(&g_carrier, memory_order_acquire) != effect->jack_client);
 }
 
 /* the milliseconds until a host with no instance opens its global client, 0 once GLOBAL_AFTER_MS have passed since it
@@ -3529,9 +4501,13 @@ int effects_init(void)
     return SUCCESS;
 }
 
+/** The host's end, once no more command comes: every instance, every chain and the host's own client gone.
+ * PRE: none
+ * POST: SUCCESS, with no client left to carry the count and the clock. */
 int effects_finish(void)
 {
     effects_remove(REMOVE_ALL);
+    racks_forget();
     if (g_note_trace)
         fclose(g_note_trace);
     g_note_trace = NULL;
@@ -3541,6 +4517,7 @@ int effects_finish(void)
     if (g_jack_global_client)
         jack_client_close(g_jack_global_client);
     g_jack_global_client = NULL;
+    OMXC_POST(!atomic_load_explicit(&g_carrier, memory_order_acquire));
     return SUCCESS;
 }
 
@@ -3594,7 +4571,7 @@ int effects_add(const char *uri, int instance, const char *client_name)
     const char *id, *lv2_uri;
     effect_t *effect;
     chain_t *chain = NULL;
-    int error, expect, k;
+    int error, expect, k, rack;
 
     g_add_reason[0] = '\0';
     lv2_uri = lv2_uri_of(uri);
@@ -3624,8 +4601,21 @@ int effects_add(const char *uri, int instance, const char *client_name)
     effect = &g_effects[instance];
     memset(effect, 0, sizeof(effect_t));
     effect->instance = instance;
+    // a chain whose members have ports of their own opens its client for the first of them
+    rack = effect->rack_member = chain && chain->member_ports;
+    if (rack && !chain->head->jack_client && (error = rack_open(chain)) != SUCCESS)
+        return error;
 
-    if (chain)
+    if (rack)
+    {
+        effect_client_set(effect, chain->head->jack_client);
+        if (rack_member_name(chain, effect, client_name) != 0)
+        {
+            error = ERR_INVALID_OPERATION;
+            goto error;
+        }
+    }
+    else if (chain)
     {
         // a member added into a chain runs in the head's client from the start: no client of its own is opened, and
         // the name is the one it opens under if it ever leaves (client_back)
@@ -3686,7 +4676,7 @@ int effects_add(const char *uri, int instance, const char *client_name)
     effect->instrument = effect->clap->desc && effect->clap->desc->features
                          && clap_plugin_features_has(effect->clap->desc->features, CLAP_PLUGIN_FEATURE_INSTRUMENT);
     // the widths a chain's walk takes (member_fits): any change of width between members is matched, never refused
-    if (chain && !member_fits(effect, chain->head, chain_why))
+    if (chain && !rack && !member_fits(effect, chain->head, chain_why))
     {
         fprintf(stderr, "chain %d: effect_%d (%u in, %u out) %s\n", chain->id, instance, effect->in_ports, effect->out_ports,
                 chain_why);
@@ -3702,7 +4692,8 @@ int effects_add(const char *uri, int instance, const char *client_name)
         goto error;
     }
 
-    // a member has no note port: its note verbs reach it through the ring, as they do a member that joined by a line
+    // a member has no note port, or gets its own with its other ports (rack_ports_on): its note verbs reach it through
+    // the ring, as they do a member that joined by a line
     if (effect->clap->note_inputs)
     {
         if (!chain && note_port_register(effect, effect->jack_client, &effect->midi_port) != 0)
@@ -3724,9 +4715,9 @@ int effects_add(const char *uri, int instance, const char *client_name)
         }
         // --ump-input=alsa: the notes come from a sequencer port of the instance's own, where JACK MIDI would register
         // its midi_in: an instance added into a chain has none and hears the head's packets, as it would its midi_in
-        // (#300). The ring is bound before the port exists, so the reader never finds a port without one; the cycle's
+        // (#300), but one with ports of its own hears what is sent to it alone. The ring is bound before the port exists, so the reader never finds a port without one; the cycle's
         // packets are kept for the layers should the instance head a chain
-        if (g_ump_input == UMP_INPUT_ALSA && !chain)
+        if (g_ump_input == UMP_INPUT_ALSA && (!chain || rack))
         {
             void *buf = malloc(UMP_RING_BYTES);
 
@@ -3785,6 +4776,12 @@ int effects_add(const char *uri, int instance, const char *client_name)
     omx_clap_host_set_transport(effect->clap, &effect->transport_src);
     omx_clap_host_arm(effect->clap);
 
+    if (rack && (error = rack_ports_on(effect)) != SUCCESS)
+    {
+        fprintf(stderr, "chain %d: effect_%d: JACK makes not all of its ports on client %s\n", chain->id, instance,
+                chain->head->client_name);
+        goto error;
+    }
     if (chain)
     {
         // into the walk at its end: the head's thread runs it from the next walk the library publishes
@@ -3797,6 +4794,8 @@ int effects_add(const char *uri, int instance, const char *client_name)
             goto error;
         }
         chain_say(chain);
+        if (rack)
+            rack_moved(chain, RACK_LATENCY);
     }
     else if (jack_activate(effect->jack_client) != 0)
     {
@@ -3825,9 +4824,13 @@ int effects_add(const char *uri, int instance, const char *client_name)
 
 error:
     // the head's client is not this instance's to close
+    if (rack)
+        rack_ports_off(effect);
     if (chain)
         effect_client_set(effect, NULL);
     instance_free(effect);
+    if (rack)
+        rack_close_empty(chain);
     return error;
 }
 
@@ -3839,6 +4842,58 @@ int effects_chain_expect(int instance, int chain)
     if (!INSTANCE_IS_VALID(instance))
         return ERR_INSTANCE_INVALID;
     g_chain_expects[instance] = chain + 1;
+    return SUCCESS;
+}
+
+/** chain_ports: the chain `id` given a port for each member on one client of its own, for the adds chain_expect names.
+ * PRE: client_name is not NULL.
+ * POST: SUCCESS with the declaration standing until the host ends; the same one again changes nothing, and another name
+ * is taken while the chain has no member. ERR_INVALID_OPERATION, said on stderr, for a name JACK would not take as it is,
+ * for a chain that has members under another name and for a chain a chain line made; ERR_MEMORY_ALLOCATION. */
+int effects_chain_ports(int id, const char *client_name)
+{
+    chain_t *chain = NULL;
+    effect_t *carrier;
+    const char *why = NULL;
+    int k, error;
+
+    OMXC_PRE(client_name != NULL);
+    for (k = 0; k < CHAINS_MAX && !chain; k++)
+        if (g_chains[k].id == id)
+            chain = &g_chains[k];
+    if (id < 0 || !client_name[0] || strchr(client_name, ':') || strlen(client_name) >= (size_t)jack_client_name_size()
+        || strlen(client_name) >= REQUESTED_CLIENT_NAME_BUF_SIZE)
+        why = "is no name for its client";
+    else if (chain && !chain->member_ports)
+        why = "asks for ports of a chain that runs in its head's client";
+    else if (chain && strcmp(chain->head->client_name, client_name) && atomic_load_explicit(&chain->count, memory_order_relaxed))
+        why = "is another name than its members' client has";
+    else if (!chain && !(chain = chain_slot_free()))
+        why = "finds no room for one more chain";
+    if (why)
+    {
+        fprintf(stderr, "chain %d: chain_ports \"%s\" %s\n", id, client_name, why);
+        return ERR_INVALID_OPERATION;
+    }
+    if (!chain->member_ports)
+    {
+        if (!(carrier = calloc(1, sizeof(*carrier))))
+            return ERR_MEMORY_ALLOCATION;
+        carrier->instance = -1;
+        chain->member_ports = 1;
+        if ((error = chain_walk_make(chain, id, carrier, &chain->walk)) != SUCCESS)
+        {
+            chain->member_ports = 0;
+            free(carrier);
+            return error;
+        }
+        chain->head = carrier;
+        chain->id = id;
+        atomic_store_explicit(&carrier->chain_run, chain, memory_order_relaxed);
+    }
+    carrier = chain->head;
+    snprintf(carrier->client_name, sizeof(carrier->client_name), "%s", client_name);
+    OMXC_POST(chain->id == id && chain->member_ports && carrier && chain->walk);
     return SUCCESS;
 }
 
@@ -3924,7 +4979,7 @@ int effects_remove(int effect_id)
     return SUCCESS;
 }
 
-/* chain <chain> <instance> ...: the instances, in this order, one chain run in the first one's client (docs/chain.md).
+/** chain <chain> <instance> ...: the instances, in this order, one chain run in the first one's client (docs/chain.md).
  * A refusal changes nothing: every check, every client of its own that a member leaving the walk goes back to and a
  * new chain's library chain come before the first change, and a member named anew whose own client JACK will not stop
  * is refused with the ones stopped before it started again, with the links they had. A chain already running with the
@@ -3932,7 +4987,9 @@ int effects_remove(int effect_id)
  * walk (a move; a refusal of the library keeps the order it had and the line answers ERR_INVALID_OPERATION), the
  * members named anew join at their places, and the members left out run in the clients made for them; one JACK will
  * not activate stays in the walk, at its end, and the line answers the error. A line with another head is
- * chain_rehead's: all of it or none. */
+ * chain_rehead's: all of it or none.
+ * PRE: instances holds n words.
+ * POST: SUCCESS with the chain's members the n the line names, or the error as above. */
 int effects_chain(int id, const int *instances, int n)
 {
     char why[CHAIN_WHY_MAX];
@@ -3945,6 +5002,7 @@ int effects_chain(int id, const int *instances, int n)
     uint32_t count, j, n_leaving = 0, n_joining = 0, n_kept = 0;
     int i, k, error, ret;
 
+    OMXC_PRE(n < 1 || instances != NULL);
     if (id < 0 || n < 1 || n > (int)OMX_CLAP_CHAIN_MEMBERS_MAX)
         return ERR_INVALID_OPERATION;
     for (i = 0; i < n; i++)
@@ -3956,6 +5014,11 @@ int effects_chain(int id, const int *instances, int n)
     for (k = 0; k < CHAINS_MAX && !chain; k++)
         if (g_chains[k].id == id)
             chain = &g_chains[k];
+    if (chain && chain->member_ports)
+    {
+        fprintf(stderr, "chain %d: its members have ports of their own: their links order them, no chain line\n", id);
+        return ERR_INVALID_OPERATION;
+    }
     head = &g_effects[instances[0]];
     for (i = 0; i < n; i++)
     {
@@ -4072,6 +5135,8 @@ int effects_chain(int id, const int *instances, int n)
             error = ERR_JACK_CLIENT_ACTIVATION;
         }
     chain_say(chain);
+    count = atomic_load_explicit(&chain->count, memory_order_relaxed);
+    OMXC_POST(error != SUCCESS || count == (uint32_t)n);
     return error;
 }
 
@@ -4110,11 +5175,30 @@ static int param_of(const effect_t *effect, const char *control_symbol, clap_id 
     return 0;
 }
 
+/** A controller sets a row: the plugin has the value, and the controllers know it.
+ * PRE: effect is not NULL and holds a plugin.
+ * POST: what clap_param_set answers. */
+static int param_set_by_controller(effect_t *effect, clap_id id, double value)
+{
+    int ret;
+
+    OMXC_PRE(effect != NULL && effect->clap != NULL);
+    ret = clap_param_set(effect->clap, id, value);
+    if (ret == SUCCESS)
+        param_told(effect, id, value);
+    OMXC_POST(ret == SUCCESS || ret == ERR_HOST_INVALID_PARAM_SYMBOL || ret == ERR_INVALID_OPERATION);
+    return ret;
+}
+
+/** Sets a control of the plugin, by its symbol or its number, or the host's bypass.
+ * PRE: control_symbol is not NULL.
+ * POST: none: the answer is the plugin's. */
 int effects_set_parameter(int effect_id, const char *control_symbol, float value)
 {
     const lv2_param_t *lv2;
     clap_id id;
 
+    OMXC_PRE(control_symbol != NULL);
     if (!instance_exist(effect_id))
         return ERR_INSTANCE_NON_EXISTS;
     if (strcmp(control_symbol, BYPASS_PORT_SYMBOL) == 0)
@@ -4129,7 +5213,7 @@ int effects_set_parameter(int effect_id, const char *control_symbol, float value
         omx_clap_host_bypass(g_effects[effect_id].clap, (value > 0.5f) != (lv2->hold > 0.5));
         return SUCCESS;
     }
-    return clap_param_set(g_effects[effect_id].clap, id, value);
+    return param_set_by_controller(&g_effects[effect_id], id, value);
 }
 
 int effects_get_parameter(int effect_id, const char *control_symbol, float *value)
@@ -4217,7 +5301,7 @@ int effects_patch_set(int effect_id, const char *uri, const char *value)
         v = phd_number_read(value, &end);
         if (end == value || *end != '\0' || errno == ERANGE || v != v)
             return ERR_INVALID_OPERATION;
-        return clap_param_set(g_effects[effect_id].clap, id, v);
+        return param_set_by_controller(&g_effects[effect_id], id, v);
     }
     // a path or a string goes through the plugin's own patch port. A write while the previous one still waits for its
     // block is held for that block, up to PATCH_BUSY_WAIT_MS, as a client sends its writes one after another
@@ -4495,14 +5579,6 @@ static int scanner_path(char *out, size_t size)
     return (size_t)snprintf(out, size, "%s/omx-clap-scan", self) < size && access(out, X_OK) == 0 ? 0 : -1;
 }
 
-static int64_t monotonic_ms(void)
-{
-    struct timespec t;
-
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
 /* what presets_scanned found: a listing, no scanner to run (the caller may list in process), or a scanner that ran and
  * failed (it crashed, exited non-zero, outlived PRESET_SCAN_DEADLINE_MS, wrote more than PRESET_SCAN_MAX_BYTES or no JSON):
  * the listing is refused, never made in process, where the plugin's discovery would run beside the live instance */
@@ -4748,6 +5824,7 @@ int effects_preset_load(int effect_id, const char *location)
     if (snprintf(key, sizeof(key), "%s", location) >= (int)sizeof(key))
         return ERR_HOST_INVALID_PRESET_URI;
     preset_key_decode(key);
+    param_values_load(&g_effects[effect_id]);
     // a key of preset_get: an LV2 preset's URI, else plugin:<key>, file:<path> or file:<path>#<key> (a path that exists
     // whole is a file)
     if (g_effects[effect_id].lv2_entry)
@@ -4860,7 +5937,7 @@ static int preset_save_lv2(const effect_t *effect, const char *path, const char 
     snprintf(file, sizeof(file), "%s.ttl", strrchr(path, '/') + 1);
     if (mkdir(bundle, 0777) != 0 && errno != EEXIST)
         return preset_refuse(reply, size, PRESET_CODE_INVALID);
-    omx_clap_host_settle(effect->clap, QUEUE_SETTLE_US);
+    save_settle(effect->clap, (int)(effect - g_effects), monotonic_ms() + SAVE_SETTLE_MS);
     if (omx_clap_lv2_preset_save(effect->clap->plugin, bundle, file, name) != 0)
     {
         rmdir(bundle);      // only a bundle left empty goes
@@ -4873,15 +5950,17 @@ static int preset_save_lv2(const effect_t *effect, const char *path, const char 
     return SUCCESS;
 }
 
-/* preset_save: a CLAP instance into an org.openmixer.preset/2 file at `path` named `name`. An existing preset file at the
- * path keeps its id, createdAt and every member this host does not write; anything else at the path is refused. */
+/** preset_save: a CLAP instance into an org.openmixer.preset/2 file at `path` named `name`. An existing preset file at the
+ * path keeps its id, createdAt and every member this host does not write; anything else at the path is refused.
+ * PRE: `reply` has room for `size` bytes, at least one.
+ * POST: `reply` is a text; the file is the preset on SUCCESS, else what it was. */
 int effects_preset_save(int effect_id, const char *path, const char *name, char *reply, size_t size)
 {
     effect_t *effect;
     struct pj doc, plugin, params, state, row, v;
     struct omx_clap_param_row *rows = NULL;
     const char *pid, *version;
-    char fingerprint[96], now[32], tmp[PATH_MAX + 8], symbol[16];
+    char fingerprint[96], now[32], symbol[16];
     uint8_t *body = NULL;
     size_t body_len = 0;
     char *text = NULL;
@@ -4889,7 +5968,6 @@ int effects_preset_save(int effect_id, const char *path, const char *name, char 
     time_t t = time(NULL);
     struct tm tm;
     int count, i, ret;
-    FILE *f;
 
     OMXC_PRE(reply != NULL && size > 0u);
     if (!instance_exist(effect_id))
@@ -5003,16 +6081,7 @@ int effects_preset_save(int effect_id, const char *path, const char *name, char 
     }
     if (!(text = pj_write(&doc, 1)))
         goto out;
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    if (!(f = fopen(tmp, "w")))
-    {
-        ret = -3;
-        goto out;
-    }
-    ret = fputs(text, f) < 0;
-    ret = (fclose(f) != 0 || ret || rename(tmp, path) != 0) ? -3 : 0;
-    if (ret)
-        unlink(tmp);
+    ret = file_replace(path, text, strlen(text)) == 0 ? 0 : -3;
 out:
     free(rows);
     free(body);
@@ -5029,16 +6098,59 @@ out:
     return ret == 0 ? SUCCESS : ERR_HOST_INVALID_PRESET_URI;
 }
 
-/* preset_load of a file: an org.openmixer.preset/1 or /2 file for the instance's plugin, its state body loaded first
- * and then each parameter at its exact value */
+/** The parameter a row of a preset file names, as param_set names one: a CLAP id in decimal, the symbol of the plugin's
+ * parameter contract (what a factory preset writes) or an LV2 symbol.
+ * PRE: effect, row and id not NULL; the instance is open.
+ * POST: 0 with `*id` a parameter of the plugin, or -1: no symbol, no number, or no parameter of this plugin. */
+static int preset_row_param(const effect_t *effect, const struct pj *row, clap_id *id)
+{
+    const struct pj *value;
+    const lv2_param_t *lv2;
+    const char *symbol;
+    struct omx_clap_param_row held;
+    int ret;
+
+    OMXC_PRE(effect != NULL && row != NULL && id != NULL && effect->clap != NULL);
+    symbol = pj_get_str(row, "symbol");
+    value = pj_get(row, "value");
+    ret = symbol && value && value->type == PJ_NUMBER && param_of(effect, symbol, id, &lv2) == 0 &&
+          omx_clap_host_param_row_of(effect->clap, *id, &held) == 0 ? 0 : -1;
+    OMXC_POST(ret == 0 || ret == -1);
+    return ret;
+}
+
+/** The rows of a preset file this plugin has no parameter for, counted, `*first` the symbol of the first of them.
+ * PRE: effect, params and first not NULL; params is an array.
+ * POST: the count, at most the rows of the file. */
+static uint32_t preset_rows_unknown(const effect_t *effect, const struct pj *params, const char **first)
+{
+    uint32_t unknown = 0;
+    clap_id id;
+
+    OMXC_PRE(effect != NULL && params != NULL && first != NULL && params->type == PJ_ARRAY);
+    *first = NULL;
+    for (uint32_t i = 0; i < params->n; i++)
+        if (preset_row_param(effect, &params->kids[i], &id) != 0 && unknown++ == 0)
+            *first = pj_get_str(&params->kids[i], "symbol");
+    OMXC_POST(unknown <= params->n);
+    return unknown;
+}
+
+/** preset_load of a file: an org.openmixer.preset/1 or /2 file for the instance's plugin, its state body loaded first
+ * and then each parameter at its exact value. A row the plugin has no parameter for is told on stderr; a file that has
+ * nothing else is refused, for it would change nothing.
+ * PRE: effect, path and reply not NULL, size > 0; the instance is open.
+ * POST: SUCCESS with "resp 0" in `reply`, or the error with its refusal there. */
 static int preset_file_load(effect_t *effect, const char *path, char *reply, size_t size)
 {
     struct pj doc, *plugin, *params, *state;
     const char *format, *carries, *pid, *version;
     char fingerprint[96];
+    const char *stranger = NULL;
     int v2, ret, applied;
-    uint32_t i;
+    uint32_t i, strangers = 0;
 
+    OMXC_PRE(effect != NULL && path != NULL && reply != NULL && size > 0 && effect->clap != NULL);
     memset(&doc, 0, sizeof(doc));
     if (pj_read_file(path, &doc) != 0 || doc.type != PJ_OBJECT || !(format = pj_get_str(&doc, "format")))
     {
@@ -5066,8 +6178,14 @@ static int preset_file_load(effect_t *effect, const char *path, char *reply, siz
         ret = preset_refuse(reply, size, PRESET_CODE_PLUGIN_CHANGED);
     else if (state && !effect->clap->state)
         ret = preset_refuse(reply, size, PRESET_CODE_NEEDS_STATE);
+    else if (params && (strangers = preset_rows_unknown(effect, params, &stranger)) > 0 && strangers == params->n && !state)
+        ret = preset_refuse(reply, size, PRESET_CODE_INVALID);
     else
         ret = SUCCESS;
+    if (strangers > 0)
+        fprintf(stderr, "preset %s: %u of %zu parameters are not this plugin's, the first is %s\n", path, strangers, params->n, stranger ? stranger : "without a symbol");
+    if (ret == SUCCESS)
+        param_values_load(effect);
     if (ret == SUCCESS && state)
     {
         const char *bytes = pj_get_str(state, "bytes");
@@ -5082,28 +6200,15 @@ static int preset_file_load(effect_t *effect, const char *path, char *reply, siz
     }
     for (i = 0; ret == SUCCESS && params && i < params->n; i++)
     {
-        const struct pj *row = &params->kids[i];
-        const struct pj *value = pj_get(row, "value");
-        const char *symbol = pj_get_str(row, "symbol");
-        const lv2_param_t *lv2 = effect->lv2_entry && symbol ? lv2_param_by_symbol(effect, symbol) : NULL;
-        char *end;
-        unsigned long id;
+        clap_id id;
 
-        if (!symbol || !value || value->type != PJ_NUMBER)
-            continue;
-        if (lv2)
-            id = lv2->id;
-        else
-        {
-            id = strtoul(symbol, &end, 10);
-            if (*end || end == symbol)
-                continue;
-        }
-        clap_param_set(effect->clap, (clap_id)id, value->num);
+        if (preset_row_param(effect, &params->kids[i], &id) == 0)
+            clap_param_set(effect->clap, id, pj_get(&params->kids[i], "value")->num);
     }
     pj_free(&doc);
     if (ret == SUCCESS)
         snprintf(reply, size, "resp 0");
+    OMXC_POST((ret == SUCCESS) == (strcmp(reply, "resp 0") == 0));
     return ret;
 }
 
@@ -5276,15 +6381,22 @@ int effects_preset_show(int effect_id, const char *location, char **reply)
     return ERR_HOST_INVALID_PRESET_URI;
 }
 
+/** Writes each live instance's state into `dir`, made when it is not there, as the plugin has it once what the host set
+ * last has reached it (save_settle, SAVE_SETTLE_MS for all of them together).
+ * PRE: `dir` is not NULL.
+ * POST: SUCCESS with one file for each instance that has a state, or OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP; no state folder
+ *       is set in the adapter. */
 int effects_state_save(const char *dir)
 {
     char filename[PATH_MAX];
     int i, ret, error = SUCCESS;
+    int64_t until;
 
-    assert(dir != NULL);
+    OMXC_PRE(dir != NULL);
     if (access(dir, F_OK) != 0 && mkdir(dir, 0755) != 0)
         return OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP;
 
+    until = monotonic_ms() + SAVE_SETTLE_MS;
     // an LV2 plugin's file under the folder is stored relative to it: the folder moved whole keeps its files
     omx_clap_lv2_state_folder_set(dir);
     LIVE_EACH_INSTANCE(i)
@@ -5292,6 +6404,7 @@ int effects_state_save(const char *dir)
         if ((unsigned)i >= OMX_HOSTED_STAGE_MAX_PLUGIN_INSTANCES)
             break;     // the tool instances keep no state
         state_filename(filename, sizeof(filename), dir, i);
+        save_settle(g_effects[i].clap, i, until);
         ret = clap_state_save(g_effects[i].clap, filename);
         if (ret == ERR_INVALID_OPERATION)
             unlink(filename);
@@ -5299,15 +6412,19 @@ int effects_state_save(const char *dir)
             error = ret;
     }
     omx_clap_lv2_state_folder_set(NULL);
+    OMXC_POST(error == SUCCESS || error == OMX_REPLY_HOST_STATE_SAVE_FAILED_RESP);
     return error;
 }
 
+/** Every instance that has a file in the folder loads it; what that moved is told in the next tick.
+ * PRE: dir is not NULL.
+ * POST: SUCCESS, or the code of the last instance that refused its file: every other one loaded its own. */
 int effects_state_load(const char *dir)
 {
     char filename[PATH_MAX];
     int i, ret, error = SUCCESS;
 
-    assert(dir != NULL);
+    OMXC_PRE(dir != NULL);
     // an LV2 plugin's relative path resolves against the folder it is loaded from, now and at a later restore
     omx_clap_lv2_state_folder_set(dir);
     LIVE_EACH_INSTANCE(i)
@@ -5317,6 +6434,7 @@ int effects_state_load(const char *dir)
         state_filename(filename, sizeof(filename), dir, i);
         if (access(filename, F_OK) != 0)
             continue;
+        param_values_load(&g_effects[i]);
         ret = clap_state_load(g_effects[i].clap, filename);
         if (ret != SUCCESS)
         {
@@ -5326,6 +6444,7 @@ int effects_state_load(const char *dir)
         }
     }
     omx_clap_lv2_state_folder_set(NULL);
+    OMXC_POST(error == SUCCESS || error == ERR_INVALID_OPERATION || error == ERR_HOST_CANT_LOAD_STATE);
     return error;
 }
 
@@ -5356,22 +6475,35 @@ static int aux_port_named(const effect_t *effect, const char *name)
     return 0;
 }
 
-/* the name a port has in the graph now: a chain member's auxiliary port is named as it is alone (effect_<n>:aux_in_1_1,
+/** The name a port has in the graph now: a chain member's auxiliary port is named as it is alone (effect_<n>:aux_in_1_1,
  * or effect_<n>:<symbol> for an LV2 plugin's), which is what a controller knows and a replay repeats, and it is on the
- * head's client (aux_ports_on_head); any other name as it is */
+ * head's client (aux_ports_on_head); so is any port of a member with ports of its own, unless the graph has a port of
+ * the name as it stands; any other name as it is.
+ * PRE: name is not NULL.
+ * POST: name, or the port's name in buf. */
 static const char *port_now(const char *name, char *buf, size_t size)
 {
     int i;
 
+    OMXC_PRE(name != NULL);
     LIVE_EACH_INSTANCE(i)
     {
         const effect_t *effect = &g_effects[i];
         const size_t len = strlen(effect->client_name);
 
+        if (effect->rack_member)
+        {
+            if (strncmp(name, effect->client_name, len) || name[len] != ':' || jack_port_by_name(effect->jack_client, name))
+                continue;
+            snprintf(buf, size, "%s:%s", effect->chain->head->client_name, name);
+            OMXC_POST(buf[0]);
+            return buf;
+        }
         if (len && client_borrowed(effect) && !strncmp(name, effect->client_name, len) && name[len] == ':'
             && aux_port_named(effect, name + len + 1))
         {
             snprintf(buf, size, "%s:%s_%s", effect->chain->head->client_name, effect->client_name, name + len + 1);
+            OMXC_POST(buf[0]);
             return buf;
         }
     }
@@ -5476,6 +6608,34 @@ static void transport_change(int rolling, double bpm, double bpb)
 
     g_intent = host_transport_change(&g_intent, now, rate, rolling, bpm, bpb);
     host_transport_publish(&g_transport, &g_intent);
+}
+
+/** the clock of the host's transport without a verb asking for it: false while no client of this host is open.
+ * PRE: now and rate are places for the two.
+ * POST: true: now is the graph's frame and rate its rate, above 0. */
+static bool transport_clock(uint32_t *now, double *rate)
+{
+    jack_client_t *c = atomic_load_explicit(&g_carrier, memory_order_acquire);
+
+    OMXC_PRE(now != NULL && rate != NULL);
+    if (!c)
+        return false;
+    *now = jack_frame_time(c);
+    *rate = (double)jack_get_sample_rate(c);
+    OMXC_POST(*rate > 0.0);
+    return true;
+}
+
+/** the idle tick's part: a transport that plays for hours keeps its position (host_transport_carry).
+ * PRE: none.
+ * POST: none: a move is published at once. */
+static void transport_idle(void)
+{
+    uint32_t now;
+    double rate;
+
+    if (g_intent.rolling && transport_clock(&now, &rate) && host_transport_carry(&g_intent, now, rate))
+        host_transport_publish(&g_transport, &g_intent);
 }
 
 static int bpm_valid(double bpm)
@@ -5629,8 +6789,12 @@ static void abi_clobber_notify(effect_t *effect)
     socket_send_feedback(line);
 }
 
+/** control thread, the socket loop's idle call: the wake taken, then every instance's tick (effects.h).
+ * PRE: none.
+ * POST: g_idle_ticks is one more. */
 void effects_idle(void)
 {
+    const uint32_t ticks = g_idle_ticks;
     int i;
 
     // the wake that ran this tick is taken first: work made from here on wakes the loop again (docs/control-loop.md)
@@ -5639,6 +6803,10 @@ void effects_idle(void)
     carrier_idle();
     // a member's block size its head's callback left to this thread is recorded before the member's tick reads it
     chain_members_reconcile();
+    // the links of the chains whose members have ports of their own, as they are now
+    for (i = 0; i < CHAINS_MAX; i++)
+        if (g_chains[i].member_ports)
+            rack_tick(&g_chains[i]);
     // the live instances, the tool ids among them: a slot walk of all 10000 cost 2.5 % of the worker's CPU idle
     LIVE_EACH_INSTANCE(i)
     {
@@ -5658,28 +6826,45 @@ void effects_idle(void)
         if (omx_clap_host_latency(effect->clap) != effect->latency_published)
             publish_latency(effect);
         param_events_notify(effect);
+        param_values_notify(effect);
         outputs_notify(effect);
         abi_clobber_notify(effect);
         pool_late_seen(effect);
     }
     xruns_feedback();
     window_idle();
+    transport_idle();
+    OMXC_POST(g_idle_ticks == ticks + 1u);
 }
 
-/* the deadline of one instance: its plugin's earliest timer; now for a relayout a busy gate left to retry, or writes
- * the cycles have not taken (omx_clap_host_settle); one host read period while one of its outputs is monitored */
+/** The deadline of one instance: its plugin's earliest timer; now for a relayout a busy gate left to retry, or writes
+ * the cycles have not taken (omx_clap_host_settle), or the values a load just moved; one host read period while one of
+ * its outputs is monitored, or while a load may still be landing (LOAD_LOOK_MS).
+ * PRE: effect is not NULL.
+ * POST: the milliseconds, -1 for no deadline. */
 static int instance_due_ms(const effect_t *effect)
 {
-    const struct omx_clap_instance *clap = effect->clap;
-    int due = omx_clap_host_next_due_ms(clap);
+    const struct omx_clap_instance *clap;
+    int due;
 
+    OMXC_PRE(effect != NULL);
+    clap = effect->clap;
+    due = omx_clap_host_next_due_ms(clap);
     if (!clap)
         return -1;
     if (effect->relayout_pending || (clap->active && omx_clap_queue_pending(&clap->stage.queue) > 0))
         due = due_min(due, METER_READ_INTERVAL_MS);
+    if (effect->load_look == LOAD_LOOK_NOW)
+        return 0;
+    if (effect->load_look == LOAD_LOOK_AGAIN && monotonic_ms() < effect->load_until)
+        due = due_min(due, METER_READ_INTERVAL_MS);
     for (uint32_t k = 0; k < effect->outputs_count; k++)
         if (effect->outputs[k].monitored)
-            return due_min(due, METER_READ_INTERVAL_MS);
+        {
+            due = due_min(due, METER_READ_INTERVAL_MS);
+            break;
+        }
+    OMXC_POST(due >= -1);
     return due;
 }
 
@@ -5687,6 +6872,8 @@ int effects_next_due_ms(void)
 {
     const jack_client_t *c = atomic_load_explicit(&g_carrier, memory_order_acquire);
     uint64_t now = now_ms();
+    uint32_t frame;
+    double rate;
     int64_t xrun;
     int due = -1, i;
 
@@ -5703,6 +6890,14 @@ int effects_next_due_ms(void)
         due = due_min(due, instance_due_ms(&g_effects[i]));
     if (window_open())
         due = due_min(due, METER_READ_INTERVAL_MS);
+    // the links of a chain whose members have ports of their own, read once the last is taken
+    for (i = 0; i < CHAINS_MAX; i++)
+        if (g_chains[i].member_ports)
+            due = due_min(due, rack_due_ms(&g_chains[i]));
+    // the anchor of a transport that plays, moved on every few hours
+    if (g_intent.rolling && transport_clock(&frame, &rate))
+        due = due_min(due, host_transport_carry_wait_ms(&g_intent, frame, rate));
+    OMXC_POST(due >= -1);
     return due;
 }
 

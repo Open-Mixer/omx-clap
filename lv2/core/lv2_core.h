@@ -152,7 +152,7 @@ _Static_assert(OMX_HOSTED_STAGE_AUX_INPUTS == OMX_HOSTED_STAGE_AUX_OUTPUTS, "a s
 #define LV2_PROP_NOT_ON_GUI             (1u << 4)
 #define LV2_PROP_TRIGGER                (1u << 5)
 #define LV2_PROP_LOGARITHMIC            (1u << 6)
-#define LV2_PROP_SAMPLE_RATE            (1u << 7)   // lv2:sampleRate: the bounds and the default are fractions of the rate
+#define LV2_PROP_SAMPLE_RATE            (1u << 7)   // lv2:sampleRate: the bounds, and a default between them, are fractions of the rate
 
 /* the rate an instance's lv2:sampleRate ports are scaled at before its first activate tells it the real one, when the
  * host has not said its rate (lv2_core_rate_set): a CLAP plugin's parameters are read before activate, and the console
@@ -202,15 +202,19 @@ struct lv2_order_meta
     int32_t prio, gprio;            // lv2:displayPriority of the parameter and of its group, 0 when absent
 };
 
+/** One control port as the plugin's description declares it.
+ * @invariant `start-in-range`: min <= max, and min <= def <= max but for an lv2:sampleRate port, whose default may be a
+ * value in Hz beside bounds that are fractions of the rate. */
 struct lv2_control
 {
     uint32_t port;
     enum lv2_control_kind kind;
     char *symbol;
     char *name;
-    float min, max, def;            // def: lv2:default, else lv2:minimum, else 0; the hold value for the bypass. As the
-                                    // TTL declares them: with LV2_PROP_SAMPLE_RATE, fractions of the rate, which an
-                                    // instance scales (lv2_instance_control_range); a port value is never a fraction
+    float min, max, def;            // def: lv2:default, else 0 for an input and lv2:minimum for an output; the hold value
+                                    // for the bypass. With LV2_PROP_SAMPLE_RATE, fractions of the rate, which an
+                                    // instance scales (lv2_instance_control_range); a default outside min..max is a port
+                                    // value, which is never a fraction
     uint32_t props;                 // LV2_PROP_*
     char *unit;                     // units:unit, the local name of one of LV2's units ("hz", "db"); NULL: none, or another
     uint32_t range_steps;           // pprops:rangeSteps, 0: none
@@ -298,7 +302,7 @@ struct lv2_plugin
     uint32_t cv_in[LV2_CORE_AUX_PORTS], cv_out[LV2_CORE_AUX_PORTS];          // the plugin's port index of each
     char *cv_in_name[LV2_CORE_AUX_PORTS], *cv_out_name[LV2_CORE_AUX_PORTS];  // lv2:name, else lv2:symbol
     int32_t latency_port;           // -1: none
-    float latency_def;              // where its buffer starts: lv2:default, else lv2:minimum, else 0, as every control's
+    float latency_def;              // where its buffer starts: lv2:default, else lv2:minimum, else 0, as every output's
     int32_t midi_in_port;           // the one MIDI input port (an atom:Sequence or an ev:EventPort supporting
                                     // midi:MidiEvent, or an llext:MidiPort), -1: none
     int midi_time;                  // the MIDI input also supports time:Position: the transport is forged into it
@@ -824,6 +828,17 @@ uint32_t lv2_instance_text_get(const struct lv2_instance *in, uint32_t j, char *
 
 /* Block until the worker has serviced every pending request (a test pins the schedule with it). */
 void lv2_instance_worker_quiesce(struct lv2_instance *in);
+
+/** [main] Wait until the plugin has what the host wrote: every number and text of a property taken by a block, the work
+ * that block handed to the worker done, and its answer back with the plugin. A file is the plugin's only then (Sfizz names
+ * it once it has loaded it), so a state or preset saved before would name the file of before. Nothing to wait for on an
+ * instance that is not active; one that nothing was written to is waited for no longer than the block that runs. A step
+ * that needs a block waits for four of the longest and 50 ms, so an instance no block comes to (bypassed, stopped) never
+ * holds the caller for the whole time.
+ * PRE: none (NULL is a no-op).
+ * POST: 0 when the plugin has it all, or when it was asked four times over (a plugin that hands its worker something in
+ * every block); -1 when something was still on its way after `timeout_us`, or no block took it. */
+int lv2_instance_settle(struct lv2_instance *in, uint32_t timeout_us);
 
 /* Whether the instance runs a worker thread now. */
 int lv2_instance_has_worker(const struct lv2_instance *in);

@@ -269,8 +269,8 @@ struct omx_clap_shadow
 {
     clap_id id;  ///< the CLAP parameter id
     double delivered;  ///< the value the host delivered
-    uint32_t cycle;             ///< the stage's `runs` when the write was enqueued; consumed once runs > cycle
-    int valid;  ///< nonzero once a write has been delivered
+    uint32_t cycle;             ///< the write is in the plugin once the stage's `runs` is past this
+    int valid;  ///< 0 none written, 1 the last write may still wait for its cycle, 2 the plugin has taken it
 };
 
 /** Names the threads, beyond the one named directly, that hold the audio role: nonzero for `self` when it is one. Runs on
@@ -801,8 +801,8 @@ OMX_CLAP_EXPORT void omx_clap_host_name_slot(struct omx_clap_instance *in, const
 OMX_CLAP_EXPORT void omx_clap_host_arm(struct omx_clap_instance *in);
 
 /** Unpublish: ask the RT to stop and wait, off the RT, polling every `poll_us` for at most `timeout_us`, for it to say
- * STOPPED. 0 when it did, -1 on the timeout (no cycle answered in time, though one still may; the caller must not
- * deactivate). A stage that never ran stops at once. */
+ * STOPPED. 0 when it did; -1 on the timeout, the ask taken back: the plugin is published and processing as before, the
+ * cycles that come later run it, and the caller must not deactivate. A stage that never ran stops at once. */
 OMX_CLAP_EXPORT int omx_clap_host_unpublish(struct omx_clap_instance *in, unsigned poll_us, unsigned timeout_us);
 
 /** Control thread, once no cycle can run anymore: stop_processing when the stage was still running, the audio role
@@ -851,8 +851,8 @@ OMX_CLAP_EXPORT void omx_clap_host_take_role(struct omx_clap_instance *in, struc
 OMX_CLAP_EXPORT void omx_clap_host_release_role(struct omx_clap_instance *in, const struct omx_clap_role *role, uint32_t state);
 
 /** The host's own bypass: one crossfade to the dry lane on the next cycle, then the plugin idles. Off after on re-engages:
- * the control thread takes the audio role, resets a plugin that idled, and the stage fades back in. Off when already off
- * only records it: the stage is not held and the output does not move. */
+ * the control thread takes the audio role, gives the plugin what still waits for it, resets a plugin that idled, and the
+ * stage fades back in. Off when already off only records it: the stage is not held and the output does not move. */
 OMX_CLAP_EXPORT void omx_clap_host_bypass(struct omx_clap_instance *in, int on);
 /** Nonzero while the host's bypass is commanded on. */
 OMX_CLAP_EXPORT int omx_clap_host_bypassed(const struct omx_clap_instance *in);
@@ -871,19 +871,22 @@ OMX_CLAP_EXPORT int omx_clap_host_param_row(struct omx_clap_instance *in, uint32
  * an index below count() does not answer get_info (never the rows read so far) or the rows cannot be allocated. */
 OMX_CLAP_EXPORT int omx_clap_host_param_roster(struct omx_clap_instance *in, struct omx_clap_param_row **rows, const char **why);
 
-/** A row write: one enqueue into the ring plus the shadow record. -1: the ring is full, the id is not a row or the
- * instance is not active. The value is the plugin's, unclamped. */
+/** A row write: one enqueue into the ring plus the shadow record. A plugin no cycle runs (its bypass, its fault) has the
+ * value at the return, through params.flush. A full ring is waited for, up to 50 ms, while the cycles take what is in it;
+ * with no cycle running it is delivered through params.flush. -1: the ring stays full, the id is not a row or the instance
+ * is not active. The value is the plugin's, unclamped. */
 OMX_CLAP_EXPORT int omx_clap_host_param_write(struct omx_clap_instance *in, clap_id id, double value);
 
 /** params.flush: the same drain run on the control thread while the instance is not processing (before publish, during a
- * rate change). -1 while it is. */
+ * rate change). -1 while it is, or for a plugin with no params.flush. */
 OMX_CLAP_EXPORT int omx_clap_host_param_flush(struct omx_clap_instance *in);
 
 /** The same for a client nothing drives: take the audio role from a running cycle (or an armed stage) and deliver what
  * is queued through params.flush. */
 OMX_CLAP_EXPORT void omx_clap_host_param_deliver(struct omx_clap_instance *in);
 
-/** Wait up to `timeout_us` for the queued writes to be consumed by a cycle; when none came, deliver them. */
+/** Wait up to `timeout_us` for the queued writes to be consumed by a cycle and for the block that took them to end; when
+ * none came, or none runs the plugin (its bypass, its fault), deliver them. */
 OMX_CLAP_EXPORT void omx_clap_host_settle(struct omx_clap_instance *in, unsigned timeout_us);
 
 /** Read-back: params.get_value against the shadow. 1 when the delivered value was consumed and the plugin applied exactly
@@ -902,7 +905,8 @@ OMX_CLAP_EXPORT int omx_clap_host_param_readable(struct omx_clap_instance *in, c
 /** The row of the parameter `id`: 0, or -1 for an id that is not a row. */
 OMX_CLAP_EXPORT int omx_clap_host_param_row_of(struct omx_clap_instance *in, clap_id id, struct omx_clap_param_row *row);
 
-/** What a param_get answers: the value delivered while the RT has not yet consumed it, the plugin's own once it has. */
+/** What a param_get answers: the last value written until the block that takes it has run, the plugin's own from then on,
+ * whatever changed it since. */
 OMX_CLAP_EXPORT int omx_clap_host_param_value(struct omx_clap_instance *in, clap_id id, double *value);
 
 /** state.save into `buf` (at most `cap` bytes): 0 with `*len`; -1 when the plugin has no state extension, wrote past `cap`
@@ -921,7 +925,8 @@ OMX_CLAP_EXPORT int omx_clap_host_property_info(struct omx_clap_instance *in, ui
  * id; a value that does not fit writes nothing and answers its length. Main thread. */
 OMX_CLAP_EXPORT int32_t omx_clap_host_property_get(struct omx_clap_instance *in, clap_id id, char *value, uint32_t capacity);
 /** Set property `id` to `value` (UTF-8, NUL-terminated, an absolute path for a path property): queued on the instance's
- * ring and delivered as one OMX_CLAP_EVENT_PROPERTY_SET in the next cycle, or through params.flush while no cycle runs.
+ * ring and delivered as one OMX_CLAP_EVENT_PROPERTY_SET in the next cycle, or through params.flush while no cycle runs the
+ * plugin (its bypass and its fault included).
  * 0, or -1 with `why` naming the refusal (no such writable property, too large, a full ring). Control thread. */
 OMX_CLAP_EXPORT int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const char *value, char why[OMX_CLAP_WHY_MAX]);
 /** What a load answers when the plugin took the preset or the state and had not run once since, so had not applied it,
@@ -1224,7 +1229,8 @@ OMX_CLAP_EXPORT const char *omx_clap_param_scale_name(uint32_t scale);
  * (-0 written 0): the length written, or -1 for a value that is not finite or does not fit in `size`. */
 OMX_CLAP_EXPORT int omx_clap_param_number(double value, char *out, size_t size);
 
-/** The control thread's tick: run on_main_thread if the plugin asked, drain the log, republish a changed latency, take
+/** The control thread's tick: give a plugin whose bypass has just faded what its last blocks did not take, run
+ * on_main_thread if the plugin asked, drain the log, republish a changed latency, take
  * the plugin's parameter, note-port and audio-port rescans and ask its voice info again when it said it changed. A ports
  * rescan (clap.audio-ports rescan, or clap.surround's or clap.ambisonic's changed) is reported through
  * omx_clap_host_ports_rescanned and asks for no restart. Returns nonzero when the plugin asked for a restart (the
@@ -1401,20 +1407,25 @@ static inline int omx_clap_sleep_reads(const struct omx_clap_instance *in)
 /** The audio role, ahead of a block whose input is `silent` and whose transport record is `rec`: the transport kept for
  * the next block's comparison, and 1 when the plugin sleeps through this one (its clock moved on, its auxiliary outputs
  * silent, the block's silence written into the bypass dry delay, the lane left as it is), 0 when it runs, woken when
- * it slept. */
+ * it slept. A sleeping plugin's block writes the stage and the delay inside the stage's cycle bracket, as every other
+ * block does, so a control thread that takes the audio role or changes the delay waits it out.
+ * PRE: `in` and `rec` are not NULL and no block of the stage is under way (in_cycle is 0).
+ * POST: in_cycle is 0 again; a 1 leaves the plugin asleep, a 0 awake. */
 static inline int omx_clap_host_sleep_skip(struct omx_clap_instance *in, const struct omx_clap_transport *rec, int silent, uint32_t n)
 {
     struct omx_clap_sleep *z = &in->sleep;
     const int moved = z->have_last && omx_clap_transport_changed(&z->last, rec, n, in->rate);
 
+    CLAP_HOST_PRE(in != NULL && rec != NULL, "sleep skip: the instance and its transport");
     z->last = *rec;
     z->have_last = 1;
     if (z->asleep)
     {
+        atomic_store(&in->stage.in_cycle, 1);
         if (silent && !moved && !atomic_exchange_explicit(&z->wake, 0u, memory_order_relaxed) && in->stage.n_notes == 0 &&
             in->stage.n_sysex == 0 &&
             !omx_clap_queue_pending(&in->stage.queue) &&
-            atomic_load_explicit(&in->stage.state, memory_order_acquire) == OMX_CLAP_PROCESSING &&
+            atomic_load(&in->stage.state) == OMX_CLAP_PROCESSING &&
             atomic_load_explicit(&in->stage.h.bypass, memory_order_relaxed) == 0u &&
             atomic_load_explicit(&in->stage.h.rendered_wet, memory_order_relaxed))
         {
@@ -1424,12 +1435,15 @@ static inline int omx_clap_host_sleep_skip(struct omx_clap_instance *in, const s
             // the block slept through is silent input: the bypass dry delay holds it like any other block, so a bypass
             // commanded within the latency of the waking reads silence for it, never the input from before the sleep
             omx_clap_bypass_feed(&in->stage, NULL, 0u, in->stage.h.n_out, n);
+            atomic_store(&in->stage.in_cycle, 0);
             return 1;
         }
+        atomic_store(&in->stage.in_cycle, 0);
         z->asleep = 0;
         z->quiet_frames = 0;
         z->quiet_out_frames = 0;
     }
+    CLAP_HOST_POST(!z->asleep, "sleep skip: a block that runs finds the plugin awake");
     return 0;
 }
 

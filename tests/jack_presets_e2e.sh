@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
+# what a load moved is told on the feedback port, each value once, and nothing that it left alone.
+#
 # preset_list (its discovery run by omx-clap-scan, out of the host's process), preset_get, preset_load and preset_show over the host's socket (docs/presets.md), in a PipeWire of its own: the script
 # re-runs itself in a private user, net, pid and mount namespace, starts pipewire on a private runtime dir and the host
 # with tests/fake_synth.clap, whose preset-discovery factory lists two presets of a PLUGIN location for synth-poly (one
@@ -99,13 +101,13 @@ cat >"$runtime/user/my-fixture.lv2/Mine.ttl" <<'TTL'
     state:state [ <urn:openmixer:test:host-fixture#offset_db> "-6.0"^^xsd:float ] .
 TTL
 
-LV2_PATH=$runtime/world:$runtime/user-link "$host" -n -p "$port" >"$runtime/host.log" 2>&1 &
+LV2_PATH=$runtime/world:$runtime/user-link "$host" -n -p "$port" -f $((port + 3)) >"$runtime/host.log" 2>&1 &
 pid=$!
 for _ in $(seq 100); do grep -q 'ready!' "$runtime/host.log" && break; sleep 0.1; done
 grep -q 'ready!' "$runtime/host.log" || { echo "omx-clap-host did not come up" >&2; cat "$runtime/host.log" >&2; exit 2; }
 
 python3 -I - "$port" "$fixtures/fake_synth.clap" "$runtime" "$fixtures/fake_mover.clap" "$fixtures/fake_ext.clap" "$pid" <<'PY'
-import base64, json, os, socket, sys
+import base64, json, os, socket, sys, time
 port, synth, runtime, mover, ext, host_pid = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
 s = socket.create_connection(('127.0.0.1', port), timeout=20)
 def ask(line):
@@ -118,6 +120,28 @@ def ask(line):
         buf += chunk
     return buf.rstrip(b'\0').decode()
 failed = 0
+class Told:
+    """the values the host tells its controllers on its feedback port"""
+    def __init__(self, port):
+        self.s = socket.create_connection(('127.0.0.1', port), timeout=20)
+        self.buf = b''
+    def lines(self, n, want=None):
+        """the param_set lines of instance n since the last call: read until `want` came (10 s at most, no wait without
+        one), and on until the port was quiet for 0.3 s"""
+        got, end = [], time.monotonic() + 10
+        while True:
+            self.s.settimeout(0.3)
+            try:
+                chunk = self.s.recv(65536)
+            except socket.timeout:
+                if want is None or want in got or time.monotonic() > end:
+                    return got
+                continue
+            if not chunk:
+                return got + ['the port closed']
+            *whole, self.buf = (self.buf + chunk).split(b'\0')
+            got += [l.decode() for l in whole if l.startswith(b'param_set %d ' % n)]
+told = Told(port + 3)
 def save(n, path, label):
     """preset_save in mod-host's form: <instance> <dir> <file name> <label>, each word quoted"""
     return ask('preset_save %d "%s" "%s" "%s"' % (n, os.path.dirname(path), os.path.basename(path), label))
@@ -333,6 +357,21 @@ r = ask('preset_load 7 ' + key[0]) if key else 'not listed'
 check(r == 'resp 0' and names() == 'resp 0 ' + first, 'the preset brings the first back (%s): %s' % (r, names()))
 check(ask('remove 7') == 'resp 0', 'removed')
 
+# a preset or a state saved right after a file was chosen holds that file, though the plugin's worker still reads it
+# (omx-clap#99: Sfizz's state named its default instrument, and the kit was gone after the load)
+check(ask('add %s 7' % nosize.replace('#nosize', '#asked')) == 'resp 7', 'a plugin that names a file once its worker has read it')
+wrong = []
+for n in range(10):
+    chosen = second if n % 2 else first
+    ask('patch_set 7 %s %s' % (gainfile, chosen))
+    r = save(7, '%s/quick%d' % (home, n), 'Quick') if n < 5 else ask('state_save "%s/quick%d"' % (home, n))
+    folder = '%s/quick%d%s' % (home, n, '.lv2' if n < 5 else '')
+    text = ''.join(open(os.path.join(folder, f)).read() for f in sorted(os.listdir(folder))) if r == 'resp 0' else ''
+    if '<file://%s>' % chosen not in text:
+        wrong.append((n, r))
+check(wrong == [], 'five presets and five states saved right after a file was chosen name it (not so: %s)' % wrong)
+check(ask('remove 7') == 'resp 0', 'removed')
+
 # a preset 0.43.0 and earlier saved for an LV2 plugin as an org.openmixer.preset file still loads by its path
 fingerprint = ask('pin_layout 2').split(' ', 2)[2]
 turtle = ('@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n'
@@ -345,6 +384,22 @@ old = {'format': 'org.openmixer.preset/2', 'id': lv2 + '@2026-12-01T00:00:00Z', 
 open(home + '/old', 'w').write(json.dumps(old))
 r = ask('preset_load 2 ' + (home + '/old').replace(' ', '%20'))
 check(r == 'resp 0' and abs(gain() + 7.5) < 1e-4, 'an LV2 preset saved in the earlier JSON form still loads: %s, gain %s' % (r, gain()))
+got = told.lines(2, 'param_set 2 gain_db -7.500000')
+check(got[-1:] == ['param_set 2 gain_db -7.500000'], 'the gain that load moved is told on the feedback port: %s' % got)
+ask('param_set 2 gain_db 3')
+r = ask('preset_load 2 ' + mine)
+got = told.lines(2, 'param_set 2 gain_db -12.000000')
+check(r == 'resp 0' and got.count('param_set 2 gain_db -12.000000') == 1, "so is an LV2 preset's: %s, %s" % (r, got))
+os.mkdir(runtime + '/snapshot')
+check(ask('state_save %s/snapshot' % runtime) == 'resp 0', 'a state of every instance is saved')
+ask('param_set 2 gain_db 5')
+check(told.lines(2) == [], 'a value the controller sets is not told back to it')
+r = ask('state_load %s/snapshot' % runtime)
+got = told.lines(2, 'param_set 2 gain_db -12.000000')
+check(r == 'resp 0' and got == ['param_set 2 gain_db -12.000000'], 'a state_load tells the value it moved, once, and no other: %s, %s' % (r, got))
+r = ask('state_load %s/snapshot' % runtime)
+got = told.lines(2)
+check(r == 'resp 0' and got == [], 'the same state again moves nothing and tells nothing: %s, %s' % (r, got))
 
 # a preset file of ours: fake_mover, parameters and no state
 check(ask('add clap:%s#org.omx-clap-host.test.mover 3' % mover) == 'resp 3', 'the mover is added')
@@ -369,8 +424,11 @@ check(ask('pin_layout 3') == 'resp 0 ' + str(plugin.get('fingerprint')), 'pin_la
 check(ask('pin_layout 9') == 'resp -3', 'pin_layout of an instance that does not exist answers -3')
 check(rows.get('0') == 0.3125 and '3' in rows, 'level is written as 0.3125 exactly, trim beside it: %s' % rows)
 check(ask('param_set 3 0 0.875') == 'resp 0', 'level moved to 0.875')
+told.lines(3)
 r = ask('preset_load 3 "%s"' % saved)
 check(r == 'resp 0' and ask('param_get 3 0').split()[-1] in ('0.3125', '0.312500'), 'preset_load of the file puts level back at 0.3125 (%s, %s)' % (r, ask('param_get 3 0')))
+got = told.lines(3, 'param_set 3 0 0.312500')
+check(got == ['param_set 3 0 0.312500'], 'and level is told, once, trim that the file left alone is not: %s' % got)
 doc['bank'] = 'Mine'
 json.dump(doc, open(saved, 'w'))
 first_id = doc.get('id')
@@ -480,7 +538,7 @@ kill -0 "$rpid" 2>/dev/null || { echo "FAIL the renaming omx-clap-host is gone:"
 # a preset a plugin applies on its audio thread is applied when preset_load answers (omx-clap#24): a host of its
 # own, whose fake_mover offers preset-load (FAKE_MOVER_PRESET=1), says loaded() at once and takes the key's trim only in
 # its next process(), as Surge XT does; the reply comes after that process(), so trim read at once is the preset's
-FAKE_MOVER_PRESET=1 FAKE_MOVER_AT=1000000000 LV2_PATH=$runtime/world "$host" -n -p $((port + 2)) >"$runtime/host-applied.log" 2>&1 &
+FAKE_MOVER_PRESET=1 FAKE_MOVER_AT=1000000000 LV2_PATH=$runtime/world "$host" -n -p $((port + 2)) -f $((port + 4)) >"$runtime/host-applied.log" 2>&1 &
 apid=$!
 for _ in $(seq 100); do grep -q 'ready!' "$runtime/host-applied.log" && break; sleep 0.1; done
 grep -q 'ready!' "$runtime/host-applied.log" || { echo "omx-clap-host did not come up" >&2; cat "$runtime/host-applied.log" >&2; exit 2; }
@@ -499,6 +557,28 @@ def ask(line):
         buf += chunk
     return buf.rstrip(b'\0').decode()
 failed = 0
+class Told:
+    """the values the host tells its controllers on its feedback port"""
+    def __init__(self, port):
+        self.s = socket.create_connection(('127.0.0.1', port), timeout=20)
+        self.buf = b''
+    def lines(self, n, want=None):
+        """the param_set lines of instance n since the last call: read until `want` came (10 s at most, no wait without
+        one), and on until the port was quiet for 0.3 s"""
+        got, end = [], time.monotonic() + 10
+        while True:
+            self.s.settimeout(0.3)
+            try:
+                chunk = self.s.recv(65536)
+            except socket.timeout:
+                if want is None or want in got or time.monotonic() > end:
+                    return got
+                continue
+            if not chunk:
+                return got + ['the port closed']
+            *whole, self.buf = (self.buf + chunk).split(b'\0')
+            got += [l.decode() for l in whole if l.startswith(b'param_set %d ' % n)]
+told = Told(port + 2)
 def save(n, path, label):
     """preset_save in mod-host's form: <instance> <dir> <file name> <label>, each word quoted"""
     return ask('preset_save %d "%s" "%s" "%s"' % (n, os.path.dirname(path), os.path.basename(path), label))
@@ -519,6 +599,8 @@ for key in ('0.625', '0.25'):
     r = ask('preset_load 1 plugin:' + key)
     got = trim()
     check(r == 'resp 0' and abs(got - float(key)) < 1e-6, 'preset_load plugin:%s answers when it is applied: trim read at once is %s (%s, %s)' % (key, key, r, got))
+    got = told.lines(1, 'param_set 1 3 %.6f' % float(key))
+    check(got == ['param_set 1 3 %.6f' % float(key)], 'and the feedback port tells it, once: %s' % got)
 check(ask('preset_load 1 plugin:loud') != 'resp 0', 'a key the plugin refuses is not answered resp 0')
 # with the graph stopped no cycle runs the plugin: the load waits presetAppliedWaitUs and answers that the preset is not
 # applied yet, never resp 0; the graph running again, the plugin takes it at its next block
@@ -535,6 +617,8 @@ end = time.monotonic() + 10
 while abs(trim() - 0.5) > 1e-6 and time.monotonic() < end:
     time.sleep(0.05)
 check(abs(trim() - 0.5) < 1e-6, 'and the graph running again, the plugin applies it (%s)' % trim())
+got = told.lines(1, 'param_set 1 3 0.500000')
+check(got == ['param_set 1 3 0.500000'], 'and it is told then, once: %s' % got)
 sys.exit(1 if failed else 0)
 PY
 [ $? -eq 0 ] || status=1

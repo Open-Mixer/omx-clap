@@ -2,4 +2,4 @@
 # turns fuzz-coverage red. harness covered-lines
 preset 380
 state 60
-manifest 107
+manifest 124

@@ -2,11 +2,11 @@ Breaks the check of fuzz/fuzz_preset.c:595 (a number's leading-zero test peeks o
 Caught by the seed input "zero-alone" of fuzz_preset.
 
 diff --git a/src/preset_file.c b/src/preset_file.c
-index c4da476..570d3ab 100644
+index 499d2675..b515c75c 100644
 --- a/src/preset_file.c
 +++ b/src/preset_file.c
-@@ -190,7 +190,7 @@ static int parse_number(struct pj_in *in, struct pj *v)
- 
+@@ -200,7 +200,7 @@ static int parse_number(struct pj_in *in, struct pj *v)
+     s = in->p;
      if (*s == '-')
          s++;
 -    if (s >= in->end || *s < '0' || *s > '9' || (*s == '0' && s + 1 < in->end && s[1] >= '0' && s[1] <= '9'))

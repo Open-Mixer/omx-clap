@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.44.1
+Version:        0.45.1
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -13,8 +13,8 @@ BuildRequires: gcc
 BuildRequires: make
 BuildRequires: pkgconfig
 # the protocol library at the release whose ports listen on 127.0.0.1 unless told otherwise
-# No version floor on any requirement (owner ruling 2026-11-24): the build installs the lower level's published packages, and what the
-# binaries need of them at run time rpm generates (soname dependencies, = %%{version} of this build's own packages).
+# No version is typed on a requirement (owner ruling 2026-11-24): the release step writes the minimum versions, each the one this tree
+# was checked with (owner, 2026-12-22), and rpm generates the soname dependencies. = %%{version} is this build's own packages.
 BuildRequires: plugin-hostd-protocol-devel
 # the verbs omx-clap-host answers, the host words (reply codes, track kinds, events) and the hosts a verb names are
 # plugin-hostd-protocol's domains since ruling R5: make test-fake reads them from its installed contract directory
@@ -354,6 +354,61 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Sun Dec 27 2026 Pau Aliagas <linuxnow@gmail.com> - 0.45.1-1
+- The tests of the package pass on arm64 with branch protection: two assembly
+  stubs of the test plugin lacked their landing pad. No installed program
+  changes.
+
+* Sat Dec 26 2026 Pau Aliagas <linuxnow@gmail.com> - 0.45.0-1
+- omx-clap-host runs a chain whose members have ports of their own on one JACK
+  client: chain_ports <chain> member <client>. The links between the members
+  give the order. Every other chain is as it was.
+- preset_load of a preset file by its path takes a parameter by the symbol of
+  the plugin's contract, as param_set does: a plugin's own factory preset was
+  answered resp 0 and changed nothing. A row the plugin has no parameter for
+  is told on stderr, and a file with nothing else is refused (#122).
+- A bypassed plugin gets the values and properties set on it at once: they
+  waited for a block that never came, after 256 values every write was
+  refused, and the plugin came back with old values (#119).
+- A value written into a full queue waits for room, 50 ms at most, where it
+  was refused (#120).
+- A value read right after param_set is the new one: the wait ended before the
+  block that took the value had run (#91).
+- The dry sound of a bypassed plugin stays delayed by its latency while the
+  host holds or stops the plugin (#121).
+- A state_save that cannot write its file leaves the state of the save before;
+  the state and the CLAP preset are written by one function (#127).
+- A stop that no cycle answered in time is taken back: the plugin plays on
+  when the sound comes back (#128).
+- The scanner keeps the time of the plugin it reads itself: a plugin that
+  takes no alarm is ended in time, and a helper process a plugin leaves behind
+  is not waited for.
+- The thread pool's helpers follow the audio thread under PipeWire too (#126).
+- An LV2 plugin's file inside its own bundle is named by the bundle's real
+  path in a state and a preset, so a saved preset finds its file again (#76).
+- A floating window its plugin reports as destroyed is destroyed by the host,
+  and a display that ends takes its windows with it: the next show makes a new
+  window (#134).
+- omx-clap-host leaves within 10 s of a SIGTERM, SIGINT, SIGHUP or quit when a
+  plugin does not return from a call (#135).
+- A transport that plays for more than 12 hours without a command keeps its
+  song position (#136).
+- A small number a plugin writes to the LV2 log with 15 to 17 digits is
+  printed right (#139).
+- A state or a preset saved right after a file was chosen for an LV2 plugin
+  holds that file, not the one before (#99).
+- A value that a state, a preset or the plugin's own window moved is told on
+  the feedback port, once, and a flood of values no longer holds the control
+  loop (#142).
+- An LV2 plugin starts where its author put it: a frequency in Hz beside a
+  range in parts of the sample rate is that frequency, and a control without a
+  default starts at 0 inside its range (#150).
+- A note of an instrument that takes CLAP notes begins with the bend, pressure
+  and timbre its channel sent before it, as an MPE controller does (#149).
+- An LV2 add reads the manifest of each bundle on LV2_PATH once, and again
+  only when the file changed, which halves the time of an add on a machine
+  with many bundles (#154).
+
 * Thu Dec 24 2026 Pau Aliagas <linuxnow@gmail.com> - 0.44.1-1
 - LV2: a plugin whose properties are all numbers gets every value that
   changed in one block, and all of them again after a change of the sample

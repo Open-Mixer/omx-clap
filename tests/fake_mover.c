@@ -26,7 +26,9 @@
  *     3 trim         0..1, default 0, automatable, not modulatable
  * On its MOVE_AT-th process() (FAKE_MOVER_AT, 8 without it) it pushes, in this order, a gesture begin on level, the value
  * 0.75, and the gesture's end, and takes 0.75 as its own; then it asks for a main-thread callback, in which FAKE_MOVER
- * names what else it does: "info" renames level to "gain" and calls params.rescan(CLAP_PARAM_RESCAN_INFO), "all" calls
+ * names what else it does: "values" is a program picked in the plugin's own window: level 0.25 and trim 0.125 instead of
+ * the move, with no output event, then params.rescan(CLAP_PARAM_RESCAN_VALUES); "info" renames level to "gain" and calls
+ * params.rescan(CLAP_PARAM_RESCAN_INFO), "all" calls
  * params.rescan(CLAP_PARAM_RESCAN_ALL) although it is active, "clear" calls params.clear(level, CLAP_PARAM_CLEAR_ALL).
  * FAKE_MOVER_FLOOD=<n> makes the same process() push n values of trim after them (0.001 apart, the last n / 1000);
  * with FAKE_MOVER_HELD=1 it pushes them while level is held, between 0.75 and the gesture's end, so that a flood larger
@@ -61,6 +63,8 @@
 #define ID_MOVER        "org.omx-clap-host.test.mover"
 #define MOVE_AT         8u
 #define MOVED_VALUE     0.75
+#define PROGRAM_LEVEL   0.25    // what FAKE_MOVER=values puts on level and trim without an event
+#define PROGRAM_TRIM    0.125
 #define LOG_LINES       16
 
 typedef struct MOVER_T {
@@ -405,7 +409,13 @@ static clap_process_status plugin_process(const clap_plugin_t *plugin, const cla
     take_events(m, process->in_events);
     if (atomic_exchange(&m->preset_pending, 0))
         m->trim = m->preset_trim;
-    if (++m->blocks == m->move_at)
+    if (++m->blocks == m->move_at && !strcmp(m->action, "values"))
+    {
+        m->level = PROGRAM_LEVEL;
+        m->trim = PROGRAM_TRIM;
+        m->host->request_callback(m->host);
+    }
+    else if (m->blocks == m->move_at)
     {
         push_gesture(process->out_events, CLAP_EVENT_PARAM_GESTURE_BEGIN, 0);
         push_value(process->out_events, 0, MOVED_VALUE);
@@ -471,6 +481,8 @@ static void plugin_on_main_thread(const clap_plugin_t *plugin)
         m->renamed = 1;
         m->host_params->rescan(m->host, CLAP_PARAM_RESCAN_INFO);
     }
+    else if (m->host_params && !strcmp(m->action, "values"))
+        m->host_params->rescan(m->host, CLAP_PARAM_RESCAN_VALUES);
     else if (m->host_params && !strcmp(m->action, "all"))
         m->host_params->rescan(m->host, CLAP_PARAM_RESCAN_ALL);
     else if (m->host_params && !strcmp(m->action, "clear"))

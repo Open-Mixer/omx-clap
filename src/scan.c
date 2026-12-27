@@ -55,6 +55,7 @@
 
 #include <omx-clap/host.h>
 #include "layout_pin.h"
+#include "scan_child.h"
 #include "scan_fields.h"
 #include "scan_panel.h"
 #include "scan_layout.h"
@@ -1460,49 +1461,21 @@ static void put_failure(FILE *out, const char *path, const char *code, const cha
     }
 }
 
-static int read_all(int fd, char **data, size_t *size)
-{
-    size_t capacity = 65536;
-    ssize_t n;
-
-    *data = malloc(capacity);
-    *size = 0;
-    for (;;)
-    {
-        if (*size == capacity)
-        {
-            capacity *= 2;
-            *data = realloc(*data, capacity);
-        }
-        n = read(fd, *data + *size, capacity - *size);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            return n < 0 ? -1 : 0;
-        *size += (size_t)n;
-    }
-}
-
-/* the file scanned in a child, its entry written to out; a child that dies or hangs is the reason */
+/** The file scanned in a child, its entry written to `out`; a child that dies or hangs is the reason.
+ * PRE: out != NULL, path != NULL.
+ * POST: the child is gone. */
 static void scan_file(FILE *out, const char *path)
 {
-    char reason[REASON_SIZE];
-    int fds[2], status = 0;
-    char *data;
-    size_t size;
+    struct scan_child_end end;
+    char code[32], reason[REASON_SIZE];
     pid_t pid;
+    int fd;
 
+    OMXC_PRE(out != NULL && path != NULL);
     fflush(out);
-    if (pipe(fds) != 0)
-    {
-        put_failure(out, path, "pipe", "no pipe for the scan");
-        return;
-    }
-    pid = fork();
+    pid = scan_child_start(&fd);
     if (pid < 0)
     {
-        close(fds[0]);
-        close(fds[1]);
         put_failure(out, path, "fork", "no process for the scan");
         return;
     }
@@ -1510,40 +1483,31 @@ static void scan_file(FILE *out, const char *path)
     {
         FILE *pipe_out;
 
-        close(fds[0]);
         dup2(STDERR_FILENO, STDOUT_FILENO);
-        alarm(SCAN_TIMEOUT_S);
-        pipe_out = fdopen(fds[1], "w");
+        pipe_out = fdopen(fd, "w");
         put_file(pipe_out, path);
         fflush(pipe_out);
         _exit(0);
     }
-    close(fds[1]);
-    read_all(fds[0], &data, &size);
-    close(fds[0]);
-    waitpid(pid, &status, 0);
+    scan_child_collect(pid, fd, SCAN_TIMEOUT_S, &end);
 
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && size > 0)
-        fwrite(data, 1, size, out);
-    else if (WIFSIGNALED(status))
+    if (end.timed_out)
     {
-        char code[32];
-
-        if (WTERMSIG(status) == SIGALRM)
-        {
-            snprintf(code, sizeof(code), "timeout");
-            snprintf(reason, sizeof(reason), "timed out after %i s", SCAN_TIMEOUT_S);
-        }
-        else
-        {
-            snprintf(code, sizeof(code), "crash:%i", WTERMSIG(status));
-            snprintf(reason, sizeof(reason), "crashed with signal %i (%s)", WTERMSIG(status), strsignal(WTERMSIG(status)));
-        }
+        snprintf(reason, sizeof(reason), "timed out after %i s", SCAN_TIMEOUT_S);
+        put_failure(out, path, "timeout", reason);
+    }
+    else if (WIFSIGNALED(end.status))
+    {
+        snprintf(code, sizeof(code), "crash:%i", WTERMSIG(end.status));
+        snprintf(reason, sizeof(reason), "crashed with signal %i (%s)", WTERMSIG(end.status), strsignal(WTERMSIG(end.status)));
         put_failure(out, path, code, reason);
     }
+    else if (WIFEXITED(end.status) && WEXITSTATUS(end.status) == 0 && end.size > 0)
+        fwrite(end.data, 1, end.size, out);
     else
         put_failure(out, path, "no-result", "the scan ended without a result");
-    free(data);
+    free(end.data);
+    OMXC_POST(waitpid(pid, NULL, WNOHANG) < 0);
 }
 
 static void list_add(list_t *list, char *item)

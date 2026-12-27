@@ -24,7 +24,9 @@
  * stdin; identity-rec:a, :b ... :f (one per file given) record <frames>
  * frames starting <preroll_blocks> cycles later, and the source frames of that
  * same window go to <source.f32>. Raw float32, one channel each. Prints the
- * rate, the quantum and the peak of each recording, then exits.
+ * rate, the quantum, the peak of each recording and the frames of the window
+ * the source or the recorder did not run in (a cycle lost on a loaded machine:
+ * a recording then holds no one lag against the source), then exits.
  * The recorder places each frame by the server's frame time against the cycle
  * the source started in, which the source records: go reaches the two clients'
  * callbacks at different moments of a cycle, and a recorder that started on
@@ -49,6 +51,9 @@ static long g_played, g_recorded;
 static _Atomic int g_go, g_done, g_started;
 /* the frame time of the cycle the source started playing in: the recorder's frame 0 */
 static _Atomic jack_nframes_t g_start;
+/* the frames the source's cycles skipped while it played, and those the recorder's skipped while it recorded: a cycle
+ * the recorder never ran in is one whose sound did not reach it, the source's or a plugin's between them */
+static _Atomic long g_skipped, g_unheard;
 static unsigned g_lcg = 12345u;
 
 static float next_sample(void)
@@ -67,6 +72,8 @@ static int src_process(jack_nframes_t nframes, void *arg)
         atomic_store(&g_start, jack_last_frame_time(arg));
         atomic_store(&g_started, 1);
     }
+    if (atomic_load(&g_started) && g_played < g_preroll_frames + g_frames)
+        atomic_store(&g_skipped, (long)(jack_nframes_t)(jack_last_frame_time(arg) - atomic_load(&g_start)) - g_played);
     for (i = 0; i < nframes; i++)
     {
         float s = 0.0f;
@@ -103,6 +110,8 @@ static int rec_process(jack_nframes_t nframes, void *arg)
             for (r = 0; r < g_recorders; r++)
                 g_rec[r][f - g_preroll_frames] = in[r][i];
     }
+    if (g_recorded && at > g_recorded && g_recorded < g_preroll_frames + g_frames)
+        atomic_fetch_add(&g_unheard, at - g_recorded);
     g_recorded = at + (long)nframes;
     if (g_recorded >= g_preroll_frames + g_frames)
         atomic_store(&g_done, 1);
@@ -211,6 +220,6 @@ int main(int argc, char **argv)
     printf("done frames=%ld peak_source=%g", g_frames, (double)peak(g_source, g_frames));
     for (r = 0; r < g_recorders; r++)
         printf(" peak_%c=%g", 'a' + r, (double)peak(g_rec[r], g_frames));
-    printf("\n");
+    printf(" skipped=%ld\n", atomic_load(&g_skipped) + atomic_load(&g_unheard));
     return 0;
 }

@@ -252,6 +252,42 @@ cycle gate exactly as a client of its own runs it (its note ring, its transport 
 or a relayout shutting the cycles out), so a member's output in the chain is, bit for bit, its output in a client of
 its own. Every member's audio thread is the head's; its block size follows the head's buffer-size callback.
 
+### Ports for each member
+
+    chain_ports <chain> member <client>             resp 0
+
+After this line the plugins `chain_expect` puts in that chain have ports of their own on one JACK client of that name:
+`<client>:<member>:<port>`, the member named as its own client would be (`effect_10`, or the name its `add` gives) and the
+port as it is there (`in_1`, `midi_in`, `aux_in_1_1`). The client is opened for the first member and closed after the last.
+A controller connects and disconnects each member as it does a client of its own; a link between two members may also be named
+without the client (`connect effect_10:out_1 effect_11:in_1`).
+
+- The links between the members give the order they run in: a giver runs before its taker, a side chain and a note link
+  as well as a main one. Members no link orders run as they were added. In a ring of links the one added first runs
+  first and hears the cycle before.
+- Links made one after another are read once, two cycles after the last, and 20 cycles after the first at the latest,
+  since the links of every client count: until then the order is the one before, and a member that runs before its
+  giver hears the cycle before.
+- JACK carries the sound: each member asks for its input buffers after its givers have written, so a series, a fan, a
+  sum and a side chain each sound, bit for bit, as the same plugins one client each.
+- Each member's ports report the latency of what is linked to them, member by member, and its own. In a ring of links a
+  member counts only the givers that run before it, so the figures stay the same however often the graph asks. What
+  another client states is taken with its two ends in order, and a sum stops at the largest number JACK can state.
+- An instrument has a note port of its own and hears nothing of the others'.
+- A member that leaves gives its links up first, then its ports, when the server is PipeWire. PipeWire 1.6.12 otherwise logs
+  an error for a port gone before its links, and the next change of the buffer size may leave the whole client suspended,
+  its ports seen by no other JACK client. Under `jackd` the links go with the port.
+- `chain <chain> <instance> ...` is refused for such a chain: its order is the links'. `chain_ports` is refused, `resp -902`,
+  for a chain that runs in its head's client, for a name JACK does not give as asked, for another name while the chain
+  has members, and for a third word that is not `member`.
+
+A chain no `chain_ports` line names is the chain described above, unchanged. `--capabilities` names this `member_ports`.
+
+`make test-member-ports` (`tests/member_ports_e2e.py`) checks each of these on a private server, `JACK_SERVER=pipewire` or
+`jackd`, against a second host with one client for each plugin; `make test-rack-order` checks the order alone, with no server;
+`make test-member-ports-tsan` changes links, members and the buffer size for 40 rounds under ThreadSanitizer; the `ports-` arms
+of `make test-chain-host-sabotage` break each guard and see the test red on the line that names it.
+
 ### Per plugin
 
 Bypass, parameters and every instance verb still name one member by its own number, and reach the instance as they do

@@ -562,20 +562,47 @@ static int port_designated(const LilvPlugin *pl, const LilvPort *port, int desig
     return yes;
 }
 
+/** A node's number.
+ * PRE: `ok` is set.
+ * POST: `*ok` 1 and a finite number; or `*ok` 0 and 0, for no node, for one that is no number and for NaN or infinity. */
 static float node_float(const LilvNode *node, int *ok)
 {
-    *ok = node && (L.lilv_node_is_float(node) || L.lilv_node_is_int(node));
-    return *ok ? L.lilv_node_as_float(node) : 0.0f;
+    float v;
+
+    OMXC_PRE(ok);
+    v = node && (L.lilv_node_is_float(node) || L.lilv_node_is_int(node)) ? L.lilv_node_as_float(node) : NAN;
+    *ok = isfinite(v) ? 1 : 0;
+    v = *ok ? v : 0.0f;
+    OMXC_POST(isfinite(v));
+    return v;
 }
 
-/* the range and the default: lv2:minimum and lv2:maximum as declared, an absent side -1e9 or 1e9 (the bounds a patch
- * parameter gets when it declares none: LV2 leaves such a port unbounded, CLAP needs a finite pair, and a pair of
- * [0,0] loses every write, #254); the default is lv2:default, else lv2:minimum, else 0, held inside the range */
-static void port_range(const LilvPlugin *pl, const LilvPort *port, struct lv2_control *c)
+/** A declared range as a host can use it: the bounds in order, the default between them.
+ * PRE: three finite numbers.
+ * POST: `*min` <= `*def` <= `*max`; `*min` as it was. */
+static void range_hold(const float *min, float *max, float *def)
+{
+    OMXC_PRE(isfinite(*min) && isfinite(*max) && isfinite(*def));
+    *max = *max < *min ? *min : *max;
+    *def = *def < *min ? *min : *def > *max ? *max : *def;
+    OMXC_POST(*min <= *def && *def <= *max);
+}
+
+/** The range and the default of a control port: lv2:minimum and lv2:maximum as declared, an absent side -1e9 or 1e9 (LV2
+ * leaves such a port unbounded, CLAP needs a finite pair, and a pair of [0,0] loses every write, #254). Without an
+ * lv2:default an input starts at 0, held inside the range, and an output at its minimum (calf Equalizer30Band reads its
+ * own gain10, -1 there). LV2 scales the bounds of an lv2:sampleRate port and not its default, but most plugins state
+ * the default as a fraction too: one outside the bounds cannot be a fraction, it is a value (blop's oscillators: 440 Hz
+ * beside a maximum of 0.5) and is kept as it is (control_range_at).
+ * PRE: `c->props` holds the port's properties.
+ * POST: the default lies between the bounds, or an lv2:sampleRate port states it: the invariant `start-in-range`. */
+static void port_range(const LilvPlugin *pl, const LilvPort *port, int input, struct lv2_control *c)
 {
     LilvNode *def = NULL, *min = NULL, *max = NULL;
     int has_def, has_min, has_max;
+    float held;
 
+    OMXC_PRE(pl && port && c);
     L.lilv_port_get_range(pl, port, &def, &min, &max);
     c->def = node_float(def, &has_def);
     c->min = node_float(min, &has_min);
@@ -584,17 +611,17 @@ static void port_range(const LilvPlugin *pl, const LilvPort *port, struct lv2_co
         c->min = -1e9f;
     if (!has_max)
         c->max = 1e9f;
-    if (c->max < c->min)
-        c->max = c->min;
     if (!has_def)
-        c->def = has_min ? c->min : 0.0f;
-    if (c->def < c->min)
-        c->def = c->min;
-    if (c->def > c->max)
-        c->def = c->max;
+        c->def = !input && has_min ? c->min : 0.0f;
+    held = c->def;
+    range_hold(&c->min, &c->max, &held);
+    if (!has_def || !(c->props & LV2_PROP_SAMPLE_RATE))
+        c->def = held;
     L.lilv_node_free(def);
     L.lilv_node_free(min);
     L.lilv_node_free(max);
+    OMXC_POST(c->def == held || (has_def && (c->props & LV2_PROP_SAMPLE_RATE)));
+    OMXC_INVARIANT(c->min <= c->max && ((c->props & LV2_PROP_SAMPLE_RATE) || (c->min <= c->def && c->def <= c->max)));
 }
 
 static uint32_t port_props(const LilvPlugin *pl, const LilvPort *port)
@@ -712,16 +739,25 @@ static uint32_t nodes_count(const LilvNodes *nodes)
     return n;
 }
 
-/* The first value of `predicate` on `subject`, as a number: 0 when it has none. */
+/** The first value of `predicate` on `subject`, as a number.
+ * PRE: `subject` and `v` are set.
+ * POST: 1 with `*v` finite; or 0 with `*v` as it was, when there is none. */
 static int world_float(const LilvNode *subject, int predicate, float *v)
 {
-    LilvNodes *nodes = L.lilv_world_find_nodes(g.world, subject, g.node[predicate], NULL);
-    LilvIter *it = nodes ? L.lilv_nodes_begin(nodes) : NULL;
+    LilvNodes *nodes;
+    LilvIter *it;
+    float read = 0.0f;
     int ok = 0;
 
+    OMXC_PRE(subject && v);
+    nodes = L.lilv_world_find_nodes(g.world, subject, g.node[predicate], NULL);
+    it = nodes ? L.lilv_nodes_begin(nodes) : NULL;
     if (nodes && !L.lilv_nodes_is_end(nodes, it))
-        *v = node_float(L.lilv_nodes_get(nodes, it), &ok);
+        read = node_float(L.lilv_nodes_get(nodes, it), &ok);
+    if (ok)
+        *v = read;
     L.lilv_nodes_free(nodes);
+    OMXC_POST(!ok || isfinite(*v));
     return ok;
 }
 
@@ -950,7 +986,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
     uint32_t i = 0, k = 0;
     LilvIter *it;
 
-    assert(p && pl);
+    OMXC_PRE(p && pl);
     p->patches = calloc(n ? n : 1u, sizeof(*p->patches));
     p->texts = calloc(n ? n : 1u, sizeof(*p->texts));
     if (!p->patches || !p->texts || !order)
@@ -969,7 +1005,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
         const char *uri = prop ? L.lilv_node_as_uri(prop) : NULL;
         struct lv2_patch *pp = &p->patches[k];
         enum lv2_patch_type type = LV2_PATCH_FLOAT;     // set by patch_type_of whenever it is read
-        float min = -1e9f, max = 1e9f, def;
+        float min = -1e9f, max = 1e9f, def = 0.0f;      // as a control port that states none of the three
         int is_path = 0;
 
         if (uri && text_type_of(prop, &is_path))
@@ -1013,8 +1049,8 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
         patch_group_read(prop, &pp->order);
         world_float(prop, N_MINIMUM, &min);
         world_float(prop, N_MAXIMUM, &max);
-        def = min;
         world_float(prop, N_DEFAULT, &def);
+        range_hold(&min, &max, &def);
         pp->min = min;
         pp->max = max;
         pp->def = def;
@@ -1032,7 +1068,7 @@ static const char *read_patches(struct lv2_plugin *p, const LilvPlugin *pl)
     L.lilv_nodes_free(writable);
     L.lilv_nodes_free(readable);
     p->n_patches = k;
-    assert(p->n_patches + p->n_texts <= n);
+    OMXC_POST(p->n_patches + p->n_texts <= n);
     return NULL;
 }
 
@@ -1447,8 +1483,8 @@ static int midi_port_symbols(struct lv2_plugin *p, const LilvPlugin *pl)
         if (!p->port_symbol[side[k]])
             return -1;
     }
-    OMXC_POST(in == -1 || (in >= 0 && (uint32_t)in < p->n_ports && p->port_symbol[in] != NULL));
-    OMXC_POST(out == -1 || (out != in && out >= 0 && (uint32_t)out < p->n_ports && p->port_symbol[out] != NULL));
+    OMXC_POST((in < 0 || p->port_symbol[in] != NULL) && (out < 0 || p->port_symbol[out] != NULL));
+    OMXC_INVARIANT(in >= -1 && in < (int64_t)p->n_ports && out >= -1 && out < (int64_t)p->n_ports && (in != out || in == -1));
     return 0;
 }
 
@@ -1659,10 +1695,10 @@ static const char *read_ports(struct lv2_plugin *p, const LilvPlugin *pl)
         if (!input && p->latency_port < 0
             && (port_designated(pl, port, N_LATENCY) || L.lilv_port_has_property(pl, port, g.node[N_REPORTS_LATENCY])))
         {
-            struct lv2_control range;
+            struct lv2_control range = { .kind = LV2_CONTROL_OUTPUT };
 
             p->latency_port = (int32_t)i;
-            port_range(pl, port, &range);
+            port_range(pl, port, input, &range);
             p->latency_def = range.def;
             continue;
         }
@@ -1672,8 +1708,8 @@ static const char *read_ports(struct lv2_plugin *p, const LilvPlugin *pl)
         c->name = node_dup(L.lilv_port_get_name(pl, port), c->symbol ? c->symbol : "");
         if (!c->symbol || !c->name)
             return LV2_CODE_NO_REALISATION;
-        port_range(pl, port, c);
         c->props = port_props(pl, port);
+        port_range(pl, port, input, c);
         c->unit = port_unit(pl, port);
         c->range_steps = port_steps(pl, port);
         if (!input)

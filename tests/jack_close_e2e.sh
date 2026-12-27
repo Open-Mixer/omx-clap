@@ -99,5 +99,31 @@ one_signal TERM
 one_signal INT
 one_signal HUP
 
+# hung_plugin <where> <plugin file> <variable of the fake plugin>: a host whose plugin does not return, told to end; it
+# ends all the same, within END_LIMIT_S (src/main.c) and a margin. A supervisor that dies sends the one SIGTERM and
+# nobody is left to follow it with a SIGKILL
+hung_plugin() {
+    local where=$1 file=$2 variable=$3 host_pid
+    env "$variable=600000" "$host" -n -p "$port" >"$runtime/host.log" 2>&1 &
+    host_pid=$!
+    pids+=("$host_pid")
+    protocol_wait_ready "$runtime/host.log"
+    step $? "a plugin hangs in $where: omx-clap-host ready"
+    exec 3<>"/dev/tcp/127.0.0.1/$port"
+    printf 'add clap:%s#org.omx-clap-host.test.passthrough 1\0' "$file" >&3
+    sleep 2
+    kill -0 "$host_pid" 2>/dev/null; step $? "a plugin hangs in $where: the host lives"
+    kill -TERM "$host_pid"
+    for _ in $(seq 200); do kill -0 "$host_pid" 2>/dev/null || break; sleep 0.1; done
+    ! kill -0 "$host_pid" 2>/dev/null; step $? "a plugin hangs in $where: told to end, the host left"
+    kill -KILL "$host_pid" 2>/dev/null
+    wait "$host_pid" 2>/dev/null
+    exec 3>&-
+}
+
+cp "$fake" "$runtime/slow.clap"
+hung_plugin "its load" "$runtime/slow.clap" FAKE_SLOW_INIT_MS
+hung_plugin "its audio" "$fake" FAKE_SLOW_PROCESS_MS
+
 echo "$failures failure(s)"
 [ "$failures" -eq 0 ]

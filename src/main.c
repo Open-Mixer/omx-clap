@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <omx-contract/check.h>
 #include <plugin-hostd-protocol/mod_host.h>
@@ -132,6 +133,7 @@ static const char HELP_MSG[] =
     "monitor_output <instance_number> <output_symbol>\n"
     OMX_VERB_PIN_EXPECT " <instance_number> <scheme>:<sha256>\n"
     OMX_VERB_CHAIN_EXPECT " <instance_number> <chain>\n"
+    OMX_VERB_CHAIN_PORTS " <chain> " HOST_CHAIN_PORTS_MEMBER " <client_name>\n"
     OMX_VERB_TRACK_INFO " <instance_number> <name> <#RRGGBB|" HOST_WORD_NONE "> [bus|return|master]\n"
     OMX_VERB_REMOTE_PAGES " <instance_number>\n"
     OMX_VERB_REMOTE_PAGE_GET " <instance_number> <page>\n"
@@ -457,6 +459,21 @@ static void chain_expect_cb(proto_t *proto)
     protocol_response_int(resp, proto);
 }
 
+/** chain_ports <chain> member <client name>: the adds chain_expect puts in the chain get ports of their own on one client of
+ * that name (docs/chain.md).
+ * PRE: proto is the command's line.
+ * POST: one reply: 0, or ERR_INVALID_OPERATION for a word that is not of the grammar and effects_chain_ports' refusals. */
+static void chain_ports_cb(proto_t *proto)
+{
+    int id, resp = ERR_INVALID_OPERATION;
+
+    OMXC_PRE(proto != NULL);
+    if (proto->list_count == 4 && chain_word(proto->list[1], INT32_MAX, &id) && !strcmp(proto->list[2], HOST_CHAIN_PORTS_MEMBER))
+        resp = effects_chain_ports(id, proto->list[3]);
+    OMXC_POST(resp <= SUCCESS);
+    protocol_response_int(resp, proto);
+}
+
 /* chain <chain> <instance> [<instance> ...], as plugin-hostd sends it to a worker that runs chains in one client: each
  * word a number, else -902 */
 static void chain_cb(proto_t *proto)
@@ -709,12 +726,34 @@ static void quit_cb(proto_t *proto)
     quitting = 1;
 }
 
-// the loop ends and the socket is finished, once
+/* A host told to end leaves within this many seconds, whatever its plugins do. A plugin that does not return from a
+ * call would keep the process, its JACK clients and their sound for good when no supervisor is left to kill it. More than
+ * the 2 s a supervisor waits between its SIGTERM and its SIGKILL */
+#define END_LIMIT_S 10
+
+/** END_LIMIT_S after the host was told to end (SIGALRM): it leaves without the plugin that holds it.
+ * PRE: none
+ * POST: none, it does not return. */
+static void end_late(int sig)
+{
+    static const char said[] = "omx-clap-host: a plugin did not return and the time to end is over: ended without it\n";
+
+    (void)sig;
+    (void)!write(STDERR_FILENO, said, sizeof(said) - 1);
+    _exit(EXIT_FAILURE);
+}
+
+/** The loop ends and the socket is finished, once; from then on the host has END_LIMIT_S to leave.
+ * PRE: none
+ * POST: none: a signal runs it on any thread */
 static void finish(void)
 {
     atomic_store(&running, 0);
     if (!atomic_flag_test_and_set(&finished))
+    {
+        alarm(END_LIMIT_S);
         socket_finish();
+    }
 }
 
 static void idle_cb(void)
@@ -783,6 +822,7 @@ static int host_init(int socket_port, int feedback_port)
     protocol_add_command(OMX_VERB_PRESET_LIST_FMT, preset_list_cb);
     protocol_add_command(OMX_VERB_PRESET_GET_FMT, preset_get_cb);
     protocol_add_command(OMX_VERB_CHAIN_FMT, chain_cb);
+    protocol_add_command(OMX_VERB_CHAIN_PORTS_FMT, chain_ports_cb);
     protocol_add_command(OMX_VERB_AUDIO_PORTS_FMT, audio_ports_cb);
     protocol_add_command(SHOW_EXTERNAL_UI, show_external_ui_cb);
     protocol_add_command(OMX_VERB_HIDE_EXTERNAL_UI_FMT, hide_external_ui_cb);
@@ -838,7 +878,8 @@ static int host_init(int socket_port, int feedback_port)
  * socket served until a terminate, an interrupt, a hangup or quit.
  * PRE: `argv` holds `argc` arguments, argv[0] the program (asserted).
  * POST: 0 with the loop ended and every instance and JACK client gone; an option refused, a HOME passwd cannot give or
- *       a host that cannot start exits EXIT_FAILURE before the loop; --help, --version and --capabilities exit 0. */
+ *       a host that cannot start exits EXIT_FAILURE before the loop, and one whose plugin does not return END_LIMIT_S
+ *       after it was told to end; --help, --version and --capabilities exit 0. */
 int main(int argc, char **argv)
 {
     static struct option long_options[] = {
@@ -978,8 +1019,10 @@ int main(int argc, char **argv)
                  *                  matched (a mono output to both channels, a stereo output folded into a mono input,
                  *                  (L+R)/2), and the chain's output is as wide as its last member's (docs/chain.md)
                  * chain_members=N  a chain holds at most N members, OMX_CLAP_CHAIN_MEMBERS_MAX; the next one is
-                 *                  refused, so a planner opens another chain there (plugin-hostd#390) */
-                printf("chain_expect\nmono_in_stereo\nmixed_width\nchain_members=%u\n", (unsigned)OMX_CLAP_CHAIN_MEMBERS_MAX);
+                 *                  refused, so a planner opens another chain there (plugin-hostd#390)
+                 * member_ports     a chain may give each member JACK ports of its own on one client, the links between
+                 *                  them its order (chain_ports, docs/chain.md) */
+                printf("chain_expect\nmono_in_stereo\nmixed_width\nchain_members=%u\nmember_ports\n", (unsigned)OMX_CLAP_CHAIN_MEMBERS_MAX);
                 exit(EXIT_SUCCESS);
                 break;
 
@@ -1021,7 +1064,8 @@ int main(int argc, char **argv)
                     "  -V, --version                  print program version and exit\n"
                     "      --capabilities             print what a planner may ask of this host, one word a\n"
                     "                                 line (chain_expect, mono_in_stereo, mixed_width,\n"
-                    "                                 chain_members=<the most members of a chain>), and exit\n"
+                    "                                 chain_members=<the most members of a chain>,\n"
+                    "                                 member_ports), and exit\n"
                     "  -h, --help                     print this help and exit\n"
                     "A crash ends the host without a core dump; " QUIET_DEATH_KEEP_CORES_ENV "=1 keeps it.\n"
                     "$" PATH_ROOTS_ENV ": the data roots an LV2 state names a file by, one <name>=<directory> a line;\n"
@@ -1075,6 +1119,8 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &sig, NULL);
     // a hangup ends the host as a terminate does: the default action would kill it with its JACK clients still open
     sigaction(SIGHUP, &sig, NULL);
+    sig.sa_handler = end_late;
+    sigaction(SIGALRM, &sig, NULL);
 
     protocol_verbose(verbose);
 
@@ -1087,6 +1133,7 @@ int main(int argc, char **argv)
     effects_finish();
     protocol_remove_commands();
 
+    // omx-contract: atomic read: finish writes only 0, on any thread; the one 1 is this thread's, before the loop above
     assert(!atomic_load(&running));
     return 0;
 }

@@ -50,6 +50,7 @@
 #include <unistd.h>
 
 #include <omx-clap/host.h>
+#include <omx-contract/check.h>
 #include "thread_pool.h"
 
 
@@ -385,13 +386,17 @@ void thread_pool_release(void)
     pthread_mutex_unlock(&g_pool_lock);
 }
 
+/** The helpers set to the audio thread's scheduling (thread_pool.h).
+ * PRE: `line` has room for `size` bytes, or is NULL.
+ * POST: 1 when they were changed or that was refused, 0 when there was nothing to do; `line` is a text either way. */
 int thread_pool_follow(char *line, size_t size)
 {
     struct sched_param param;
     int tid, policy, want, changed = 0, err = 0;
     uint32_t i, count;
 
-    if (line && size)
+    OMXC_PRE(line == NULL || size != 0);
+    if (line)
         line[0] = '\0';
     pthread_mutex_lock(&g_pool_lock);
     tid = atomic_load_explicit(&g_audio_tid, memory_order_relaxed);
@@ -400,6 +405,8 @@ int thread_pool_follow(char *line, size_t size)
         pthread_mutex_unlock(&g_pool_lock);
         return 0;
     }
+    // PipeWire's audio threads carry this flag in the class the kernel answers
+    policy &= ~SCHED_RESET_ON_FORK;
     want = (policy == SCHED_FIFO || policy == SCHED_RR) ? param.sched_priority : 0;
     if (want == g_priority || want == g_follow_refused)
     {
@@ -429,6 +436,7 @@ int thread_pool_follow(char *line, size_t size)
                                           : "thread pool: helpers follow the audio thread: the normal class", want);
     }
     pthread_mutex_unlock(&g_pool_lock);
+    OMXC_POST(line == NULL || memchr(line, '\0', size) != NULL);
     return changed || err ? 1 : 0;
 }
 

@@ -8,19 +8,23 @@
 #   - the JSON holds the same data as the text: every plugin, parameter, port, note name, latency, voice figure, resource
 #     hint, panel count, control layout count, meter, parameter contract, preset and file failure the text lists, each
 #     with the same value.
+# A fixture whose scan gives an error is named with it, unless it is one of MEANT_TO_FAIL: both outputs saying the same error is
+# no difference, and the lines the fixture was there for are not held.
 # The fields only the JSON carries (description, url, remote controls, enum labels, the panel's tables, ports' ids) are
 # held by the schema alone.
 #
 #   scan-json-check.py [--self-test] <omx-clap-scan> <schema> <fixture>...
 #
 # --self-test runs the check once clean and once for each of a set of breaks, a field of the JSON changed after the scan,
-# and each must be named; and requires that the fixtures between them list every
+# and each must be named, and once with a fixture that does not load; and requires that the fixtures between them list every
 # kind of line the text has, so a fixture that goes missing is a failure and not a narrower test.
 # Exit 0 held; 1 a difference; 2 usage.
 import copy, json, math, os, re, subprocess, sys, tempfile
 
 LINE_KINDS = ('param', 'in ', 'out', 'passthrough', 'note ports', 'note name', 'latency', 'voices', 'resource hints',
               'panel', 'control layout', 'meter', 'contract', 'preset', 'error')
+# the fixtures whose scan is an error by design, by file name; the broken and the absent file are main()'s own
+MEANT_TO_FAIL = ('crash.clap',)
 
 
 # ---- a validator for the part of JSON Schema the schema file uses ----
@@ -338,6 +342,18 @@ def differences(text_files, json_files):
                     bad.append(f'{where} {a["id"]}: {key}: text {a.get(key)!r}, JSON {b.get(key)!r}')
     return bad
 
+def unmeant_errors(text):
+    """every error the text gives for a file that is not of MEANT_TO_FAIL, or for one of its plugins"""
+    bad = []
+    for f in parse_text(text):
+        if os.path.basename(f['path']) in MEANT_TO_FAIL:
+            continue
+        if 'error' in f:
+            bad.append(f'{f["path"]}: the scan gave an error, which this fixture is not meant to: {f["error"]}')
+        bad += [f'{f["path"]} {p["id"]}: the scan gave an error, which this fixture is not meant to: {p["error"]}'
+                for p in f['plugins'] if 'error' in p]
+    return bad
+
 def check(binary, schema, args, mutate=None):
     """the differences between the text and the JSON of one scan, and the schema's complaints about the JSON"""
     rc_t, text = scan(binary, args, False)
@@ -436,6 +452,8 @@ def main(argv):
     seen, status = set(), 0
     for args in runs:
         bad, text = check(binary, schema, args)
+        if len(args) == 1:
+            bad += unmeant_errors(text)
         seen |= kinds_in(text)
         label = ' '.join(os.path.basename(a) for a in args) if len(args) < 3 else f'{len(args)} paths'
         if bad:
@@ -456,6 +474,14 @@ def main(argv):
         status = 1
         print(f'FAIL the broken and the absent file gave {codes} as failures, two expected')
     if self_test:
+        unloadable = os.path.join(scratch, 'fake.clap')
+        open(unloadable, 'w').write('not a plugin\n')
+        bad = unmeant_errors(scan(binary, [unloadable], False)[1])
+        if bad:
+            print(f'ok   self-test: a fixture that does not load is named ({bad[0][-80:]})')
+        else:
+            status = 1
+            print('FAIL self-test: a fixture that does not load was not named')
         everything = runs[-1]
         for name, mutate in sabotages(json.loads(raw)):
             bad, _ = check(binary, schema, everything, mutate)

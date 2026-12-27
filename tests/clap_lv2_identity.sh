@@ -30,9 +30,9 @@
 # LV2_DIR:          the directory holding the LV2 bundle, the LV2_PATH of every arm (default /usr/lib64/lv2)
 # LV2_BUNDLE:       the bundle's directory name in LV2_DIR (default omx-delay.lv2)
 # LV2_URI:          the plugin's URI (default urn:openmixer:delay)
-# IDENTITY_PARAMS:  "<lv2 symbol> <the CLAP twin's id> <the LV2 port index> <value>" per line, the settings every arm
-#                   takes: mod-host by the symbol, the clap arm by the twin's id, the lv2 arm by the symbol (and reads
-#                   it back by the port index, the adapter's CLAP id), inproc by the port index
+# IDENTITY_PARAMS:  "<lv2 symbol> <the CLAP twin's id> <value>" per line, the settings every arm takes: mod-host by the
+#                   symbol, the clap arm by the twin's id, the lv2 arm by the symbol (and reads it back by the port's
+#                   index, the adapter's CLAP id), inproc by the index, which the bundle says
 # BYPASS_SYMBOL:    the lv2:enabled port's symbol (default enabled)
 # SETTLE_LATENCY:   the latency the plugin reports once it runs, when it reports one after its first activate: the
 #                   adapter holds a new latency, then restarts the plugin (docs/lv2-compatibility.md), and the first
@@ -53,7 +53,7 @@ if [ -n "${IDENTITY_FIXTURE:-}" ]; then
     lv2_uri=${LV2_URI:-urn:openmixer:test:host-fixture}
     plugin=${CLAP_TEST_PLUGIN:-}
     clap_id=${CLAP_ID:-}
-    params=${IDENTITY_PARAMS:-"gain_db - 3 -12.5"}
+    params=${IDENTITY_PARAMS:-"gain_db - -12.5"}
     settle=${SETTLE_LATENCY:-7}
 else
     arms=${IDENTITY_ARMS:-modhost clap lv2 inproc}
@@ -63,12 +63,12 @@ else
     plugin=${CLAP_TEST_PLUGIN:-/usr/lib/clap/omx-delay.clap}
     settle=${SETTLE_LATENCY:-}
     clap_id=${CLAP_ID:-org.openmixer.delay}
-    # LV2 symbol, the CLAP twin's id, the LV2 port index, value: the same settings on every arm
-    params=${IDENTITY_PARAMS:-"fxDelayTime 0 4 5
-fxDelayFeedback 1 5 0.3
-mix 3 7 1.0
-tone 2 6 0.3
-pingpong 4 8 0"}
+    # LV2 symbol, the CLAP twin's id, value: the same settings on every arm
+    params=${IDENTITY_PARAMS:-"fxDelayTime 0 5
+fxDelayFeedback 1 0.3
+mix 3 1.0
+tone 2 0.3
+pingpong 4 0"}
 fi
 mod_host=${MOD_HOST:-$(command -v mod-host || echo mod-host)}
 bypass_symbol=${BYPASS_SYMBOL:-enabled}
@@ -179,6 +179,16 @@ if has inproc; then
     [ "$line" = ready ]; step $? "inproc ready at $rate Hz, omx-clap-host's configuration (OMX_BENCH_GUARDS=off)"
 fi
 
+# the index the bundle gives the plugin's port of a symbol; nothing when it has none. A port says its index before its
+# symbol, and a file may hold several plugins, each opened by its URI at the start of a line
+port_index() {
+    awk -v uri="<$lv2_uri>" -v symbol="\"$1\"" '
+        /^</ { ours = index($0, uri) == 1 }
+        ours { for (i = 1; i < NF; i++) {
+            if ($i == "lv2:index") at = $(i + 1)
+            if ($i == "lv2:symbol" && $(i + 1) == symbol) { print at; exit }
+        } }' "$lv2_dir/$bundle"/*.ttl
+}
 # a command to an arm, its reply
 send() {
     local arm=$1 cmd=$2 reply
@@ -279,7 +289,9 @@ has modhost && expect modhost "add $lv2_uri 0" "resp 0"
 has clap && expect clap "add clap:$plugin#$clap_id 1" "resp 1"
 expect lv2 "add lv2:$lv2_uri 2" "resp 2"
 has inproc && expect inproc "add lv2 $lv2_dir/$bundle $lv2_uri 3" "resp 3"
-while read -r symbol id index value; do
+while read -r symbol id value; do
+    index=$(port_index "$symbol")
+    [ -n "$index" ] || { step 1 "$lv2_dir/$bundle says the index of the port $symbol"; continue; }
     has modhost && expect modhost "param_set 0 $symbol $value" "resp 0"
     has clap && expect clap "param_set 1 $id $value" "resp 0"
     expect lv2 "param_set 2 $symbol $value" "resp 0"
