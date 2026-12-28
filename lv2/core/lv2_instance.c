@@ -2889,6 +2889,7 @@ void lv2_instance_free(struct lv2_instance *in)
     pthread_mutex_destroy(&in->activate_lock);
     free(in->audio);
     free(in->controls);
+    free(in->bound);
     free(in->shown);
     free(in->ran);
     free(in->stated);
@@ -2926,9 +2927,11 @@ void lv2_instance_free(struct lv2_instance *in)
 
 /** The preset `uri` as lv2_instance_state_take takes a state (lv2_core.h).
  * PRE: none (a NULL `in` or `uri` is refused with -1; a NULL `why` is not written).
- * POST: 0, 1 or -1 as lv2_instance_state_take answers; -1 with `why` hosting.preset.not-found for no such preset. */
+ * POST: 0, 1 or -1 as lv2_instance_state_take answers; -1 with `why` hosting.preset.not-found for no such preset, or one
+ * whose file gives nothing to apply; the held state is the one before for every -1. */
 int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[LV2_CORE_WHY_MAX])
 {
+    const char *before;
     char *text;
     int rc;
 
@@ -2937,15 +2940,13 @@ int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[
         lv2_why_set(why, LV2_CODE_PRESET_NOT_FOUND);
         return -1;
     }
+    before = in->state_text;
     text = lv2_plugin_preset_text(in->plugin, uri, &in->map, &in->unmap);
     if (!text)
-    {
         lv2_why_set(why, LV2_CODE_PRESET_NOT_FOUND);
-        return -1;
-    }
-    rc = lv2_instance_state_take(in, text, why);
+    rc = text ? lv2_instance_state_take(in, text, why) : -1;
     free(text);
-    OMXC_POST(rc >= -1 && rc <= 1);
+    OMXC_POST(rc >= -1 && rc <= 1 && (rc != -1 || in->state_text == before));
     return rc;
 }
 

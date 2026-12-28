@@ -63,6 +63,16 @@ Verbs
   file -524 (`PRESET_INVALID`): the codes the domain plugin-hostd-protocol declares for `preset_show`, not `preset_load`'s
   `resp -104 <code>`.
 
+An LV2 preset's file stays parsed after its load, so the same preset, or another one in that file, loads without reading
+it again. Every load compares the file's device, inode, size and times of last write and last change (to the nanosecond)
+with those it was read at, and a file that differs is read again. The files kept are 16 MiB together at most
+(`OMX_HOSTED_STAGE_STATE_MAX_BYTES`, the largest state a load takes), the one used longest ago let go first; a larger
+file is read at each load. `preset_list` lets go of all of them and reads every file as it is then.
+
+An LV2 preset with nothing to apply is refused with the same `-104`, and the plugin keeps its values: its file is gone,
+cannot be read, or states no port value and no property of the preset, also when an earlier load read it. A preset of a
+plugin with no input control may hold nothing: it loads while its file can be read.
+
 After a load the host reports every parameter whose value the load moved as mod-host's `param_set <N> <symbol> <value>`
 feedback line, the same line a value the plugin moves by itself gives (plugin-hostd relays it as the parameter-feedback
 event). The plugin's own output events go out first, then each value that is not the one the controllers know, once: in
@@ -116,7 +126,7 @@ A refused preset verb answers `resp -104 <code>`, the code one of plugin-hostd's
 
 | Code | When |
 |---|---|
-| `PRESET_NOT_OFFERED` | the key names no preset of the plugin, or the plugin offers no `clap.preset-load` for a key of `preset_get` |
+| `PRESET_NOT_OFFERED` | the key names no preset of the plugin, or an LV2 preset whose file gives nothing to apply, or the plugin offers no `clap.preset-load` for a key of `preset_get` |
 | `PRESET_INVALID` | the file cannot be read or written, is not JSON, lacks a field, or has a state body that is not base64 |
 | `PRESET_NEEDS_STATE` | the file carries state and the plugin has no `clap.state` to take it |
 | `PRESET_PLUGIN_CHANGED` | the file's plugin id, version or fingerprint is not the instance's; an unknown format version also answers it with `PRESET_INVALID` |

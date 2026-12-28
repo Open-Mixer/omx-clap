@@ -99,7 +99,8 @@ int effects_get_parameter(int effect_id, const char *control_symbol, float *valu
  * LV2 plugin's presets only the one loaded is read.
  * PRE: `location` is not NULL.
  * POST: SUCCESS with the preset applied; plugin-hostd-protocol's PRESET_NOT_APPLIED for one taken and not applied yet;
- * ERR_HOST_INVALID_PRESET_URI for one the plugin does not offer; ERR_INVALID_OPERATION for a plugin that loads no preset;
+ * ERR_HOST_INVALID_PRESET_URI, the plugin's values as they were, for one the plugin does not offer and for an LV2 preset
+ * whose file is gone, cannot be read or holds nothing of it; ERR_INVALID_OPERATION for a plugin that loads no preset;
  * ERR_INSTANCE_NON_EXISTS for no such instance. */
 int effects_preset_load(int effect_id, const char *location);
 /* preset_list: the count of the plugin's own presets, listed again and kept for preset_get */

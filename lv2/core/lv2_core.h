@@ -911,8 +911,9 @@ uint32_t lv2_instance_options_told(const struct lv2_instance *in);
 /** [main] The state of the preset `uri` (a pset:Preset that lv2:appliesTo this plugin), as lv2_instance_state_take gives a
  * state to the plugin.
  * PRE: none (a NULL `in` or `uri` is refused with -1; a NULL `why` is not written).
- * POST: 0 or 1 as lv2_instance_state_take answers; -1 with `why`: hosting.preset.not-found when the bundle holds no such
- * preset for this plugin, the held state then unchanged. */
+ * POST: 0 or 1 as lv2_instance_state_take answers, the preset's values taken or held; -1 with `why`, the held state and the
+ * plugin's values unchanged: hosting.preset.not-found when the bundle holds no such preset for this plugin, or its file is
+ * gone, cannot be read or holds nothing of it (lv2_plugin_preset_text). */
 int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[LV2_CORE_WHY_MAX]);
 
 

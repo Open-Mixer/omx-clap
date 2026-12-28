@@ -64,6 +64,7 @@
 #include <plugin-hostd-protocol/numbers.h>
 
 #include <omx-clap/abi_guard.h>
+#include <omx-clap/hosted_stage_limits.h>
 #include "lv2_core_internal.h"
 #include "lv2_param_order.h"
 #include "lv2_ll_midi.h"
@@ -78,6 +79,11 @@
 
 #define LV2_CORE_IS_SIDECHAIN           "http://lv2plug.in/ns/lv2core#isSideChain"
 #define LV2_RDFS_LABEL                  "http://www.w3.org/2000/01/rdf-schema#label"
+#define LV2_RDFS_SEE_ALSO               "http://www.w3.org/2000/01/rdf-schema#seeAlso"
+
+/* the most bytes of preset files the world keeps parsed (struct preset_file): the largest state the core loads, so what
+ * is kept for later loads is never more text than one load may bring */
+#define PRESET_FILES_KEPT_MAX_BYTES     ((off_t)OMX_HOSTED_STAGE_STATE_MAX_BYTES)
 
 /* every lilv entry point this unit calls: one list, so a call the table lacks is a build error */
 #define OMX_LILV_FNS(X) \
@@ -96,7 +102,8 @@
     X(lilv_nodes_contains) X(lilv_nodes_free) X(lilv_file_uri_parse) X(lilv_free) X(lilv_node_is_blank) X(lilv_nodes_size) \
     X(lilv_plugin_get_value) X(lilv_world_find_nodes) X(lilv_world_ask) X(lilv_world_get_symbol) \
     X(lilv_state_new_from_world) X(lilv_state_restore) X(lilv_state_free) X(lilv_state_new_from_instance) \
-    X(lilv_state_to_string) X(lilv_state_set_label) X(lilv_state_save) X(lilv_state_new_from_string) X(lilv_world_load_resource) X(lilv_world_unload_resource)
+    X(lilv_state_to_string) X(lilv_state_set_label) X(lilv_state_save) X(lilv_state_new_from_string) X(lilv_world_load_resource) X(lilv_world_unload_resource) \
+    X(lilv_state_get_num_properties) X(lilv_state_emit_port_values)
 
 
 /*
@@ -118,7 +125,7 @@ enum
     N_AUDIO, N_CONTROL, N_CV, N_ATOM, N_EVENT, N_INPUT, N_OUTPUT, N_DESIGNATION, N_ENABLED, N_LATENCY,
     N_REPORTS_LATENCY, N_INTEGER, N_TOGGLED, N_SAMPLE_RATE, N_ENUMERATION, N_NOT_ON_GUI, N_TRIGGER, N_LOGARITHMIC,
     N_SUPPORTS, N_BUFFER_TYPE, N_SEQUENCE, N_PATCH_MESSAGE, N_RSZ_MIN, N_PATCH_WRITABLE, N_PATCH_READABLE, N_PATCH_PARAMETER,
-    N_RDF_TYPE, N_RDFS_RANGE, N_RDFS_LABEL, N_SYMBOL, N_MINIMUM, N_MAXIMUM, N_DEFAULT,
+    N_RDF_TYPE, N_RDFS_RANGE, N_RDFS_LABEL, N_RDFS_SEE_ALSO, N_SYMBOL, N_MINIMUM, N_MAXIMUM, N_DEFAULT,
     N_ATOM_FLOAT, N_ATOM_DOUBLE, N_ATOM_INT, N_ATOM_LONG, N_ATOM_BOOL, N_ATOM_STRING, N_ATOM_PATH, N_MIDI_EVENT, N_TIME_POSITION,
     N_IS_SIDECHAIN, N_PG_GROUP, N_PG_SIDECHAIN_OF, N_PG_MAIN_INPUT, N_PG_MAIN_OUTPUT, N_NAME, N_LABEL, N_PSET_PRESET, N_APPLIES_TO, N_UNIT,
     N_RANGE_STEPS, N_STATE_STATE, N_LL_MIDI, N_INSTRUMENT, N_DISPLAY_PRIORITY, N_MIDI_MPE, N_COUNT
@@ -156,6 +163,7 @@ static const char *const NODE_URIS[N_COUNT] =
     [N_INSTRUMENT] = LV2_CORE__InstrumentPlugin,
     [N_RDFS_RANGE] = "http://www.w3.org/2000/01/rdf-schema#range",
     [N_RDFS_LABEL] = "http://www.w3.org/2000/01/rdf-schema#label",
+    [N_RDFS_SEE_ALSO] = LV2_RDFS_SEE_ALSO,
     [N_SYMBOL] = LV2_CORE__symbol,
     [N_MINIMUM] = LV2_CORE__minimum,
     [N_MAXIMUM] = LV2_CORE__maximum,
@@ -200,6 +208,19 @@ struct lv2_bundle
     struct lv2_bundle *next;
 };
 
+/* A file a preset names (rdfs:seeAlso), as it stood before it was parsed. A file is the same while its device, inode,
+ * size, and times of last write and last change (to the nanosecond) are. */
+struct preset_file
+{
+    char *path;
+    char *preset;       // the URI of a preset that names it: lilv unloads a file by its preset
+    dev_t dev;
+    ino_t ino;
+    off_t size;
+    struct timespec mtime, ctime;
+    struct preset_file *next;
+};
+
 
 /*
 ************************************************************************************************************************
@@ -215,6 +236,7 @@ static struct
     struct lv2_bundle *bundles;
     char **data;        // the data bundles loaded into the world (lv2_world_load_data), kept as a plugin's bundle is
     size_t ndata;
+    struct preset_file *kept;   // the preset files left parsed in the world, the last used first
 } g;
 
 
@@ -2534,6 +2556,292 @@ int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *
     return 0;
 }
 
+/** A list of files freed, its names with it.
+ * PRE: none (NULL is no list); the list is out of g.kept.
+ * POST: none. */
+static void preset_files_free(struct preset_file *f)
+{
+    while (f)
+    {
+        struct preset_file *next = f->next;
+
+        free(f->path);
+        free(f->preset);
+        free(f);
+        f = next;
+    }
+}
+
+/** The files of this disk the preset `node` names, each as it stands now. `*all` is 0 when one of them cannot be told by
+ * its stat: it is missing, is no file of this disk, or memory ran out.
+ * PRE: the world is loaded, `node` is a URI.
+ * POST: a list for preset_files_free, each with its path and preset; NULL when there is none. */
+static struct preset_file *preset_files(const LilvNode *node, int *all)
+{
+    LilvNodes *names;
+    LilvIter *it;
+    struct preset_file *files = NULL;
+
+    OMXC_PRE(g.world && node && L.lilv_node_is_uri(node));
+    *all = 1;
+    names = L.lilv_world_find_nodes(g.world, node, g.node[N_RDFS_SEE_ALSO], NULL);
+    for (it = names ? L.lilv_nodes_begin(names) : NULL; it && !L.lilv_nodes_is_end(names, it); it = L.lilv_nodes_next(names, it))
+    {
+        const LilvNode *name = L.lilv_nodes_get(names, it);
+        char *path = L.lilv_node_is_uri(name) ? L.lilv_file_uri_parse(L.lilv_node_as_uri(name), NULL) : NULL;
+        struct preset_file *f = path ? calloc(1, sizeof(*f)) : NULL;
+        struct stat st;
+
+        if (f && stat(path, &st) == 0 && (f->path = strdup(path)) && (f->preset = strdup(L.lilv_node_as_uri(node))))
+        {
+            f->dev = st.st_dev;
+            f->ino = st.st_ino;
+            f->size = st.st_size;
+            f->mtime = st.st_mtim;
+            f->ctime = st.st_ctim;
+            f->next = files;
+            files = f;
+        }
+        else
+        {
+            preset_files_free(f);
+            *all = 0;
+        }
+        if (path)
+            L.lilv_free(path);
+    }
+    if (names)
+        L.lilv_nodes_free(names);
+    OMXC_POST(!files || (files->path && files->preset));
+    return files;
+}
+
+/** The sizes of the files of a list, together.
+ * PRE: none (NULL is no list).
+ * POST: 0 or more. */
+static off_t preset_files_bytes(const struct preset_file *f)
+{
+    off_t sum = 0;
+
+    for (; f; f = f->next)
+        sum += f->size;
+    OMXC_POST(sum >= 0);
+    return sum;
+}
+
+/** 1 when two times of a file are one, to the nanosecond.
+ * PRE: both are given.
+ * POST: 0 or 1. */
+static int same_time(const struct timespec *a, const struct timespec *b)
+{
+    int same;
+
+    OMXC_PRE(a && b);
+    same = a->tv_sec == b->tv_sec && a->tv_nsec == b->tv_nsec;
+    OMXC_POST(same == 0 || same == 1);
+    return same;
+}
+
+/** Where the kept file `path` hangs in g.kept.
+ * PRE: `path` is given.
+ * POST: the link that holds it, the list's last (NULL) link when it is not kept. */
+static struct preset_file **kept_find(const char *path)
+{
+    struct preset_file **at;
+
+    OMXC_PRE(path);
+    for (at = &g.kept; *at && strcmp((*at)->path, path) != 0; at = &(*at)->next)
+        ;
+    OMXC_POST(!*at || strcmp((*at)->path, path) == 0);
+    return at;
+}
+
+/** 1 when every file of `files` is kept and has not changed since it was parsed.
+ * PRE: none.
+ * POST: 1 for no file at all; nothing is read. */
+static int preset_files_kept(const struct preset_file *files)
+{
+    int kept = 1;
+
+    for (; files && kept; files = files->next)
+    {
+        const struct preset_file *k = *kept_find(files->path);
+
+        if (!k || k->dev != files->dev || k->ino != files->ino || k->size != files->size ||
+            !same_time(&k->mtime, &files->mtime) || !same_time(&k->ctime, &files->ctime))
+            kept = 0;
+    }
+    OMXC_POST(kept == 0 || kept == 1);
+    return kept;
+}
+
+/** The files of the preset `node` taken out of the world, and out of the kept ones.
+ * PRE: the world is loaded, `node` is a URI.
+ * POST: the next load of a preset that names one of them reads it from the disk. */
+static void preset_files_unload(const LilvNode *node)
+{
+    const char *uri;
+    LilvNodes *names;
+    LilvIter *it;
+    struct preset_file **at, *gone;
+
+    OMXC_PRE(g.world && node && L.lilv_node_is_uri(node));
+    uri = L.lilv_node_as_uri(node);
+    names = L.lilv_world_find_nodes(g.world, node, g.node[N_RDFS_SEE_ALSO], NULL);
+    L.lilv_world_unload_resource(g.world, node);
+    for (it = names ? L.lilv_nodes_begin(names) : NULL; it && !L.lilv_nodes_is_end(names, it); it = L.lilv_nodes_next(names, it))
+    {
+        const LilvNode *name = L.lilv_nodes_get(names, it);
+        char *path = L.lilv_node_is_uri(name) ? L.lilv_file_uri_parse(L.lilv_node_as_uri(name), NULL) : NULL;
+
+        if (path && *(at = kept_find(path)))
+        {
+            gone = *at;
+            *at = gone->next;
+            gone->next = NULL;
+            preset_files_free(gone);
+        }
+        if (path)
+            L.lilv_free(path);
+    }
+    if (names)
+        L.lilv_nodes_free(names);
+    // and what was kept by this preset's name alone
+    for (at = &g.kept; *at;)
+        if (!strcmp((*at)->preset, uri))
+        {
+            gone = *at;
+            *at = gone->next;
+            gone->next = NULL;
+            preset_files_free(gone);
+        }
+        else
+            at = &(*at)->next;
+    OMXC_POST(!*at);
+}
+
+/** The kept files let go, the one used longest ago first, until they and `more` bytes are within `most`.
+ * PRE: the world is loaded, 0 <= `more` <= `most`.
+ * POST: they are within it, unless memory ran out. */
+static void preset_files_trim(off_t more, off_t most)
+{
+    off_t bytes = preset_files_bytes(g.kept);
+    int named = 1;
+
+    OMXC_PRE(g.world && more >= 0 && more <= most);
+    while (named && g.kept && bytes + more > most)
+    {
+        struct preset_file *last = g.kept;
+        LilvNode *node;
+
+        while (last->next)
+            last = last->next;
+        node = L.lilv_new_uri(g.world, last->preset);
+        named = node != NULL;       // no memory for a name: they stay until the next load
+        if (named)
+        {
+            preset_files_unload(node);
+            L.lilv_node_free(node);
+            bytes = preset_files_bytes(g.kept);
+        }
+    }
+    OMXC_POST(!named || bytes + more <= most);
+}
+
+/** The statements of the preset `node` in the world, its files parsed only when they are not kept from an earlier load or
+ * have changed since (struct preset_file). They stay parsed for the next load while they fit
+ * PRESET_FILES_KEPT_MAX_BYTES. On the main thread, as every call of this unit.
+ * PRE: the world is loaded, `node` is a URI, `whole` is given.
+ * POST: 1 when its files stay in the world, 0 when the caller has to unload them once it has read the state; `*whole` is 1
+ * when every file it names was read to its end, and only then does one stay. */
+static int preset_files_load(const LilvNode *node, int *whole)
+{
+    struct preset_file *files, *f, *next, **at;
+    off_t bytes;
+    int all, keep, held, named = 0, parsed;
+
+    OMXC_PRE(g.world && node && L.lilv_node_is_uri(node) && whole);
+    files = preset_files(node, &all);       // before the parse: a file written during it differs at the next load
+    bytes = preset_files_bytes(files);
+    keep = all && bytes <= PRESET_FILES_KEPT_MAX_BYTES;
+    held = all && preset_files_kept(files);
+    for (f = files; f; f = f->next)
+        named++;
+    if (!held)
+    {
+        preset_files_unload(node);
+        if (keep)
+            preset_files_trim(bytes, PRESET_FILES_KEPT_MAX_BYTES);
+    }
+    // lilv parses what the world does not hold, and counts the files it read to their end: one it cannot open or parse is
+    // none of them, and is not kept
+    parsed = L.lilv_world_load_resource(g.world, node);
+    *whole = held || (all && parsed >= named);
+    keep = keep && *whole;
+    for (f = keep ? files : NULL; f; f = next)
+    {
+        struct preset_file *old = *(at = kept_find(f->path));
+
+        next = f->next;
+        if (old)
+        {
+            *at = old->next;
+            old->next = NULL;
+            preset_files_free(old);
+        }
+        f->next = g.kept;
+        g.kept = f;
+    }
+    if (!keep)
+        preset_files_free(files);
+    OMXC_POST((keep == 0 || keep == 1) && (!keep || *whole));
+    return keep;
+}
+
+/** lilv_state_emit_port_values' receiver: each port value counted.
+ * PRE: `user` is a uint32_t.
+ * POST: it is one more. */
+static void port_value_count(const char *symbol, void *user, const void *value, uint32_t size, uint32_t type)
+{
+    uint32_t *n = user;
+
+    (void)symbol;
+    (void)value;
+    (void)size;
+    (void)type;
+    OMXC_PRE(n);
+    ++*n;
+    OMXC_POST(*n > 0);
+}
+
+/** 1 when a state holds something to apply: a port's value or a property.
+ * PRE: `state` is given.
+ * POST: 0 or 1; 0 is what lilv makes of a preset only the manifest speaks of. */
+static int state_holds(const LilvState *state)
+{
+    uint32_t n = 0;
+
+    OMXC_PRE(state);
+    L.lilv_state_emit_port_values(state, port_value_count, &n);
+    n += L.lilv_state_get_num_properties(state);
+    OMXC_POST(n < UINT32_MAX);
+    return n > 0;
+}
+
+/** 1 when the plugin has a control a preset can set.
+ * PRE: `p` is given.
+ * POST: 0 or 1; a preset saved from a plugin with none may rightly hold nothing. */
+static int plugin_has_input_control(const struct lv2_plugin *p)
+{
+    uint32_t k;
+
+    OMXC_PRE(p);
+    for (k = 0; k < p->n_controls && p->controls[k].kind != LV2_CONTROL_INPUT; k++)
+        ;
+    OMXC_POST(k <= p->n_controls);
+    return k < p->n_controls;
+}
+
 char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_URID_Map *map, LV2_URID_Unmap *unmap)
 {
     static const char APPLIES_TO[] = "http://lv2plug.in/ns/lv2core#appliesTo";
@@ -2541,7 +2849,7 @@ char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_UR
     LilvNodes *nodes;
     LilvState *state;
     char *text, *out;
-    int ours;
+    int ours, kept, whole, holds;
 
     if (!p || !p->uri_node || !g.world || !uri || !map || !unmap)
         return NULL;
@@ -2566,19 +2874,28 @@ char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_UR
         L.lilv_node_free(node);
         return NULL;
     }
-    // lilv reads a preset's statements on demand: the resource is loaded for the state, then unloaded
-    L.lilv_world_load_resource(g.world, node);
+    // lilv reads a preset's statements on demand: its files are loaded for the state, and kept for the next load
+    kept = preset_files_load(node, &whole);
     state = L.lilv_state_new_from_world(g.world, map, node);
-    L.lilv_world_unload_resource(g.world, node);
+    if (!kept)
+        preset_files_unload(node);
     L.lilv_node_free(node);
     if (!state)
         return NULL;
+    // lilv makes an empty state of the manifest's statements alone, whatever became of the file
+    holds = state_holds(state);
+    if (!holds && (!whole || plugin_has_input_control(p)))
+    {
+        L.lilv_state_free(state);
+        return NULL;
+    }
     text = L.lilv_state_to_string(g.world, map, unmap, state, uri, NULL);
     L.lilv_state_free(state);
     if (!text)
         return NULL;
     out = strdup(text);
     L.lilv_free(text);
+    OMXC_POST(!out || (out[0] && (holds || (whole && !plugin_has_input_control(p)))));
     return out;
 }
 
@@ -2654,9 +2971,11 @@ int lv2_bundle_presets(const struct lv2_bundle *b, lv2_preset_fn fn, void *ctx)
     held = calloc(b->count ? b->count : 1u, sizeof(*held));
     if (!held)
         return -1;
+    // the files kept for preset loads go first: a listing reads every file as it is on the disk now
+    preset_files_trim(0, 0);
     for (i = 0; i < b->count && !stopped; i++)
         listed += plugin_presets(b, i, fn, ctx, &stopped, &held[i]);
-    // the listing done, every preset it loaded is unloaded: the world holds no preset's statements after it, as before
+    // the listing done, every preset it loaded is unloaded: the world holds no preset's statements after it
     for (i = 0; i < b->count; i++)
     {
         for (it = held[i] ? L.lilv_nodes_begin(held[i]) : NULL; it && !L.lilv_nodes_is_end(held[i], it);
@@ -2667,6 +2986,7 @@ int lv2_bundle_presets(const struct lv2_bundle *b, lv2_preset_fn fn, void *ctx)
             L.lilv_nodes_free(held[i]);
     }
     free(held);
+    OMXC_POST(listed >= 0);
     return listed;
 }
 

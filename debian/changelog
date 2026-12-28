@@ -1,3 +1,13 @@
+omx-clap (0.45.2) unstable; urgency=medium
+
+  * An LV2 preset whose file is gone, or holds nothing, is refused, and the
+    plugin keeps its values. Before, the preset was reported as loaded.
+  * An LV2 preset's file is read once, and again only when it changed: loading
+    the same preset a second time no longer reads the disk.
+  * An LV2 plugin that is removed frees the table of its ports.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Mon, 28 Dec 2026 02:45:00 +0100
+
 omx-clap (0.45.1) unstable; urgency=medium
 
   * The tests of the package pass on arm64 with branch protection: two

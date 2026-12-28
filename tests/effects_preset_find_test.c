@@ -45,11 +45,31 @@ static int gain_of(int i)
     return -1 - i % 50;
 }
 
+/* the file of preset `i` in `dir`: its label, its gain, and `pad` bytes of comment after them */
+static int write_preset(const char *dir, int i, int gain, size_t pad)
+{
+    static const char LINE[] = "# padding\n";
+    char path[PATH_MAX + 128];
+    FILE *preset;
+    size_t n;
+
+    snprintf(path, sizeof(path), "%s/preset-%03d.ttl", dir, i);
+    if (!(preset = fopen(path, "w")))
+        return -1;
+    fprintf(preset, "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n"
+                    "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+                    "<> a pset:Preset ; lv2:appliesTo <" FIXTURE_URI "> ; rdfs:label \"Preset %03d\" ;\n"
+                    "    lv2:port [ lv2:symbol \"gain_db\" ; pset:value %d.0 ] .\n", i, gain);
+    for (n = 0; n < pad; n += sizeof(LINE) - 1u)
+        fputs(LINE, preset);
+    return fclose(preset) == 0 ? 0 : -1;
+}
+
 /* the presets bundle at `dir`: the manifest with each preset's kind, plugin and file, and a file for each */
 static int write_presets(const char *dir)
 {
     char path[PATH_MAX + 128];
-    FILE *manifest, *preset;
+    FILE *manifest;
     int i, bad = 0;
 
     if (mkdir(dir, 0777) != 0 && errno != EEXIST)
@@ -62,17 +82,7 @@ static int write_presets(const char *dir)
     for (i = 0; i < PRESETS; i++)
     {
         fprintf(manifest, "<preset-%03d.ttl> a pset:Preset ; lv2:appliesTo <" FIXTURE_URI "> ; rdfs:seeAlso <preset-%03d.ttl> .\n", i, i);
-        snprintf(path, sizeof(path), "%s/preset-%03d.ttl", dir, i);
-        if (!(preset = fopen(path, "w")))
-        {
-            bad = 1;
-            break;
-        }
-        fprintf(preset, "@prefix lv2: <http://lv2plug.in/ns/lv2core#> .\n@prefix pset: <http://lv2plug.in/ns/ext/presets#> .\n"
-                        "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
-                        "<> a pset:Preset ; lv2:appliesTo <" FIXTURE_URI "> ; rdfs:label \"Preset %03d\" ;\n"
-                        "    lv2:port [ lv2:symbol \"gain_db\" ; pset:value %d.0 ] .\n", i, gain_of(i));
-        bad |= fclose(preset) != 0;
+        bad |= write_preset(dir, i, gain_of(i), 0) != 0;
     }
     return fclose(manifest) != 0 || bad ? -1 : 0;
 }
@@ -88,6 +98,54 @@ static void load_reads(const char *uri, int want, float gain, int files, const c
     CHECK(got == want, "%s: the load answers %d (%d)", what, want, got);
     CHECK(effects_get_parameter(0, "gain_db", &value) == SUCCESS && value == gain, "%s: the gain is %g (%g)", what, gain, value);
     CHECK(read == files, "%s: %d preset files read (%d)", what, files, read);
+}
+
+/* a preset loaded again reads nothing while its file is the same; a file written again or removed is seen at the next
+ * load, and one that gives nothing is refused; the files kept are within their bound, the one used longest
+ * ago let go first. `dir` holds the presets */
+static void kept_files(const char *dir)
+{
+    // two of these are past the bound together, and each is within it; one of the last kind is past it alone
+    const size_t half = OMX_HOSTED_STAGE_STATE_MAX_BYTES / 2u + 1u, whole = OMX_HOSTED_STAGE_STATE_MAX_BYTES + 1u;
+    char uri[4][PATH_MAX + 128], path[PATH_MAX + 128], reply[1024] = "";
+    FILE *other;
+    int i;
+
+    for (i = 0; i < 4; i++)
+        snprintf(uri[i], sizeof(uri[i]), "file://%s/preset-%03d.ttl", dir, 200 + i);
+    load_reads(uri[0], SUCCESS, (float)gain_of(200), 1, "a preset the first time");
+    load_reads(uri[1], SUCCESS, (float)gain_of(201), 1, "the next preset");
+    load_reads(uri[0], SUCCESS, (float)gain_of(200), 0, "the first preset again");
+
+    CHECK(write_preset(dir, 200, -30, 0) == 0, "its file is written again");
+    load_reads(uri[0], SUCCESS, -30.0f, 1, "a preset whose file changed");
+    CHECK(write_preset(dir, 200, -31, 0) == 0, "and again, to the same size");
+    load_reads(uri[0], SUCCESS, -31.0f, 1, "a preset whose file changed and kept its size");
+    snprintf(path, sizeof(path), "%s/preset-200.ttl", dir);
+    CHECK(unlink(path) == 0, "its file is removed");
+    load_reads(uri[1], SUCCESS, (float)gain_of(201), 0, "the other preset, kept still");
+    load_reads(uri[0], ERR_HOST_INVALID_PRESET_URI, (float)gain_of(201), 0, "a preset whose file is gone");
+    CHECK(effects_preset_load_reply(0, uri[0], reply, sizeof(reply)) != SUCCESS && !strncmp(reply, "resp -104", 9),
+          "and the socket is told so (%s)", reply);
+    CHECK(mkdir(path, 0777) == 0, "a directory stands in its place, which opens and cannot be read");
+    load_reads(uri[0], ERR_HOST_INVALID_PRESET_URI, (float)gain_of(201), 0, "a preset whose file cannot be read");
+    CHECK(rmdir(path) == 0 && (other = fopen(path, "w")) && fputs("<urn:other> a <urn:thing> .\n", other) > 0 &&
+              fclose(other) == 0, "a file that says nothing of the preset stands there");
+    load_reads(uri[0], ERR_HOST_INVALID_PRESET_URI, (float)gain_of(201), 1, "a preset whose file holds none");
+    CHECK(write_preset(dir, 200, -32, 0) == 0, "and written anew");
+    load_reads(uri[0], SUCCESS, -32.0f, 1, "a preset whose file came back");
+
+    CHECK(write_preset(dir, 201, -33, half) == 0 && write_preset(dir, 202, -34, half) == 0 &&
+          write_preset(dir, 203, -35, whole) == 0, "two files past the bound together, and one past it alone");
+    load_reads(uri[1], SUCCESS, -33.0f, 1, "the first large file");
+    load_reads(uri[1], SUCCESS, -33.0f, 0, "the first large file again");
+    load_reads(uri[2], SUCCESS, -34.0f, 1, "the second large file");
+    load_reads(uri[1], SUCCESS, -33.0f, 1, "the first large file, let go for the second");
+    load_reads(uri[3], SUCCESS, -35.0f, 1, "a file past the bound alone");
+    load_reads(uri[3], SUCCESS, -35.0f, 1, "a file past the bound alone is not kept");
+    load_reads(uri[1], SUCCESS, -33.0f, 0, "and nothing was let go for it");
+    for (i = 200; i < 204; i++)     // small again, for the listing
+        CHECK(write_preset(dir, i, gain_of(i), 0) == 0, "preset %d is written as it was", i);
 }
 
 int main(int argc, char **argv)
@@ -150,6 +208,9 @@ int main(int argc, char **argv)
     load_reads("urn:openmixer:test:host-fixture-preset:quiet-wrong", ERR_HOST_INVALID_PRESET_URI, (float)gain_of(123), 0,
                "a preset of another plugin");
     load_reads("urn:openmixer:test:no-such-preset", ERR_HOST_INVALID_PRESET_URI, (float)gain_of(123), 0, "no preset's URI");
+
+    snprintf(dir, sizeof(dir), "%s/presets.lv2", work);
+    kept_files(dir);
 
     // the listing reads every file, as it did: each preset with its label (and the count is one that counts)
     first = g_parsed();

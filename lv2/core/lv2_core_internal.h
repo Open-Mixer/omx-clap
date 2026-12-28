@@ -155,7 +155,13 @@ int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p,
 int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle, float *controls,
                              const char *text, const LV2_Feature *const *features, LV2_URID_Map *map);
 
-/* the state of a preset (malloc'd LV2 Turtle) for this plugin, NULL when the bundle holds no such preset applying to it */
+/** The state of a preset (malloc'd LV2 Turtle) for this plugin. A preset file read by an earlier call is not read again
+ * unless it changed on the disk (its device, inode, size, or time of last write or change); the files kept are at most
+ * OMX_HOSTED_STAGE_STATE_MAX_BYTES together, the one used longest ago let go first.
+ * PRE: none (a missing argument is refused); on the main thread, as the world has no lock.
+ * POST: a text that holds a port's value or a property; NULL when the bundle holds no such preset applying to it, or one
+ * that holds neither: its file is gone, cannot be read or states nothing of it, whatever an earlier call read of it. Only
+ * for a plugin with no input control may the text of a file that was read hold nothing: a preset saved from one does. */
 char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_URID_Map *map, LV2_URID_Unmap *unmap);
 
 /* whether the state text parses: 0, or -1 */

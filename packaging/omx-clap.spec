@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.45.1
+Version:        0.45.2
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -354,6 +354,13 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Mon Dec 28 2026 Pau Aliagas <linuxnow@gmail.com> - 0.45.2-1
+- An LV2 preset whose file is gone, or holds nothing, is refused, and the
+  plugin keeps its values. Before, the preset was reported as loaded.
+- An LV2 preset's file is read once, and again only when it changed: loading
+  the same preset a second time no longer reads the disk.
+- An LV2 plugin that is removed frees the table of its ports.
+
 * Sun Dec 27 2026 Pau Aliagas <linuxnow@gmail.com> - 0.45.1-1
 - The tests of the package pass on arm64 with branch protection: two assembly
   stubs of the test plugin lacked their landing pad. No installed program

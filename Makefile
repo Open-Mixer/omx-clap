@@ -1725,10 +1725,12 @@ tests/effects_preset_find_test: tests/effects_preset_find_test.c src/effects.c s
 	$(EFFECTS_METER_CC) -Ilv2/tests -o $@ $< $(EFFECTS_METER_LINK)
 
 # each arm goes red on the line that names it: reads, the walk by URI reads each preset's file, as the listing it replaced
-# did; link, the key compared as it came, its directory not resolved; labels, the listing gives a preset's URI for its label
+# did; link, the key compared as it came, its directory not resolved; labels, the listing gives a preset's URI for its label;
+# again, no file is kept from a load; changed, a kept file is taken as it was; bound, the kept files are never let go;
+# nothing, a preset whose file is gone is taken as an empty state: the postcondition of lv2_plugin_preset_text stops it
 test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.c lv2/core/lv2_world.c build/lv2/lilv-count.so build/lv2/omx-host-fixture.lv2/omx-host-fixture.so $(CORE_SO) $(LV2_LIB) src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(PROTOCOL_LIB)
 	rm -rf build/effects-preset-find-sabotage
-	for arm in reads link labels; do \
+	for arm in reads link labels again changed bound nothing; do \
 	    dir=build/effects-preset-find-sabotage/$$arm; \
 	    mkdir -p $$dir/src $$dir/tests $$dir/work; \
 	    cp src/*.h src/effects.c lv2/core/lv2_world.c $$dir/src/; cp tests/effects_preset_find_test.c $$dir/tests/; \
@@ -1739,12 +1741,20 @@ test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.
 	        sed -i -e 's|^    lv2_uri_canonical(key, want, sizeof(want));|    snprintf(want, sizeof(want), "%s", key);|' $$dir/src/effects.c ;; \
 	    labels) line='every one of them with its label'; \
 	        sed -i -e 's|^        label = first_string(labels);|        label = NULL;|' $$dir/src/lv2_world.c ;; \
+	    again) line='the first preset again: 0 preset files read'; \
+	        sed -i -e 's/^    keep = all \&\& bytes/    keep = 0 \&\& bytes/' $$dir/src/lv2_world.c ;; \
+	    changed) line='a preset whose file changed: the gain is'; \
+	        sed -i -e 's/^        if (!k || k->dev.*/        if (!k ||/' -e 's/^            !same_time(&k->mtime.*/            0)/' $$dir/src/lv2_world.c ;; \
+	    bound) line='the first large file, let go for the second: 1 preset files read'; \
+	        sed -i -e 's/^            preset_files_trim(bytes, PRESET_FILES_KEPT_MAX_BYTES);/            ;/' $$dir/src/lv2_world.c ;; \
+	    nothing) line='contract: POST failed: !out || (out.0. && (holds'; \
+	        sed -i -e 's/^    if (!holds \&\& (/    if (0 \&\& (/' $$dir/src/lv2_world.c ;; \
 	    esac; \
 	    if cmp -s src/effects.c $$dir/src/effects.c && cmp -s lv2/core/lv2_world.c $$dir/src/lv2_world.c; then echo "sabotage $$arm changed nothing"; exit 1; fi; \
 	    $(CC) -Iinclude -Isrc -Ilv2/core -DOMX_ABI_LV2 $(LV2_CFLAGS) $(CFLAGS) -Wno-unused-function -c -o $$dir/lv2_world.o $$dir/src/lv2_world.c || exit 1; \
 	    $(CC) -I$$dir/src -Iinclude -Isrc -Ilv2/core -Ilv2/clap $(LV2_CFLAGS) $(INCS) $(CFLAGS) -Ilv2/tests -o $$dir/test $$dir/tests/effects_preset_find_test.c $$dir/lv2_world.o $(EFFECTS_METER_LINK) || exit 1; \
 	    if ./$$dir/test build/lv2 $$dir/work > $$dir/out.log 2>&1; then echo "sabotage $$arm: test stayed green"; exit 1; fi; \
-	    grep -q "^FAIL $$line" $$dir/out.log || { echo "sabotage $$arm: no FAIL line that names it"; grep '^FAIL' $$dir/out.log; exit 1; }; \
+	    grep -q -e "^FAIL $$line" -e "^$$line" $$dir/out.log || { echo "sabotage $$arm: no FAIL line that names it"; grep '^FAIL' $$dir/out.log; exit 1; }; \
 	    echo "sabotage $$arm: red as it should"; \
 	done
 
@@ -2715,8 +2725,8 @@ $(LV2_ASAN_DIR)/lv2_host_test: lv2/tests/lv2_host_test.c $(LV2_CORE_SRC) lv2/cor
 	$(CC) $(LV2_ASAN_FLAGS) -Iinclude -Isrc -Ilv2/core -Ilv2/clap -Ilv2/tests -o $@ lv2/tests/lv2_host_test.c $(LV2_CORE_SRC) src/abi_guard.S -Wl,--wrap=strdup,--wrap=free -ldl -lpthread -lm
 
 test-lv2-asan: $(LV2_ASAN_DIR)/lv2_asan_test $(LV2_ASAN_DIR)/omx-midi-echo.lv2/omx-midi-echo.so $(LV2_ASAN_DIR)/lv2_host_test $(LV2_BUNDLES)
-	ASAN_OPTIONS=detect_leaks=0 ./$(LV2_ASAN_DIR)/lv2_asan_test $(LV2_ASAN_DIR)
-	ASAN_OPTIONS=detect_leaks=0 ./$(LV2_ASAN_DIR)/lv2_host_test build/lv2 $(LILV_LIB)
+	ASAN_OPTIONS=detect_leaks=1 ./$(LV2_ASAN_DIR)/lv2_asan_test $(LV2_ASAN_DIR)
+	ASAN_OPTIONS=detect_leaks=1 ./$(LV2_ASAN_DIR)/lv2_host_test build/lv2 $(LILV_LIB)
 .PHONY: test-lv2-asan
 
 # the sabotage of the worker drain: lv2/core with the drain calls struck must leave a request and a response queued at
