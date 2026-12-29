@@ -53,7 +53,7 @@ while its work does.
 | CLAP fds (`posix-fd-support`) | the plugin registers them | the fds join the control loop's poll set |
 | monitored outputs and held meters (`monitor_output`, meters at `hostReadHz`) | a controller asks for them | a deadline of 1/`hostReadHz` only while one is monitored |
 | the global client's retire or open (`carrier_idle`, `GLOBAL_AFTER_MS`) | start and the first instance | a deadline only while one is pending |
-| queued writes no cycle took (`omx_clap_host_settle`) | the controller's sets on an instance that does not run | a deadline only while the queue holds one |
+| queued writes no cycle took (`queued_writes_tick`) | the controller's sets on an instance that does not run | a deadline only while the queue holds one |
 | the xruns line's one-a-second limit | `xrun_report_due` | a deadline only while a count waits |
 | the links of a chain with ports for each member (`rack_tick`) | JACK's link callback | a deadline two cycles after the last link, only while one is not read |
 | the anchor of a transport that plays (`transport_idle`) | `transport 1` | a deadline hours away, only while it plays |

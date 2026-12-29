@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.45.2
+Version:        0.46.0
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -354,6 +354,24 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Mon Dec 28 2026 Pau Aliagas <linuxnow@gmail.com> - 0.46.0-1
+- An LV2 plugin loads a preset while it plays, with no dry block; a CLAP
+  plugin that can do the same says so with the extension org.openmixer.live-
+  load/1.
+- A session, a snapshot and a ZS3 load faster: the control thread no longer
+  waits for a block after each parameter written, and a parameter is read at
+  once when no write of its own waits.
+- The tables of the plugins and of their windows take memory only for the
+  slots in use, about 21 MB less for each host under JACK.
+- An LV2 plugin of some thousand ports starts at once: a URI is found by its
+  hash.
+- A plugin's first 16384 parameters are served, 2048 before, and a parameter
+  is found by its id at once.
+- An LV2 control input marked notOnGUI is set and read by its symbol,
+  preset_save takes mod-host's order of words too, and a preset of an LV2
+  plugin saves and sets its own bypass port.
+- New in the library: omx_clap_host_param_waits.
+
 * Mon Dec 28 2026 Pau Aliagas <linuxnow@gmail.com> - 0.45.2-1
 - An LV2 preset whose file is gone, or holds nothing, is refused, and the
   plugin keeps its values. Before, the preset was reported as loaded.

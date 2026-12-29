@@ -2373,6 +2373,7 @@ struct state_io
     LV2_URID float_type;
     // the other number types a preset's pset:value may read as: an integer literal (pset:value 50) is an atom:Int
     LV2_URID double_type, int_type, long_type, bool_type;
+    float *bypass;                  // the plugin's own bypass port as a preset states it, NAN for none; NULL: not told
 };
 
 static void state_io_types(struct state_io *io, LV2_URID_Map *map)
@@ -2384,30 +2385,56 @@ static void state_io_types(struct state_io *io, LV2_URID_Map *map)
     io->bool_type = map->map(map->handle, LV2_ATOM__Bool);
 }
 
-/* the value lilv saves for a port: an input control's, the bypass and the outputs are not in the state */
+/** Whether control k is the plugin's own bypass, of this symbol.
+ * PRE: k is a control of p.
+ * POST: 1 or 0. */
+static int is_bypass_port(const struct lv2_plugin *p, uint32_t k, const char *symbol)
+{
+    int is;
+
+    OMXC_PRE(k < p->n_controls && symbol != NULL);
+    is = p->controls[k].kind == LV2_CONTROL_BYPASS && strcmp(p->controls[k].symbol, symbol) == 0;
+    OMXC_POST(is == 0 || is == 1);
+    return is;
+}
+
+/** The value lilv saves for a port: an input control's, and the plugin's own bypass when the host stated it for this save
+ * (its control is held at the processing value, the bypass is the host's); the outputs are not in the state.
+ * PRE: `user` is the save's state_io.
+ * POST: a float with its size and type written, or NULL for a port the state does not have. */
 static const void *state_get(const char *symbol, void *user, uint32_t *size, uint32_t *type)
 {
     const struct state_io *io = user;
+    const float *value = NULL;
     uint32_t k;
 
-    for (k = 0; k < io->p->n_controls; k++)
+    OMXC_PRE(io != NULL && io->controls != NULL && symbol != NULL);
+    for (k = 0; k < io->p->n_controls && !value; k++)
         if (io->p->controls[k].kind == LV2_CONTROL_INPUT && strcmp(io->p->controls[k].symbol, symbol) == 0)
-        {
-            *size = sizeof(float);
-            *type = io->float_type;
-            return &io->controls[k];
-        }
-    return NULL;
+            value = &io->controls[k];
+        else if (io->bypass && !isnan(*io->bypass) && is_bypass_port(io->p, k, symbol))
+            value = io->bypass;
+    if (value)
+    {
+        *size = sizeof(float);
+        *type = io->float_type;
+    }
+    OMXC_POST(!value || *size == sizeof(float));
+    return value;
 }
 
-/* a port value the state carries, written to its input control as a float: a float, a double, an int, a long or a bool,
- * as lilv reads pset:value (an integer literal, mda Piano's pset:value 50, is an atom:Int); any other is ignored */
+/** A port value the state carries, written to its input control as a float: a float, a double, an int, a long or a bool,
+ * as lilv reads pset:value (an integer literal, mda Piano's pset:value 50, is an atom:Int); any other is ignored. The
+ * plugin's own bypass is told apart, for the host.
+ * PRE: `user` is the restore's state_io; `value` has `size` bytes.
+ * POST: none: a port the plugin does not have changes nothing. */
 static void state_set(const char *symbol, void *user, const void *value, uint32_t size, uint32_t type)
 {
     const struct state_io *io = user;
     float f;
     uint32_t k;
 
+    OMXC_PRE(io != NULL && io->controls != NULL && symbol != NULL);
     if (type == io->float_type && size == sizeof(float))
         memcpy(&f, value, sizeof(f));
     else if (type == io->double_type && size == sizeof(double))
@@ -2436,6 +2463,8 @@ static void state_set(const char *symbol, void *user, const void *value, uint32_
     for (k = 0; k < io->p->n_controls; k++)
         if (io->p->controls[k].kind == LV2_CONTROL_INPUT && strcmp(io->p->controls[k].symbol, symbol) == 0)
             io->controls[k] = f;
+        else if (io->bypass && is_bypass_port(io->p, k, symbol))
+            *io->bypass = f;
 }
 
 /* lilv_state_new_from_instance's eleven arguments in one, so the save goes through the guard as a one-argument call:
@@ -2475,6 +2504,7 @@ char *lv2_plugin_state_text(struct omx_abi_guard *ag, const struct lv2_plugin *p
     io.p = p;
     io.controls = (float *)controls;
     state_io_types(&io, map);
+    io.bypass = NULL;       // the host keeps its bypass beside a state
     // the files the plugin made under its directory are copied out of it, so the state names what it held at the save
     save.plugin = p->lilv_plugin;
     save.instance = &instance;
@@ -2492,12 +2522,13 @@ char *lv2_plugin_state_text(struct omx_abi_guard *ag, const struct lv2_plugin *p
     if (!text)
         return NULL;
     out = strdup(text);
+    OMXC_POST(!out || strcmp(out, text) == 0);
     L.lilv_free(text);
     return out;
 }
 
 int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle,
-                           const float *controls, const LV2_Feature *const *features, LV2_URID_Map *map,
+                           const float *controls, float *bypass, const LV2_Feature *const *features, LV2_URID_Map *map,
                            LV2_URID_Unmap *unmap, const char *dir, const char *file, const char *label)
 {
     struct state_save_args save;
@@ -2515,6 +2546,7 @@ int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p,
     io.p = p;
     io.controls = (float *)controls;
     state_io_types(&io, map);
+    io.bypass = bypass;
     save.plugin = p->lilv_plugin;
     save.instance = &instance;
     save.map = map;
@@ -2534,11 +2566,12 @@ int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p,
 }
 
 int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle, float *controls,
-                             const char *text, const LV2_Feature *const *features, LV2_URID_Map *map)
+                             float *bypass, const char *text, const LV2_Feature *const *features, LV2_URID_Map *map)
 {
     struct state_io io;
     LilvInstance instance;
     LilvState *state;
+    const float *told;
 
     if (!p || !g.world || !text || !map)
         return -1;
@@ -2551,8 +2584,11 @@ int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *
     io.p = p;
     io.controls = controls;
     state_io_types(&io, map);
+    io.bypass = bypass;
     OMX_ABI_VCALL(ag, "state.restore", L.lilv_state_restore, state, &instance, state_set, &io, 0, features);
     L.lilv_state_free(state);
+    told = io.bypass;
+    OMXC_POST(told == bypass);
     return 0;
 }
 

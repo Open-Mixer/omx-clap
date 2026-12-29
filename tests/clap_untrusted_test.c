@@ -5,8 +5,8 @@
  *
  *   ./tests/clap_untrusted_test
  *
- *  1. THE COUNT IS CAPPED at OMX_HOSTED_STAGE_PARAM_COUNT_MAX (2048): a plugin reporting exactly 2048 parameters serves them all;
- *     one reporting 2049 or 10000000 serves the first 2048, an id past them is not a parameter of it, and the open
+ *  1. THE COUNT IS CAPPED at OMX_HOSTED_STAGE_PARAM_COUNT_MAX (16384): a plugin reporting exactly 16384 parameters serves them all;
+ *     one reporting 16385 or 10000000 serves the first 16384, an id past them is not a parameter of it, and the open
  *     leaves one log message saying so. The layout pin of a plugin past the cap is refused, never pinned short.
  *  2. A FAILED ALLOCATION REFUSES: the read-back table that open sizes from the count cannot be had, and the open is
  *     refused with a code, no instance; the roster's own table cannot be had, and the roster is refused, no rows. The
@@ -59,12 +59,16 @@ __attribute__((visibility("default"))) void *calloc(size_t nmemb, size_t size) {
 static uint32_t g_n;
 static int g_unterminated;  /* fill name, module and the numbers with no zero byte */
 
+static uint32_t g_first_id = 1000u; /* the id of the first parameter; the others follow it */
+static uint32_t g_info_reads;       /* the get_info calls so far */
+
 static uint32_t p_count(const clap_plugin_t *p) { (void)p; return g_n; }
 static bool p_info(const clap_plugin_t *p, uint32_t i, clap_param_info_t *info) {
   (void)p;
+  g_info_reads++;
   if (i >= g_n) return false;
   memset(info, 0, sizeof *info);
-  info->id = 1000u + i;
+  info->id = g_first_id + i;
   if (g_unterminated) {
     memset(info->name, 'x', sizeof info->name);
     memset(info->module, 'm', sizeof info->module);
@@ -183,11 +187,35 @@ static void count_is_capped(uint32_t n) {
 }
 
 static void t_count_is_capped(void) {
-  CHECK(CAP == 2048u, "the cap is 2048 (%u)", CAP);
+  CHECK(CAP == 16384u, "the cap is 16384 (%u)", CAP);
   CHECK(OMX_HOSTED_STAGE_PARAM_COUNT_MAX == CAP, "omx-clap/host.h's OMX_HOSTED_STAGE_PARAM_COUNT_MAX is the same number");
   count_is_capped(CAP);         /* exactly the cap: whole, nothing said */
   count_is_capped(CAP + 1u);    /* one past: capped */
   count_is_capped(10000000u);   /* far past: capped */
+}
+
+/* ---- a lookup by id reads the list once: 1000 sets on the largest list ask for about 1000 descriptions, not 16 million; and
+ * a list the plugin changed without a word is never served from the old reading ---- */
+static void t_lookup_reads_the_list_once(void) {
+  char why[OMX_CLAP_WHY_MAX];
+  struct omx_clap_instance *in = open_with(CAP, why);
+  const clap_id last = 1000u + CAP - 1u;
+  struct omx_clap_param_row row;
+  uint32_t i, set = 0, before;
+
+  CHECK(in != NULL && omx_clap_host_activate(in, 48000, 256, why) == 0, "%u params: opened and active (%s)", CAP, why);
+  if (!in) return;
+  CHECK(omx_clap_host_param_is_row(in, last), "the last of %u parameters is found", CAP);
+  before = g_info_reads;
+  for (i = 0; i < 1000u; i++) set += omx_clap_host_param_write(in, last, 0.5) == 0;
+  CHECK(set == 1000u && g_info_reads - before <= 4000u, "1000 sets of it read %u descriptions (%u set)", g_info_reads - before, set);
+  g_first_id += 5u;
+  CHECK(omx_clap_host_param_row_of(in, 1005u, &row) == 0 && strcmp(row.name, "p0") == 0, "every id moved: the first is found where it is now (%s)", row.name);
+  CHECK(!omx_clap_host_param_is_row(in, 1000u), "and the one that is gone is no parameter");
+  g_first_id = 1000u;
+  g_n = 10u;
+  CHECK(!omx_clap_host_param_is_row(in, last) && omx_clap_host_param_is_row(in, 1009u), "a list that shrank serves what is left of it");
+  omx_clap_host_close(in);
 }
 
 /* ---- the layout pin refuses past the cap: a pin names the whole layout ---- */
@@ -291,6 +319,7 @@ static void t_layout_port_text(void) {
 
 int main(void) {
   t_count_is_capped();
+  t_lookup_reads_the_list_once();
   t_layout_pin_refuses_past_cap();
   t_layout_port_text();
   t_failed_calloc_refuses();

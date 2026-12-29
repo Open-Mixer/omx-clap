@@ -106,6 +106,15 @@ int omx_clap_lv2_load_data(const char *bundle_path);
  * POST: 0 and any LV2 host reads the preset from the bundle; or -1, for a plugin with no state to read yet or a bundle
  * that cannot be written. The adapter's world is unchanged: omx_clap_lv2_load_data makes the preset known to it. */
 int omx_clap_lv2_preset_save(const clap_plugin_t *plugin, const char *bundle_dir, const char *file, const char *label);
+/** [main-thread] What the plugin's own bypass port (lv2:enabled, a `bypass` port) reads in the presets saved from now on.
+ * The bypass is the host's, the port is held at its processing value: a preset states it only when the host does here.
+ * PRE: none (a plugin of another maker is left alone). `value` NAN: the presets do not state the port.
+ * POST: omx_clap_lv2_bypass_stated answers `value` until a state or a preset that states the port is applied. */
+void omx_clap_lv2_bypass_state(const clap_plugin_t *plugin, float value);
+/** [main-thread] The value the preset applied last stated for that port, for the host to bypass the plugin as it says.
+ * PRE: none (a plugin of another maker answers NAN).
+ * POST: the value; the one omx_clap_lv2_bypass_state gave when nothing applied since states the port, NAN before both. */
+float omx_clap_lv2_bypass_stated(const clap_plugin_t *plugin);
 
 /* [main-thread] The directory a state save of `plugin` (one this adapter created) copies the files its state names to,
  * <state_root>/lv2-<pid>-<n>.saved: its length, and as much of it as `size` holds, NUL-terminated, in `buf`; 0 and ""

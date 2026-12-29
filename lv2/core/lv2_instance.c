@@ -227,6 +227,7 @@ struct lv2_instance
     uint32_t at_out, at_cv_in, at_cv_out;   // the first block of the main output, the CV inputs, the CV outputs
     uint32_t at_aux_in[LV2_CORE_AUX_PORTS], at_aux_out[LV2_CORE_AUX_PORTS];    // the first block of each auxiliary port
     float *controls;                        // one per plugin->controls
+    float host_bypass;                      // the plugin's own bypass port as a preset states it, NAN for none
     _Atomic uint32_t *shown;                // the same as bits, for a reader on another thread
     // a value stated after a restore that equals what its port already holds (restate_set): one of each per control
     float *ran;                             // the port as the handle's last run of a frame or more read it
@@ -378,6 +379,7 @@ struct lv2_instance
     // the text properties, one slot each, their URIDs mapped at creation
     struct text_slot *texts;
     _Atomic int text_get_pending;   // 1: the next block asks the plugin for its readable text properties (one patch:Get)
+    int restored_unread;            // main thread: a load moved the properties, and no reader has waited for the answer
     char *text_mem;
     LV2_URID *text_key;
 };
@@ -2421,6 +2423,7 @@ struct lv2_instance *lv2_instance_new(const struct lv2_plugin *p)
     n = p->n_controls ? p->n_controls : 1u;
     in->bound = calloc(p->n_ports ? p->n_ports : 1u, sizeof(*in->bound));
     in->controls = calloc(n, sizeof(*in->controls));
+    in->host_bypass = NAN;
     in->shown = calloc(n, sizeof(*in->shown));
     in->ran = calloc(n, sizeof(*in->ran));
     in->stated = calloc(n, sizeof(*in->stated));
@@ -2643,7 +2646,7 @@ static int state_apply(struct lv2_instance *in)
     uint32_t k;
 
     OMXC_PRE(in->handle && in->state_text);
-    if (lv2_plugin_state_restore(&in->abi, in->plugin, in->handle, in->controls, in->state_text,
+    if (lv2_plugin_state_restore(&in->abi, in->plugin, in->handle, in->controls, &in->host_bypass, in->state_text,
                                  state_features(in, in->state_folder), &in->map) != 0)
         return -1;
     for (k = 0; k < in->plugin->n_controls; k++)
@@ -2654,6 +2657,7 @@ static int state_apply(struct lv2_instance *in)
     for (k = 0; k < in->plugin->n_controls; k++)
         if (atomic_exchange_explicit(&in->late[k], 0, memory_order_relaxed))
             lv2_instance_control_set(in, k, in->want[k]);
+    // omx-contract: atomic read: the main thread alone writes it, and this is that thread
     OMXC_POST(!in->state_dirty);
     return 0;
 }
@@ -2665,13 +2669,18 @@ static void patch_ask_all(struct lv2_instance *in)
 {
     const struct lv2_plugin *p = in->plugin;
     uint32_t k;
+    int asks;
 
     OMXC_PRE(in->handle != NULL);
     for (k = 0; k < p->n_texts && !p->texts[k].readable; k++)
         ;
-    if (in->atom_in && (p->n_patches || k < p->n_texts))
+    asks = in->atom_in && (p->n_patches || k < p->n_texts);
+    if (asks)
+    {
+        in->restored_unread = 1;
         atomic_store_explicit(&in->text_get_pending, 1, memory_order_release);
-    OMXC_POST(p->n_patches || p->n_texts || !atomic_load_explicit(&in->text_get_pending, memory_order_relaxed));
+    }
+    OMXC_POST(!asks || in->restored_unread);
 }
 
 /** [main] The state a load holds, into the running instance: blocks are held out and the worker is stopped while
@@ -2973,6 +2982,23 @@ char *lv2_instance_state_save(struct lv2_instance *in)
     return text;
 }
 
+void lv2_instance_bypass_state(struct lv2_instance *in, float value)
+{
+    OMXC_PRE(in != NULL);
+    in->host_bypass = value;
+    OMXC_POST(isnan(value) ? isnan(in->host_bypass) : in->host_bypass == value);
+}
+
+float lv2_instance_bypass_stated(const struct lv2_instance *in)
+{
+    float value;
+
+    OMXC_PRE(in != NULL);
+    value = in->host_bypass;
+    OMXC_POST(isnan(value) == isnan(in->host_bypass));
+    return value;
+}
+
 int lv2_instance_preset_save(struct lv2_instance *in, const char *dir, const char *file, const char *label)
 {
     int rc;
@@ -2980,7 +3006,7 @@ int lv2_instance_preset_save(struct lv2_instance *in, const char *dir, const cha
     if (!in || !in->handle || !dir || dir[0] != '/')
         return -1;
     in->map_lost = 0;
-    rc = lv2_plugin_preset_save(&in->abi, in->plugin, in->handle, in->controls,
+    rc = lv2_plugin_preset_save(&in->abi, in->plugin, in->handle, in->controls, &in->host_bypass,
                                 mapped_features(in, dir, bundle_abstract_path), &in->map, &in->unmap, dir, file, label);
     // a preset that names a file the bundle does not hold is no preset
     if (in->map_lost)
@@ -3047,8 +3073,8 @@ int lv2_instance_state_restore_live(struct lv2_instance *in, const char *text, c
     patch_forget_waiting(in);
     // restore() beside run(), as the plugin declared it may be; it finishes through the worker its features carry
     g_in_restore = in;
-    rc = lv2_plugin_state_restore(&in->abi, in->plugin, in->handle, in->controls, text, state_features(in, g_state_folder),
-                                  &in->map);
+    rc = lv2_plugin_state_restore(&in->abi, in->plugin, in->handle, in->controls, &in->host_bypass, text,
+                                  state_features(in, g_state_folder), &in->map);
     g_in_restore = NULL;
     if (rc != 0)
     {
@@ -3068,6 +3094,7 @@ int lv2_instance_state_restore_live(struct lv2_instance *in, const char *text, c
     in->state_dirty = 0;
     patch_ask_all(in);
     lv2_why_set(why, "");
+    // omx-contract: atomic read: the main thread alone writes it, and this is that thread
     OMXC_POST(in->state_text == copy && !in->state_dirty);
     return 0;
 }
@@ -3674,9 +3701,10 @@ void lv2_instance_worker_quiesce(struct lv2_instance *in)
         nanosleep(&poll, NULL);
 }
 
-/* what a settle waits for: a block has taken every property the host wrote, that block is over, the worker has done the
- * requests up to a mark, the plugin has been given the answers up to a mark */
-enum settle_step { SETTLE_TAKEN, SETTLE_BLOCK_OVER, SETTLE_WORKED, SETTLE_ANSWERED };
+/* what a settle waits for: a block has taken every property the host wrote, a block has asked the plugin for its
+ * properties, that block is over, the worker has done the requests up to a mark, the plugin has been given the answers up
+ * to a mark */
+enum settle_step { SETTLE_TAKEN, SETTLE_ASKED, SETTLE_BLOCK_OVER, SETTLE_WORKED, SETTLE_ANSWERED };
 
 /** [main] Whether `step` of a settle is over; `mark` is the ring position the last two are measured by.
  * PRE: in != NULL.
@@ -3694,6 +3722,9 @@ static int settle_over(const struct lv2_instance *in, enum settle_step step, uin
             over = !atomic_load_explicit(&in->patch_dirty[j], memory_order_acquire);
         for (j = 0; over && j < in->plugin->n_texts; j++)
             over = !atomic_load_explicit(&in->texts[j].pending_full, memory_order_acquire);
+        break;
+    case SETTLE_ASKED:
+        over = !atomic_load_explicit(&in->text_get_pending, memory_order_acquire);
         break;
     case SETTLE_BLOCK_OVER:
         over = !atomic_load(&in->in_run);
@@ -3747,6 +3778,38 @@ static uint64_t settle_block_until(uint64_t until, uint64_t blocks_us)
     return ret;
 }
 
+/** How long a step that needs a block may take: SETTLE_BLOCKS of the longest and SETTLE_BLOCK_US.
+ * PRE: in != NULL and its rate is not 0.
+ * POST: at least SETTLE_BLOCK_US. */
+static uint64_t settle_blocks_us(const struct lv2_instance *in)
+{
+    const double rate = in ? in->rate : 0.0;
+    uint64_t us;
+
+    OMXC_PRE(rate > 0.0);
+    us = SETTLE_BLOCK_US + (uint64_t)(SETTLE_BLOCKS * 1e6 * in->max_frames / rate);
+    OMXC_POST(us >= SETTLE_BLOCK_US);
+    return us;
+}
+
+/** The properties of a load waited for (lv2_core.h).
+ * PRE: in != NULL.
+ * POST: no later reader waits for this load. */
+void lv2_instance_restored_wait(struct lv2_instance *in)
+{
+    uint64_t until;
+
+    OMXC_PRE(in != NULL);
+    if (in->restored_unread && in->lv2_active)
+    {
+        until = monotonic_us() + settle_blocks_us(in);
+        if (settle_wait(in, SETTLE_ASKED, 0, until) == 0)
+            settle_wait(in, SETTLE_BLOCK_OVER, 0, until);
+        in->restored_unread = 0;
+    }
+    OMXC_POST(!in->restored_unread || !in->lv2_active);
+}
+
 /** The host's writes waited for (lv2_core.h).
  * PRE: none (NULL is a no-op).
  * POST: 0 or -1, as lv2_core.h has them. */
@@ -3759,7 +3822,7 @@ int lv2_instance_settle(struct lv2_instance *in, uint32_t timeout_us)
 
     if (!in || !in->lv2_active)
         return 0;
-    blocks = SETTLE_BLOCK_US + (uint64_t)(SETTLE_BLOCKS * 1e6 * in->max_frames / in->rate);
+    blocks = settle_blocks_us(in);
     ret = settle_wait(in, SETTLE_TAKEN, 0, settle_block_until(until, blocks));
     if (ret == 0)
         ret = settle_wait(in, SETTLE_BLOCK_OVER, 0, settle_block_until(until, blocks));

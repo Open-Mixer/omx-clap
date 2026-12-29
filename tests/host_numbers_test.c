@@ -119,7 +119,11 @@ static void test_add_cb(proto_t *proto)
     char why[OMX_CLAP_WHY_MAX] = "";
     int ok;
 
-    memset(effect, 0, sizeof(*effect));
+    if (!slot_table_open(effect, sizeof(*effect)))      // as an add opens it: a free slot of the host has no memory
+    {
+        protocol_response_int(ERR_MEMORY_ALLOCATION, proto);
+        return;
+    }
     effect->instance = id;
     atomic_store(&effect->rate, RATE);
     setenv("FAKE_SETLOCALE", proto->list[3], 1);

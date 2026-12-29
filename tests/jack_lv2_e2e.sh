@@ -336,6 +336,16 @@ expect "monitor_output 0 gain_db" "resp 0"
 for _ in $(seq 30); do near "$(last 0 meter)" "$(db 0.5 -20)" 0.00001 && break; sleep 0.1; done
 near "$(last 0 meter)" "$(db 0.5 -20)" 0.00001; step $? "output_set 0 meter carries $(db 0.5 -20) ($(last 0 meter))"
 
+# ---- a control input its bundle keeps off the panel (pprops:notOnGUI) is set and read, clamped, and is no row ----
+expect "add urn:omx:test:props:mono#7 7" "resp 7"
+expect "param_get 7 hidden" "resp 0 0.0000"
+expect "param_set 7 hidden 0.5" "resp 0"
+expect "param_get 7 hidden" "resp 0 0.5000"
+expect "param_set 7 hidden 9" "resp 0"
+expect "param_get 7 hidden" "resp 0 1.0000"
+expect "param_info 7 hidden" "resp 0 none linear 0 1 0 0 hidden"
+expect "remove 7" "resp 0"
+
 # ---- lv2:enabled is the host's bypass: 0 on, 1 (its processing value) off ----
 expect "param_set 0 enabled 0" "resp 0"
 expect "param_get 0 :bypass" "resp 0 1.0000"

@@ -179,15 +179,18 @@ static void t_abi(void) {
         "the sleep's last status follows the guard and the bypass delay follows it (%zu)", offsetof(struct omx_clap_instance, bypass_delay));
   /* ABI 22 appends the properties (#15) after the bypass delay: the stage's extra input list first, the event the
    * block hands the plugin last; ABI 23 (#277) follows with the stores of what its plugin declares, the note input's
-   * last; the fault trap's record (#319) closes the instance after them, so no field a consumer reads moves */
+   * last; the fault trap's record (#319) comes after them, then the hidden inputs' switch, and the parameters' places close the
+   * instance, so no field a consumer reads moves */
   CHECK(offsetof(struct omx_clap_instance, extra_in) >= offsetof(struct omx_clap_instance, bypass_delay) + sizeof(struct omx_clap_bypass_delay) &&
             offsetof(struct omx_clap_instance, properties) > offsetof(struct omx_clap_instance, extra_in) &&
             offsetof(struct omx_clap_instance, prop_ring) > offsetof(struct omx_clap_instance, properties_why) &&
             offsetof(struct omx_clap_instance, prop_ev) > offsetof(struct omx_clap_instance, prop_n) &&
             offsetof(struct omx_clap_instance, aux_in_block) >= offsetof(struct omx_clap_instance, prop_ev) + sizeof(omx_clap_event_property_t) &&
             offsetof(struct omx_clap_instance, trap_signo) >= offsetof(struct omx_clap_instance, note_store) + sizeof(void *) &&
-            sizeof(struct omx_clap_instance) - offsetof(struct omx_clap_instance, trap_addr) - sizeof(uintptr_t) < _Alignof(struct omx_clap_instance),
-        "the properties follow the bypass delay, the declared stores follow them and the trap's record closes the instance (%zu)",
+            offsetof(struct omx_clap_instance, hidden_inputs) >= offsetof(struct omx_clap_instance, trap_addr) + sizeof(uintptr_t) &&
+            offsetof(struct omx_clap_instance, param_at) >= offsetof(struct omx_clap_instance, hidden_inputs) + sizeof(int) &&
+            sizeof(struct omx_clap_instance) - offsetof(struct omx_clap_instance, param_at_n) - sizeof(uint32_t) < _Alignof(struct omx_clap_instance),
+        "the properties follow the bypass delay, the declared stores follow them, the trap's record, the hidden inputs' switch and the parameters' places close the instance (%zu)",
         offsetof(struct omx_clap_instance, trap_signo));
   config.abi = 0;
   CHECK(omx_clap_host_configure(&config) == -1, "ABI 0 is refused");

@@ -131,16 +131,31 @@ static struct
  * kept for the life of the process, so a URID never changes meaning. The entries live in segments that never move, the
  * segment k holding URID_SEGMENT0 << k of them, and the count is published with a release store after the entry is
  * written: a lookup of a URI already mapped takes no lock, allocates nothing and copies nothing. Only an append takes
- * the writer's lock. */
+ * the writer's lock. A URI is found by its hash: a plugin of some thousand ports maps a URI or more for each, and a walk
+ * of the table for every one of them took a second to instantiate it. The hash table that is full by half is replaced by
+ * one of twice its size; the replaced one stays, for a reader may be in it, and all of them together are smaller than
+ * the one in use. */
 #define URID_SEGMENT0                   64u
 #define URID_SEGMENTS                   24u
+#define URID_HASH_SLOTS0                256u            // of the first hash table; a power of two, as every one is
+
+/** The hash table of the URIDs.
+ * @invariant `slots-power-of-two`: slots is a power of two, half of them at least are free, so a search always ends,
+ * and a slot once written never changes. */
+struct urid_hash
+{
+    struct urid_hash *replaced;                         // the one before it, or NULL
+    uint32_t slots;
+    _Atomic uint32_t id[];                              // a URID, or 0 for a free slot
+};
 
 static struct
 {
     pthread_mutex_t writer;
     _Atomic(const char *) *segment[URID_SEGMENTS];
     _Atomic uint32_t count;
-} g_urid = { PTHREAD_MUTEX_INITIALIZER, { NULL }, 0 };
+    _Atomic(struct urid_hash *) hash;                   // every URID below the count; NULL before the first
+} g_urid = { PTHREAD_MUTEX_INITIALIZER, { NULL }, 0, NULL };
 
 /* the feature options of the plugins opened and the instances made from now on */
 static struct omx_lv2_feature_options g_options = LV2_FEATURE_OPTIONS_DEFAULT;
@@ -194,38 +209,96 @@ static _Atomic(const char *) *urid_slot_make(uint32_t i)
     return urid_slot(i);
 }
 
-/* the URID of `uri` among the first `n`, or 0 */
-static LV2_URID urid_find(const char *uri, uint32_t from, uint32_t n)
+/** FNV-1a of a text.
+ * PRE: uri is a text.
+ * POST: the whole text is in the number, which is the same for the same text. */
+static uint32_t urid_hash_of(const char *uri)
 {
-    uint32_t i;
+    uint32_t h = 2166136261u;
 
-    for (i = from; i < n; i++)
-    {
-        const char *s = atomic_load_explicit(urid_slot(i), memory_order_relaxed);
-
-        if (strcmp(s, uri) == 0)
-            return i + 1;
-    }
-    return 0;
+    OMXC_PRE(uri != NULL);
+    while (*uri)
+        h = (h ^ (unsigned char)*uri++) * 16777619u;
+    OMXC_POST(*uri == '\0');
+    return h;
 }
 
+/** The URID of a text; takes no lock.
+ * PRE: uri is a text.
+ * POST: the URID of `uri`, or 0 when it has none in the table read. */
+static LV2_URID urid_find(const char *uri)
+{
+    const struct urid_hash *t = atomic_load_explicit(&g_urid.hash, memory_order_acquire);
+    uint32_t at, id;
+
+    OMXC_PRE(uri != NULL);
+    if (!t)
+        return 0;
+    for (at = urid_hash_of(uri) & (t->slots - 1); (id = atomic_load_explicit(&t->id[at], memory_order_acquire)) != 0;
+         at = (at + 1) & (t->slots - 1))
+        if (strcmp(atomic_load_explicit(urid_slot(id - 1), memory_order_relaxed), uri) == 0)
+            break;
+    OMXC_POST(id <= t->slots / 2);
+    return id;
+}
+
+/** Enters a URID.
+ * PRE: the text of `id` is written and is not in `t`, which has a free slot.
+ * POST: a search of `t` finds it. */
+static void urid_hash_put(struct urid_hash *t, LV2_URID id)
+{
+    uint32_t at = urid_hash_of(atomic_load_explicit(urid_slot(id - 1), memory_order_relaxed)) & (t->slots - 1);
+
+    OMXC_PRE(id > 0 && id <= t->slots / 2);
+    OMXC_INVARIANT(t->slots >= URID_HASH_SLOTS0 && (t->slots & (t->slots - 1)) == 0);
+    while (atomic_load_explicit(&t->id[at], memory_order_relaxed) != 0)
+        at = (at + 1) & (t->slots - 1);
+    atomic_store_explicit(&t->id[at], id, memory_order_release);
+    OMXC_POST(at < t->slots);
+}
+
+/** The hash table one more URID goes into.
+ * PRE: the writer's lock is held and the table holds `n` URIDs.
+ * POST: the hash table in use, with room for one more within its invariant, or NULL when there is no memory for it. */
+static struct urid_hash *urid_hash_room(uint32_t n)
+{
+    struct urid_hash *t = atomic_load_explicit(&g_urid.hash, memory_order_relaxed), *more;
+    const uint32_t slots = t ? t->slots * 2 : URID_HASH_SLOTS0;
+    LV2_URID id;
+
+    OMXC_PRE(n < UINT32_MAX / 4);
+    if (t && n + 1 <= t->slots / 2)
+        return t;
+    if (!(more = calloc(1, sizeof(*more) + slots * sizeof(more->id[0]))))
+        return NULL;
+    more->replaced = t;
+    more->slots = slots;
+    for (id = 1; id <= n; id++)
+        urid_hash_put(more, id);
+    OMXC_POST(n + 1 <= more->slots / 2);
+    atomic_store_explicit(&g_urid.hash, more, memory_order_release);
+    return more;
+}
+
+/** urid:map; a URI already mapped takes no lock.
+ * PRE: none.
+ * POST: the one URID `uri` has while the process lives; 0 for NULL and when there is no memory for a new one. */
 LV2_URID lv2_urid_lookup(const char *uri)
 {
-    const uint32_t n = atomic_load_explicit(&g_urid.count, memory_order_acquire);
-    uint32_t seen;
     LV2_URID id;
 
     if (!uri)
         return 0;
-    id = urid_find(uri, 0, n);
+    id = urid_find(uri);
     if (id)
         return id;
     pthread_mutex_lock(&g_urid.writer);
-    seen = atomic_load_explicit(&g_urid.count, memory_order_relaxed);
-    id = urid_find(uri, n, seen);      // another writer may have appended it meanwhile
+    id = urid_find(uri);               // another writer may have appended it meanwhile
     if (!id)
     {
-        _Atomic(const char *) *slot = urid_slot_make(seen);
+        const uint32_t seen = atomic_load_explicit(&g_urid.count, memory_order_relaxed);
+        struct urid_hash *t = urid_hash_room(seen);
+        _Atomic(const char *) *slot = t ? urid_slot_make(seen) : NULL;
         char *copy = slot ? strdup(uri) : NULL;
 
         if (copy)
@@ -233,6 +306,8 @@ LV2_URID lv2_urid_lookup(const char *uri)
             atomic_store_explicit(slot, copy, memory_order_relaxed);
             atomic_store_explicit(&g_urid.count, seen + 1, memory_order_release);
             id = seen + 1;
+            urid_hash_put(t, id);
+            OMXC_POST(urid_find(uri) == id);
         }
     }
     pthread_mutex_unlock(&g_urid.writer);

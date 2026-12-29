@@ -450,6 +450,19 @@ typedef struct omx_clap_event_property
 } omx_clap_event_property_t;
 
 
+/*
+************************************************************************************************************************
+*           org.openmixer.live-load/1
+************************************************************************************************************************
+*/
+
+/** The live load extension id: the plugin takes clap.state's load and clap.preset-load's from_location beside its own
+ * process(), and holds out by itself the blocks its load cannot share. The host then does not stop it for a load, so no
+ * block passes dry and the load costs no sound period; a value read after the load is the load's. get_extension answers
+ * a non-NULL pointer with nothing behind it to call. */
+static const char OMX_CLAP_EXT_LIVE_LOAD[] = "org.openmixer.live-load/1";
+
+
 #ifdef __cplusplus
 }
 #endif

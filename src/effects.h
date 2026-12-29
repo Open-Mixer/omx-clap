@@ -118,6 +118,10 @@ int effects_bundle_add(const char *bundle);
  * POST: SUCCESS with "resp 0" in `reply`; or the refusal's code with its line in `reply`, or ERR_INSTANCE_NON_EXISTS
  * for no such instance. */
 int effects_preset_save(int effect_id, const char *path, const char *name, char *reply, size_t size);
+/** preset_save as mod-host does it: the file `file` of the directory `dir`, which for an LV2 plugin is the bundle itself.
+ * PRE: `dir`, `file` and `name` are not NULL, `reply` holds `size` bytes, at least one.
+ * POST: as effects_preset_save; a relative `dir`, an empty word or a `file` holding a / is PRESET_INVALID. */
+int effects_preset_save_in(int effect_id, const char *dir, const char *file, const char *name, char *reply, size_t size);
 /* preset_load: a preset file (an absolute path) or a key of preset_get; the reply line, a refusal's with its code */
 int effects_preset_load_reply(int effect_id, const char *location, char *reply, size_t size);
 /* preset_show <N> <key | file>: "resp 0 <json>" malloc'd into *reply on SUCCESS (docs/presets.md); a file that is no
@@ -235,6 +239,9 @@ void effects_set_thread_pool(int mode);
 /* control thread, the socket loop's idle call: the wake taken, then every instance's tick. It runs when there is work, a
  * wake (omx_clap_host_wake) or a deadline effects_next_due_ms gave, never at an interval (docs/control-loop.md) */
 void effects_idle(void);
+/* control thread: a command was just answered. What makes the next one wait, asking jackd for the latencies, is put off
+ * while they follow one another */
+void effects_command_answered(void);
 /** control thread, before each wait of the socket loop: the milliseconds until the next deadline the host has work at
  * (a plugin timer, a monitored output's read, the global client's open or retire, a held xruns line, a relayout or
  * writes waiting, a plugin window), 0 for now, -1 for none: with none the loop sleeps until a command or a wake.

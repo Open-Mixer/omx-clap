@@ -23,13 +23,15 @@
  * FIFO named by JACK_XRUN_SHIM_FIFO: every callback of every client that is active then, as JACK tells every active
  * client of every xrun. PipeWire's libjack calls that callback only when the driver reports an xrun, and the dummy
  * driver of a PipeWire with no sound card never does. Everything else goes to the real libjack, and the shim writes to
- * JACK_XRUN_SHIM_LOG a line for each xrun callback registered and each client activated, deactivated and closed, in the
- * order they happen, so a test can hold that the callback is registered before its client is active and that the host
- * always has an active client:
+ * JACK_XRUN_SHIM_LOG a line for each xrun callback registered, each client activated, deactivated and closed, each port and
+ * each count of the latencies asked for, in the order they happen, so a test can hold that the callback is registered
+ * before its client is active and that the host always has an active client:
  *   set_xrun <client>
  *   activate <client>
  *   deactivate <client>
  *   close <client>
+ *   port <client>          a port asked of it
+ *   latencies <client>     the graph's latencies asked for over
  *   fire <callbacks called> */
 
 #include <dlfcn.h>
@@ -124,6 +126,27 @@ __attribute__((visibility("default"))) int jack_set_xrun_callback(jack_client_t 
     }
     pthread_mutex_unlock(&g_lock);
     return real(client, function, arg);
+}
+
+__attribute__((visibility("default"))) jack_port_t *jack_port_register(jack_client_t *client, const char *name, const char *type,
+                                                                       unsigned long flags, unsigned long size)
+{
+    jack_port_t *(*real)(jack_client_t *, const char *, const char *, unsigned long, unsigned long) = dlsym(RTLD_NEXT, "jack_port_register");
+
+    pthread_mutex_lock(&g_lock);
+    say("port", client, 0);
+    pthread_mutex_unlock(&g_lock);
+    return real(client, name, type, flags, size);
+}
+
+__attribute__((visibility("default"))) int jack_recompute_total_latencies(jack_client_t *client)
+{
+    int (*real)(jack_client_t *) = dlsym(RTLD_NEXT, "jack_recompute_total_latencies");
+
+    pthread_mutex_lock(&g_lock);
+    say("latencies", client, 0);
+    pthread_mutex_unlock(&g_lock);
+    return real(client);
 }
 
 __attribute__((visibility("default"))) int jack_activate(jack_client_t *client)

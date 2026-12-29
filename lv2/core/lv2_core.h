@@ -785,6 +785,13 @@ void lv2_instance_patch_write(struct lv2_instance *in, uint32_t j, float value);
 /* [thread-safe] The value of patch parameter `j`: as last written, or as the last run's output set it. */
 float lv2_instance_patch_get(const struct lv2_instance *in, uint32_t j);
 
+/** [main] Before a property is read: after a state or a preset the plugin tells what its properties hold in the block that
+ * answers the question of the load, and the first read waits for that block. Every other read waits for nothing, and an
+ * instance no block comes to (bypassed, stopped) holds that one reader for four of the longest blocks and 50 ms.
+ * PRE: in != NULL.
+ * POST: a property of a running plugin that answers its patch:Get reads as the load left it. */
+void lv2_instance_restored_wait(struct lv2_instance *in);
+
 /* [audio] Whether the last run's output carried a patch:Set or patch:Put for patch parameter `j`; if so, *value is the
  * last such value. A run clears every flag first. */
 int lv2_instance_patch_changed(const struct lv2_instance *in, uint32_t j, float *value);
@@ -872,6 +879,18 @@ char *lv2_instance_state_save(struct lv2_instance *in);
  * PRE: none (a NULL `in`, a `dir` not absolute, a `file` that is empty or holds a '/', an empty `label` answer -1).
  * POST: 0 and the bundle holds the preset; or -1, before the first activate too. The held state is unchanged. */
 int lv2_instance_preset_save(struct lv2_instance *in, const char *dir, const char *file, const char *label);
+
+/** [main] What the plugin's own bypass port reads in the presets saved from now on: its control is held at the processing
+ * value, the bypass being the host's, so only the host knows it. NAN: the presets do not state it, and a load that
+ * follows is told apart from this value (lv2_instance_bypass_stated).
+ * PRE: in != NULL.
+ * POST: lv2_instance_bypass_stated answers `value` until a state or a preset that states the port is applied. */
+void lv2_instance_bypass_state(struct lv2_instance *in, float value);
+
+/** [main] The value the state or the preset applied last stated for the plugin's own bypass port, for the host to follow.
+ * PRE: in != NULL.
+ * POST: the value; or the one lv2_instance_bypass_state gave since, NAN before both. */
+float lv2_instance_bypass_stated(const struct lv2_instance *in);
 
 /** [main] Hold a state, as lv2_instance_state_save wrote it, for the instance: restored after the default state each time
  * the instance is instantiated and at each activate that follows a load, before LV2 activate. The state is held, not

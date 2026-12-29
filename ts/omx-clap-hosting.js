@@ -28,7 +28,7 @@ export const HOSTED_STAGE_LIMITS = {
   "rolePollUs": 1000,
   "roleTimeoutUs": 200000,
   "presetAppliedWaitUs": 1000000,
-  "paramCountMax": 2048,
+  "paramCountMax": 16384,
   "latencyHoldMs": 250,
   "idleHoldUs": 10
 };

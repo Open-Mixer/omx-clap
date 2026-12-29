@@ -2525,20 +2525,110 @@ static int is_row(const clap_param_info_t *info)
     return !(info->flags & (CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS));
 }
 
+/** What a write by id reaches: a row, or a hidden control input where the instance has them.
+ * PRE: `in` and `info` are not NULL.
+ * POST: 1 for every row, whatever the instance has. */
+static int is_input(const struct omx_clap_instance *in, const clap_param_info_t *info)
+{
+    clap_param_info_t shown;
+    int input;
+
+    OMXC_PRE(in != NULL && info != NULL);
+    shown = *info;
+    if (in->hidden_inputs)
+        shown.flags &= ~(uint32_t)CLAP_PARAM_IS_HIDDEN;
+    input = is_row(&shown);
+    OMXC_POST(input || !is_row(info));
+    return input;
+}
+
+/** The description of the parameter at one place of the plugin's list.
+ * PRE: the instance has params; `index` is below its count.
+ * POST: 1 with `*info` the plugin's answer; 0 when it gives none. */
+static int info_at(struct omx_clap_instance *in, uint32_t index, clap_param_info_t *info)
+{
+    int given;
+
+    OMXC_PRE(in->params != NULL && info != NULL);
+    memset(info, 0, sizeof(*info));
+    given = OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "params.get_info", in->params->get_info, in->plugin, index, info);
+    OMXC_POST(given == 0 || given == 1);
+    return given;
+}
+
+/** The order of param_at: by id, then by place, so of two parameters with one id the first in the list is the one served.
+ * PRE: none: qsort hands two entries of the array.
+ * POST: -1, 0 or 1, as qsort takes it. */
+static int compare_param_at(const void *a, const void *b)
+{
+    const struct omx_clap_param_at *x = a, *y = b;
+    int order;
+
+    order = x->id != y->id ? (x->id > y->id) - (x->id < y->id) : (x->index > y->index) - (x->index < y->index);
+    OMXC_POST(order == 0 || (order < 0) == (x->id < y->id || (x->id == y->id && x->index < y->index)));
+    return order;
+}
+
+/** Looks a parameter up where the last reading of the list had it.
+ * PRE: the instance has params, `n` of them.
+ * POST: 0 with `*info` the plugin's own answer for `id`; -1 when the list was not read or `id` is not where it was. */
+static int info_by_index(struct omx_clap_instance *in, clap_id id, uint32_t n, clap_param_info_t *info)
+{
+    uint32_t low = 0, high = in->param_at_n, mid;
+    int found;
+
+    OMXC_PRE(in->param_at != NULL || in->param_at_n == 0);
+    while (low < high)
+    {
+        mid = low + (high - low) / 2;
+        if (in->param_at[mid].id < id)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    found = low < in->param_at_n && in->param_at[low].id == id && in->param_at[low].index < n &&
+            info_at(in, in->param_at[low].index, info) && info->id == id;
+    OMXC_POST(!found || info->id == id);
+    return found ? 0 : -1;
+}
+
+/** The description of a parameter by its id: from where the last reading of the plugin's list had it, else by reading the
+ * whole list, which that reading then is.
+ * PRE: in and info are not NULL; the main thread.
+ * POST: 0 with `*info` the plugin's own answer for `id`; -1 when no parameter it lists has it. */
 static int info_of(struct omx_clap_instance *in, clap_id id, clap_param_info_t *info)
 {
-    uint32_t n, i;
+    struct omx_clap_param_at *at;
+    clap_param_info_t one;
+    uint32_t n, i, kept = 0;
+    int found = 0;
 
+    OMXC_PRE(in != NULL && info != NULL);
     if (!in->params)
         return -1;
     n = param_count_of(in, NULL);
+    if (info_by_index(in, id, n, info) == 0)
+        return 0;
+    at = n ? malloc(n * sizeof(*at)) : NULL;    // without memory the reading answers, and is not kept
     for (i = 0; i < n; i++)
     {
-        memset(info, 0, sizeof(*info));
-        if (OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "params.get_info", in->params->get_info, in->plugin, i, info) && info->id == id)
-            return 0;
+        if (!info_at(in, i, &one))
+            continue;
+        if (at)
+            at[kept++] = (struct omx_clap_param_at){one.id, i};
+        if (!found && one.id == id)
+        {
+            *info = one;
+            found = 1;
+        }
     }
-    return -1;
+    if (at)
+        qsort(at, kept, sizeof(*at), compare_param_at);
+    free(in->param_at);
+    in->param_at = at;
+    in->param_at_n = kept;
+    OMXC_POST(!found || info->id == id);
+    return found ? 0 : -1;
 }
 
 static void row_of(const clap_param_info_t *info, struct omx_clap_param_row *row)
@@ -3613,10 +3703,14 @@ int omx_clap_host_open_timed(const char *path, const char *id, unsigned timeout_
     return rc;
 }
 
+/** Destroys the instance and drops its binary (host.h).
+ * PRE: `in` is NULL, or an open instance no thread is running a block of.
+ * POST: none: nothing of it is left to look at. */
 void omx_clap_host_close(struct omx_clap_instance *in)
 {
     const int trapped = in && instance_trapped(in);
 
+    OMXC_PRE(!in || in->plugin != NULL);
     if (!in)
         return;
     free(in->prop_buf);
@@ -3637,6 +3731,7 @@ void omx_clap_host_close(struct omx_clap_instance *in)
     if (!trapped)
         binary_unref(in->bin);
     free(in->shadow);
+    free(in->param_at);
     free(in->contract);
     capacity_free(in);
     free(in);
@@ -4507,7 +4602,7 @@ int omx_clap_host_param_write(struct omx_clap_instance *in, clap_id id, double v
     OMXC_PRE(in != NULL);
     if (!isfinite(value))
         return -1;   // a NaN or infinity makes the plugin's output non-finite and faults the stage for good
-    if (info_of(in, id, &info) != 0 || !is_row(&info))
+    if (info_of(in, id, &info) != 0 || !is_input(in, &info))
         return -1;
     if (!in->active)
         return -1;
@@ -4621,6 +4716,14 @@ int omx_clap_host_param_read(struct omx_clap_instance *in, clap_id id, double *v
     return OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "params.get_value", in->params->get_value, in->plugin, id, value) ? 0 : -1;
 }
 
+void omx_clap_host_hidden_inputs(struct omx_clap_instance *in, int on)
+{
+    OMXC_PRE(in != NULL);
+    in->hidden_inputs = on != 0;
+    OMXC_INVARIANT(in->hidden_inputs == 0 || in->hidden_inputs == 1);
+    OMXC_POST(in->hidden_inputs == (on != 0));
+}
+
 int omx_clap_host_param_is_row(struct omx_clap_instance *in, clap_id id)
 {
     clap_param_info_t info;
@@ -4631,39 +4734,56 @@ int omx_clap_host_param_is_row(struct omx_clap_instance *in, clap_id id)
 int omx_clap_host_param_readable(struct omx_clap_instance *in, clap_id id)
 {
     clap_param_info_t info;
+    int readable;
 
-    return info_of(in, id, &info) == 0 && !(info.flags & CLAP_PARAM_IS_HIDDEN);
+    OMXC_PRE(in != NULL);
+    readable = info_of(in, id, &info) == 0 && (in->hidden_inputs || !(info.flags & CLAP_PARAM_IS_HIDDEN));
+    OMXC_POST(readable || !omx_clap_host_param_is_row(in, id));
+    return readable;
 }
 
 int omx_clap_host_param_row_of(struct omx_clap_instance *in, clap_id id, struct omx_clap_param_row *row)
 {
     clap_param_info_t info;
 
-    if (info_of(in, id, &info) != 0 || !is_row(&info))
+    OMXC_PRE(in != NULL && row != NULL);
+    if (info_of(in, id, &info) != 0 || !is_input(in, &info))
         return -1;
     row_of(&info, row);
+    OMXC_POST(row->id == id);
     return 0;
 }
 
-/** What a param_get answers (host.h). A write that is in the plugin is the plugin's from then on: a load or the plugin itself
- * may have changed it since.
+/** A write still queued (host.h); one that is in the plugin is the plugin's from then on: a load or the plugin itself may
+ * have changed it since.
+ * PRE: in != NULL.
+ * POST: 0, or 1 with the value in the shadow, which answers for the parameter until its block has ended. */
+int omx_clap_host_param_waits(struct omx_clap_instance *in, clap_id id)
+{
+    struct omx_clap_shadow *s;
+    int waits;
+
+    OMXC_PRE(in != NULL);
+    s = shadow_of(in, id, 0);
+    waits = s && s->valid == SHADOW_QUEUED && (int32_t)(atomic_load(&in->stage.h.runs) - s->cycle) <= 0;
+    if (s && s->valid == SHADOW_QUEUED && !waits)
+        s->valid = SHADOW_TAKEN;
+    OMXC_POST(!waits || s->valid == SHADOW_QUEUED);
+    return waits;
+}
+
+/** What a param_get answers (host.h).
  * PRE: in != NULL and value != NULL.
  * POST: 0 with `*value`, or -1. */
 int omx_clap_host_param_value(struct omx_clap_instance *in, clap_id id, double *value)
 {
-    struct omx_clap_shadow *s;
     int ret;
 
     OMXC_PRE(in != NULL && value != NULL);
-    s = shadow_of(in, id, 0);
-    if (s && s->valid == SHADOW_QUEUED)
+    if (omx_clap_host_param_waits(in, id))
     {
-        if ((int32_t)(atomic_load(&in->stage.h.runs) - s->cycle) <= 0)
-        {
-            *value = s->delivered;
-            return 0;
-        }
-        s->valid = SHADOW_TAKEN;
+        *value = shadow_of(in, id, 0)->delivered;
+        return 0;
     }
     ret = omx_clap_host_param_read(in, id, value);
     OMXC_POST(ret == 0 || ret == -1);
@@ -4703,29 +4823,31 @@ int omx_clap_host_state_save(struct omx_clap_instance *in, void *buf, size_t cap
 }
 
 /** state.load and preset-load's from_location are main-thread calls and a plugin may answer false while it processes, as
- * most of omx-plugins do, so a running instance is taken out of processing first: the cycles pass its lane through, with the plugin active and its
- * tails kept (a deactivate would lose them, and an LV2 plugin's activate loads its default state). 1 when it was: it runs
- * again with state_load_done. A value or a property set queued before the load is given to the plugin before it, never put
- * over what it loads.
+ * most of omx-plugins do, so a running instance is taken out of processing first: the cycles pass its lane through, with
+ * the plugin active and its tails kept (a deactivate would lose them, and an LV2 plugin's activate loads its default
+ * state). 1 when it was: it runs again with state_load_done. A plugin that offers org.openmixer.live-load/1 takes the load
+ * as it runs and is not stopped.
+ * A value or a property set queued before the load is given to the plugin before it, never put over what it loads.
  * PRE: in != NULL.
- * POST: 1 when it was processing, else 0; an active instance is out of processing. */
+ * POST: 1 when it was processing and was stopped, else 0; an active instance is out of processing, or takes a load live. */
 static int state_load_begin(struct omx_clap_instance *in)
 {
     uint32_t st;
-    int stopped = 0;
+    int live, stopped = 0;
 
     OMXC_PRE(in != NULL);
+    live = OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "get_extension", in->plugin->get_extension, in->plugin, OMX_CLAP_EXT_LIVE_LOAD) != NULL;
     st = atomic_load(&in->stage.state);
-    if (in->active && (st == OMX_CLAP_ARMED || st == OMX_CLAP_PROCESSING || st == OMX_CLAP_STOPPING))
+    if (!live && in->active && (st == OMX_CLAP_ARMED || st == OMX_CLAP_PROCESSING || st == OMX_CLAP_STOPPING))
     {
         wait_stopped(in);
         stopped = 1;
         st = atomic_load(&in->stage.state);
     }
     omx_clap_host_param_deliver(in);
-    if (in->extra_in)
+    if (in->extra_in && omx_msgring_used(in->extra_in) != 0)
         properties_flush(in);
-    OMXC_POST(!in->active || (st != OMX_CLAP_ARMED && st != OMX_CLAP_PROCESSING && st != OMX_CLAP_STOPPING));
+    OMXC_POST(live || !in->active || (st != OMX_CLAP_ARMED && st != OMX_CLAP_PROCESSING && st != OMX_CLAP_STOPPING));
     return stopped;
 }
 
@@ -4742,10 +4864,12 @@ static int state_load_done(struct omx_clap_instance *in, int stopped)
     uint64_t deadline;
 
     OMXC_PRE(in != NULL);
+    // a sleeping plugin that runs, taken out of processing or loaded live, has the next block: what it loaded may sound
+    if (stopped || atomic_load(&in->stage.state) == OMX_CLAP_PROCESSING)
+        atomic_store_explicit(&in->sleep.wake, 1u, memory_order_relaxed);
     if (!stopped)
         return 0;
     deadline = deadline_ns(OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US);
-    atomic_store_explicit(&in->sleep.wake, 1u, memory_order_relaxed);
     omx_clap_arm(&in->stage);
     while (atomic_load(&in->stage.state) != OMX_CLAP_PROCESSING || atomic_load(&in->stage.in_cycle))
     {
@@ -4759,15 +4883,19 @@ static int state_load_done(struct omx_clap_instance *in, int stopped)
     return 0;
 }
 
-/* A preset never carries the plugin's own bypass (omx-clap#20): after a load for a preset, each parameter flagged
+/** A preset never carries the plugin's own bypass (omx-clap#20): after a load for a preset, each parameter flagged
  * CLAP_PARAM_IS_BYPASS that does not read its minimum is set back to it through params.flush, a main-thread call the
- * plugin takes while it does not process, which state_load_begin made so. One place, for every host this library
+ * plugin takes while it does not process. One place, for every host this library
  * runs (the console, plugin-hostd, the Zynthian adapter). A project or session load keeps the plugin's own last state,
- * bypassed included. */
+ * bypassed included.
+ * PRE: `in` is a plugin, and the caller its main thread.
+ * POST: none (the plugin decides what it reads next); the role the cycles had is theirs again. */
 static void preset_bypass_off(struct omx_clap_instance *in)
 {
+    struct omx_clap_role role;
     uint32_t n, i;
 
+    OMXC_PRE(in != NULL);
     if (!in->params || !in->params->flush)
         return;
     n = param_count_of(in, NULL);
@@ -4798,7 +4926,10 @@ static void preset_bypass_off(struct omx_clap_instance *in)
         ev.channel = -1;
         ev.key = -1;
         ev.value = info.min_value;
+        // a plugin that takes a load live still runs its blocks: the flush is given with the cycles held
+        omx_clap_host_take_role(in, &role);
         OMX_ABI_VCALL(OMX_ABI_GUARD_OF(in), "params.flush", in->params->flush, in->plugin, &ie, &oe);
+        omx_clap_host_release_role(in, &role, role.state);
     }
 }
 

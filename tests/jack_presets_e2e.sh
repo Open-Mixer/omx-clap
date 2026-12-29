@@ -31,7 +31,8 @@ bundles=${LV2_BUNDLES:-$root/build/lv2}
 if [ -z "${PRESETS_INSIDE:-}" ]; then
     for f in "$host" "$fixtures/fake_synth.clap" "$fixtures/fake_mover.clap" "$fixtures/fake_ext.clap" \
              "$bundles/omx-host-fixture.lv2/omx-host-fixture.so" "$bundles/omx-path-fixture.lv2/omx-path-fixture.so" \
-             "$bundles/omx-property-fixture.lv2/omx-property-fixture.so"; do
+             "$bundles/omx-property-fixture.lv2/omx-property-fixture.so" \
+             "$bundles/omx-patch-fixture.lv2/omx-patch-fixture.so"; do
         [ -e "$f" ] || { echo "missing $f" >&2; exit 2; }
     done
     PRESETS_INSIDE=1 OMX_CLAP_HOST=$host PRESETS_PORT=$port LV2_BUNDLES=$bundles \
@@ -83,6 +84,17 @@ mkdir -p "$runtime/world" "$runtime/user/my-fixture.lv2"
 ln -s "$bundles/omx-host-fixture.lv2" "$runtime/world/omx-host-fixture.lv2"
 ln -s "$bundles/omx-path-fixture.lv2" "$runtime/world/omx-path-fixture.lv2"
 ln -s "$bundles/omx-property-fixture.lv2" "$runtime/world/omx-property-fixture.lv2"
+# the patch fixture with 2600 more writable properties, as a plugin of a whole hardware synth declares (OsTIrus: 2616)
+cp -r "$bundles/omx-patch-fixture.lv2" "$runtime/world/omx-many-fixture.lv2"
+python3 - "$runtime/world/omx-many-fixture.lv2/omx-patch-fixture.ttl" <<'PY'
+import sys
+fx = 'urn:openmixer:test:patch-fixture'
+names = ['%s#zz_%04d' % (fx, i) for i in range(2600)]
+with open(sys.argv[1], 'a') as out:
+    out.write(''.join('<%s> a lv2:Parameter ; rdfs:range atom:Float ; rdfs:label "Z" ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;'
+                      ' lv2:default 0.0 .\n' % n for n in names))
+    out.write('<%s> patch:writable %s .\n' % (fx, ' , '.join('<%s>' % n for n in names)))
+PY
 ln -s "$runtime/user" "$runtime/user-link"
 cat >"$runtime/user/my-fixture.lv2/manifest.ttl" <<'TTL'
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
@@ -106,9 +118,10 @@ pid=$!
 for _ in $(seq 100); do grep -q 'ready!' "$runtime/host.log" && break; sleep 0.1; done
 grep -q 'ready!' "$runtime/host.log" || { echo "omx-clap-host did not come up" >&2; cat "$runtime/host.log" >&2; exit 2; }
 
-python3 -I - "$port" "$fixtures/fake_synth.clap" "$runtime" "$fixtures/fake_mover.clap" "$fixtures/fake_ext.clap" "$pid" <<'PY'
-import base64, json, os, socket, sys, time
+python3 -I - "$port" "$fixtures/fake_synth.clap" "$runtime" "$fixtures/fake_mover.clap" "$fixtures/fake_ext.clap" "$pid" "$pwpid" <<'PY'
+import base64, json, os, signal, socket, sys, time
 port, synth, runtime, mover, ext, host_pid = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+pwpid = int(sys.argv[7])
 s = socket.create_connection(('127.0.0.1', port), timeout=20)
 def ask(line):
     s.sendall(line.encode() + b'\0')
@@ -143,7 +156,7 @@ class Told:
             got += [l.decode() for l in whole if l.startswith(b'param_set %d ' % n)]
 told = Told(port + 3)
 def save(n, path, label):
-    """preset_save in mod-host's form: <instance> <dir> <file name> <label>, each word quoted"""
+    """preset_save in this host's older order: <instance> <dir> <file name> <label>, each word quoted"""
     return ask('preset_save %d "%s" "%s" "%s"' % (n, os.path.dirname(path), os.path.basename(path), label))
 
 
@@ -315,6 +328,49 @@ check(ask('bundle_add ' + own) == 'resp 0' and len(listed(2)) == 5, "a plugin's 
 r = ask('add %s 7' % lv2)
 check(r == 'resp 7' and ask('remove 7') == 'resp 0', 'and the plugin is still added: %s' % r)
 
+# mod-host's order, <instance> <label> <dir> <file name>: the directory is the bundle, the file has the name that was given
+mod = runtime + '/mod-ui.lv2'
+check(ask('param_set 2 gain_db -21') == 'resp 0', 'gain set to -21')
+r = ask('preset_save 2 "Mod Pad" "%s" pad.ttl' % mod)
+check(r == 'resp 0' and sorted(os.listdir(mod)) == ['manifest.ttl', 'pad.ttl'], "preset_save in mod-host's order (%s)" % r)
+row = [r.split(' ', 3) for r in listed(2) if r.endswith(' Mod Pad')]
+check(len(row) == 1 and row[0][2] == 'file://%s/pad.ttl' % mod, 'listed under the uri mod-ui loads: %s' % row)
+check(ask('param_set 2 gain_db -3') == 'resp 0' and ask('preset_load 2 ' + (row[0][2] if row else 'none')) == 'resp 0'
+      and abs(gain() + 21) < 1e-4, 'and loads back: gain %s' % gain())
+for bad in ('Pad relative pad.ttl', 'Pad "%s" sub/pad.ttl' % mod, '"" "%s" pad.ttl' % mod):
+    check(ask('preset_save 2 ' + bad).startswith('resp -'), 'refused: preset_save 2 ' + bad)
+check(sorted(os.listdir(mod)) == ['manifest.ttl', 'pad.ttl'], 'and the bundle is untouched')
+
+# the plugin's own bypass port is a control of the preset as jalv and mod-host have it: both its values, and a preset that
+# does not state it leaves it as it is
+enabled = lambda: float(ask('param_get 2 enabled').split()[-1])
+for value in (0, 1):
+    name = 'enabled-%d' % value
+    check(ask('param_set 2 enabled %d' % value) == 'resp 0' and save(2, home + '/' + name, name) == 'resp 0', 'saved: ' + name)
+    check(ask('param_set 2 enabled %d' % (1 - value)) == 'resp 0' and enabled() == 1 - value, 'then set to the other value')
+    row = [r.split(' ', 3) for r in listed(2) if r.endswith(' ' + name)]
+    r = ask('preset_load 2 ' + (row[0][2] if row else 'none'))
+    check(r == 'resp 0' and enabled() == value, 'the preset brings back enabled %d: %s, %s' % (value, r, enabled()))
+    r = ask('preset_load 2 %s-preset:quiet' % lv2)
+    check(r == 'resp 0' and enabled() == value, 'a preset that does not state it leaves it at %d: %s, %s' % (value, r, enabled()))
+    # no cycle runs while the sound server is stopped; an LV2 plugin takes the preset all the same, as in mod-host
+    check(ask('param_set 2 enabled %d' % (1 - value)) == 'resp 0' and enabled() == 1 - value, 'set to the other value again')
+    os.kill(pwpid, signal.SIGSTOP)
+    try:
+        r = ask('preset_load 2 ' + (row[0][2] if row else 'none'))
+    finally:
+        os.kill(pwpid, signal.SIGCONT)
+    check(r == 'resp 0' and enabled() == value, 'and so does a load while no cycle runs: %s, %s' % (r, enabled()))
+check(ask('param_set 2 enabled 1') == 'resp 0', 'enabled again')
+
+# every parameter of a plugin that has thousands is one: the last is set and read
+last = 'urn:openmixer:test:patch-fixture#zz_2599'
+r = ask('add urn:openmixer:test:patch-fixture 8')
+check(r == 'resp 8', 'a plugin of 2600 parameters more is added: %s' % r)
+r = (ask('patch_set 8 %s 0.5' % last), ask('patch_get 8 %s' % last))
+check(r[0] == 'resp 0' and r[1].startswith('resp 0') and '0.5' in r[1], 'its last parameter is set and read: %s, %s' % r)
+check(ask('remove 8') == 'resp 0', 'and it goes')
+
 # a plugin whose state is a file (makePath): the bundle holds the file and names it relative to itself, so it can be moved
 paths = 'urn:openmixer:test:path-fixture'
 check(ask('add %s 7' % paths) == 'resp 7' and ask('param_set 7 level 2.5') == 'resp 0', 'a plugin with a file in its state')
@@ -451,6 +507,8 @@ refused(lambda d: d.__setitem__('format', 'org.openmixer.preset/9'), 'PRESET_INV
 open(runtime + '/junk.json', 'w').write('not json')
 check(ask('preset_load 3 %s/junk.json' % runtime) == 'resp -104 PRESET_INVALID', 'a file that is not JSON answers PRESET_INVALID')
 check(save(3, runtime + '/junk.json', 'X') == 'resp -104 PRESET_INVALID', 'a save over a file that is not a preset is refused')
+check(ask('preset_save 3 "Mod Pad" "%s" mod.json' % runtime) == 'resp 0'
+      and json.load(open(runtime + '/mod.json'))['name'] == 'Mod Pad', "a CLAP plugin's preset in mod-host's order")
 check(ask('preset_save 3 relative junk.json X') == 'resp -104 PRESET_INVALID', 'a relative directory is refused')
 check(ask('preset_save 3 %s sub/x.json X' % runtime) == 'resp -104 PRESET_INVALID', 'a file name holding a / is refused')
 check(ask('preset_load 3 plugin:none') == 'resp -104 PRESET_NOT_OFFERED', 'a key the plugin does not offer answers PRESET_NOT_OFFERED')
@@ -503,7 +561,7 @@ def ask(line):
     return buf.rstrip(b'\0').decode()
 failed = 0
 def save(n, path, label):
-    """preset_save in mod-host's form: <instance> <dir> <file name> <label>, each word quoted"""
+    """preset_save in this host's older order: <instance> <dir> <file name> <label>, each word quoted"""
     return ask('preset_save %d "%s" "%s" "%s"' % (n, os.path.dirname(path), os.path.basename(path), label))
 
 
@@ -580,7 +638,7 @@ class Told:
             got += [l.decode() for l in whole if l.startswith(b'param_set %d ' % n)]
 told = Told(port + 2)
 def save(n, path, label):
-    """preset_save in mod-host's form: <instance> <dir> <file name> <label>, each word quoted"""
+    """preset_save in this host's older order: <instance> <dir> <file name> <label>, each word quoted"""
     return ask('preset_save %d "%s" "%s" "%s"' % (n, os.path.dirname(path), os.path.basename(path), label))
 
 

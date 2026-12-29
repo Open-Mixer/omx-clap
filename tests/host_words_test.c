@@ -26,7 +26,10 @@
 #define main host_main
 #include "../src/main.c"
 #undef main
+#include "test_instances.h"
 #include "test_util.h"
+
+TEST_INSTANCES
 
 /* the node of a label is not named: there is no server */
 char *jack_get_uuid_for_client_name(jack_client_t *client, const char *name)

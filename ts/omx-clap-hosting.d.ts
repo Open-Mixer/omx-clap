@@ -28,7 +28,7 @@ export declare const HOSTED_STAGE_LIMITS: {
   readonly rolePollUs: 1000;
   readonly roleTimeoutUs: 200000;
   readonly presetAppliedWaitUs: 1000000;
-  readonly paramCountMax: 2048;
+  readonly paramCountMax: 16384;
   readonly latencyHoldMs: 250;
   readonly idleHoldUs: 10;
 };

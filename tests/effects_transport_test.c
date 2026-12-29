@@ -29,7 +29,10 @@ static jack_nframes_t g_test_frame;
 #define jack_get_sample_rate(client) ((void)(client), (jack_nframes_t)48000u)
 
 #include "../src/effects.c"
+#include "test_instances.h"
 #include "test_util.h"
+
+TEST_INSTANCES
 
 #define HOURS(h) ((jack_nframes_t)((uint64_t)((h) * 3600.0 * 48000.0)))
 

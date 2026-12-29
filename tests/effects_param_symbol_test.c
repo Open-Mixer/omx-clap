@@ -29,7 +29,10 @@
  * process_calls and host_preset_load (1..3, read-only). Only JACK is replaced: the instance is opened and activated by the real core. */
 
 #include "../src/effects.c"
+#include "test_instances.h"
 #include "test_util.h"
+
+TEST_INSTANCES
 
 #define PASSTHROUGH "org.omx-clap-host.test.passthrough"
 

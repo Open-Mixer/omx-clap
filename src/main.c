@@ -593,7 +593,7 @@ static void preset_get_cb(proto_t *proto)
         protocol_response_int(resp, proto);
 }
 
-/* preset_load <N> <file | key> and preset_save <N> <dir> <file name> <label>: a refusal answers "resp -104 <code>" */
+/* preset_load <N> <file | key> and preset_save: a refusal answers "resp -104 <code>" */
 static void preset_load_cb(proto_t *proto)
 {
     char reply[SOCKET_MSG_BUFFER_SIZE];
@@ -625,23 +625,33 @@ static void preset_show_cb(proto_t *proto)
     free(reply);
 }
 
-/* preset_save <N> <dir> <file name> <label>, mod-host's own form (<plugin-hostd-protocol/mod_host.h> EFFECT_PRESET_SAVE): the file is
- * <dir>/<file name>, the label the preset's name. A file name that is empty or holds a / is no file of <dir>, and a
- * relative <dir> no file at all: effects_preset_save refuses both with PRESET_INVALID (plugin-hostd#38) */
+/** preset_save, in two orders of its three words. mod-host's, <N> <label> <dir> <file name>, writes that file in that
+ * directory, for an LV2 plugin the bundle itself. This host's older one, <N> <dir> <file name> <label>, writes the bundle
+ * <dir>/<file name>.lv2 of an LV2 plugin and the file <dir>/<file name> of a CLAP one. An absolute third word tells the
+ * first: it is a directory, and never a file name.
+ * PRE: `proto` is the running callback's, with four words after the verb.
+ * POST: one response is set; a file name that is empty or holds a / and a relative directory are PRESET_INVALID. */
 static void preset_save_cb(proto_t *proto)
 {
     char reply[SOCKET_MSG_BUFFER_SIZE], path[PATH_MAX];
     const char *dir = proto->list[2], *file = proto->list[3];
     int resp, n = -1;
 
-    if (file[0] && !strchr(file, '/'))
-        n = snprintf(path, sizeof(path), "%s/%s", dir, file);
-    resp = effects_preset_save(atoi(proto->list[1]), n > 0 && (size_t)n < sizeof(path) ? path : NULL, proto->list[4], reply,
-                               sizeof(reply));
+    OMXC_PRE(proto->list_count == 5);
+    if (file[0] == '/')
+        resp = effects_preset_save_in(atoi(proto->list[1]), file, proto->list[4], dir, reply, sizeof(reply));
+    else
+    {
+        if (file[0] && !strchr(file, '/'))
+            n = snprintf(path, sizeof(path), "%s/%s", dir, file);
+        resp = effects_preset_save(atoi(proto->list[1]), n > 0 && (size_t)n < sizeof(path) ? path : NULL, proto->list[4],
+                                   reply, sizeof(reply));
+    }
     if (resp == SUCCESS || resp == ERR_HOST_INVALID_PRESET_URI)
         protocol_response(reply, proto);
     else
         protocol_response_int(resp, proto);
+    OMXC_POST(proto->response != NULL);
 }
 
 /** bundle_add <bundle>, mod-host's form.
@@ -774,11 +784,15 @@ static void term_signal(int sig)
  * declares of this host (preset_show_cb): mod-host's preset_show <uri> has one word and is not answered here */
 #define PRESET_SHOW_INSTANCE "preset_show %i %s"
 
-/* each command, with the connection it came in on: a monitor it sets ends with that connection */
+/** Each command, with the connection it came in on: a monitor it sets ends with that connection.
+ * PRE: msg is the command as the socket read it.
+ * POST: none (its answer is sent). */
 static void receive_cb(msg_t *msg)
 {
+    OMXC_PRE(msg != NULL);
     effects_connection(msg->sender_id);
     protocol_parse(msg);
+    effects_command_answered();
 }
 
 /** The host made ready to serve: its commands registered, the effects started, the control socket open and its wake joined.

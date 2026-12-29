@@ -375,15 +375,22 @@ static bool params_get_info(const clap_plugin_t *plugin, uint32_t index, clap_pa
     return true;
 }
 
+/** clap.params get_value: what the control holds, and what the plugin says of a property, once it has answered for the
+ * last load.
+ * PRE: plugin is one of this factory and value is not NULL; the main thread.
+ * POST: true with *value, or false for an id the plugin does not have. */
 static bool params_get_value(const clap_plugin_t *plugin, clap_id id, double *value)
 {
     const struct shim *s = SHIM_OF(plugin);
     const int32_t k = control_of_id(s, id), j = k < 0 ? patch_of_id(s, id) : -1;
 
-    if (k < 0 && j < 0)
-        return false;
-    *value = k >= 0 ? lv2_instance_control_get(s->in, (uint32_t)k) : lv2_instance_patch_get(s->in, (uint32_t)j);
-    return true;
+    OMXC_PRE(plugin != NULL && value != NULL);
+    if (j >= 0)
+        lv2_instance_restored_wait(s->in);
+    if (k >= 0 || j >= 0)
+        *value = k >= 0 ? lv2_instance_control_get(s->in, (uint32_t)k) : lv2_instance_patch_get(s->in, (uint32_t)j);
+    OMXC_POST(k < 0 || j < 0);
+    return k >= 0 || j >= 0;
 }
 
 /** The text of a value: the label of its scale point where the control has one, else the number.
@@ -1843,6 +1850,10 @@ static bool properties_get_info(const clap_plugin_t *plugin, uint32_t index, omx
     return true;
 }
 
+/** org.openmixer.plugin-properties get_value: the text the plugin says the property holds, once it has answered for the
+ * last load.
+ * PRE: plugin is one of this factory; the main thread.
+ * POST: the text's length, with the text in value when it fits capacity; -1 for a property that is not read back. */
 static int32_t properties_get_value(const clap_plugin_t *plugin, clap_id id, char *value, uint32_t capacity)
 {
     const struct shim *s = SHIM_OF(plugin);
@@ -1850,24 +1861,38 @@ static int32_t properties_get_value(const clap_plugin_t *plugin, clap_id id, cha
     char text[LV2_CORE_TEXT_MAX];
     uint32_t j, len;
 
+    OMXC_PRE(plugin != NULL);
     for (j = 0; j < n && s->lv2->texts[j].id != id; j++)
         ;
     if (j == n || !s->lv2->texts[j].readable || !s->in)
         return -1;
+    lv2_instance_restored_wait(s->in);
     len = lv2_instance_text_get(s->in, j, text, sizeof(text));
     if (len >= sizeof(text))
         len = sizeof(text) - 1u;
-    if (!value || len >= capacity)
-        return (int32_t)len;
-    memcpy(value, text, len);
-    value[len] = '\0';
+    if (value && len < capacity)
+    {
+        memcpy(value, text, len);
+        value[len] = '\0';
+    }
+    OMXC_POST(len < sizeof(text));
     return (int32_t)len;
 }
 
 static const omx_clap_plugin_properties_t g_properties = { properties_count, properties_get_info, properties_get_value };
 
+/* org.openmixer.live-load/1: lv2_instance_state_take gives a state beside run() or between two blocks, never needing the
+ * host to stop the blocks */
+static const char LIVE_LOAD = 1;
+
+/** clap_plugin.get_extension: the CLAP extensions the adapter answers for this plugin, and the house's own.
+ * PRE: plugin is one of this factory and id is not NULL.
+ * POST: none (a pointer that lasts as long as the plugin, or NULL for an extension it does not have). */
 static const void *plugin_get_extension(const clap_plugin_t *plugin, const char *id)
 {
+    OMXC_PRE(plugin != NULL && id != NULL);
+    if (!strcmp(id, OMX_CLAP_EXT_LIVE_LOAD))
+        return &LIVE_LOAD;
     if (!strcmp(id, OMX_CLAP_EXT_PROPERTIES))
         return &g_properties;
     if (!strcmp(id, OMX_CLAP_EXT_PARAM_CONTRACT))
@@ -2577,6 +2602,32 @@ int omx_clap_lv2_preset_save(const clap_plugin_t *plugin, const char *bundle_dir
 
     OMXC_POST(rc == 0 || rc == -1);
     return rc;
+}
+
+/** The host's bypass told to the presets, as <omx-clap/lv2.h> has it.
+ * PRE: none (a plugin of another maker is left alone).
+ * POST: omx_clap_lv2_bypass_stated answers `value`. */
+void omx_clap_lv2_bypass_state(const clap_plugin_t *plugin, float value)
+{
+    const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
+    struct lv2_instance *lv2 = s ? s->in : NULL;
+
+    if (lv2)
+        lv2_instance_bypass_state(lv2, value);
+    OMXC_POST(!lv2 || isnan(lv2_instance_bypass_stated(lv2)) == isnan(value));
+}
+
+/** The plugin's own bypass port as the preset applied last states it, as <omx-clap/lv2.h> has it.
+ * PRE: none (a plugin of another maker answers NAN).
+ * POST: the value, or NAN. */
+float omx_clap_lv2_bypass_stated(const clap_plugin_t *plugin)
+{
+    const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
+    const struct lv2_instance *lv2 = s ? s->in : NULL;
+    const float value = lv2 ? lv2_instance_bypass_stated(lv2) : NAN;
+
+    OMXC_POST(lv2 || isnan(value));
+    return value;
 }
 
 int omx_clap_lv2_abi_clobber(const clap_plugin_t *plugin, struct omx_abi_clobber *out)

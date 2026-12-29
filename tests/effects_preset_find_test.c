@@ -31,7 +31,10 @@
  */
 
 #include "../src/effects.c"
+#include "test_instances.h"
 #include "lv2_test_util.h"
+
+TEST_INSTANCES
 
 #define FIXTURE_URI "urn:openmixer:test:host-fixture"
 #define PRESETS     300

@@ -111,3 +111,5 @@ tests/instance_footprint_test
 tests/instance_footprint_sabotage
 tests/instance_footprint_sabotage.log
 lv2/tests/lv2_param_order_test
+tests/slot_table_test
+tests/effects_scene_load_test

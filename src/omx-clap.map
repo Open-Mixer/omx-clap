@@ -25,6 +25,7 @@ OMX_CLAP_CORE_0
     omx_clap_host_open;
     omx_clap_host_open_entry;
     omx_clap_host_open_timed;
+    omx_clap_host_hidden_inputs;
     omx_clap_host_param_compare;
     omx_clap_host_param_count;
     omx_clap_host_param_deliver;
@@ -36,6 +37,7 @@ OMX_CLAP_CORE_0
     omx_clap_host_param_row;
     omx_clap_host_param_row_of;
     omx_clap_host_param_value;
+    omx_clap_host_param_waits;
     omx_clap_host_param_write;
     omx_clap_host_preset_load;
     omx_clap_host_publish;

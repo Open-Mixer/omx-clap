@@ -28,7 +28,10 @@
 #include <signal.h>
 
 #include "../src/effects.c"
+#include "test_instances.h"
 #include "test_util.h"
+
+TEST_INSTANCES
 
 #define STATE_BYTES  300000
 #define ROOM_BYTES   100000

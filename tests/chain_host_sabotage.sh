@@ -336,7 +336,7 @@ ports settle-due '/^int effects_next_due_ms/,/^}/s/^            due = due_min(du
 # (jackd rebuilds its graph at each link, 0.1 s here, so its links do rest between two: PipeWire shows these two guards)
 [ "${JACK_SERVER:-pipewire}" = jackd ] || ports settle-most '/^static int rack_due_ms/,/^}/s/^            if (now + (uint64_t)due > end)$/            if (0)/' 'apart at most: the order of the links made is read'
 # nor its latencies: JACK's thread waits on though the tick asks
-[ "${JACK_SERVER:-pipewire}" = jackd ] || ports settle-asked '/^static void rack_tick/,/^}/s/^    atomic_store(&chain->latency_asked, .*$/    (void)0;/' 'apart at most: the latency comes through too'
+[ "${JACK_SERVER:-pipewire}" = jackd ] || ports settle-asked '/^static void racks_tick/,/^}/s/^            atomic_store(&g_chains\[i\].latency_asked, .*$/            (void)0;/' 'apart at most: the latency comes through too'
 # in a ring a giver that runs later counts for nothing: its figure of the pass before counted
 ports ring '/^static void rack_port_range/,/^}/s/^        if (member \&\& member->rack_done)$/        if (member)/' 'a ring fed from outside'
 # another client's figures are put in order, and added to no further than they go

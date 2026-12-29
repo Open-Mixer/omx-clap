@@ -28,10 +28,13 @@
  * 48-frame blocks at 48 kHz are 1 ms; a tick is 20 ms, the host read rate omx-dsp declares. */
 
 #include "../src/effects.c"
+#include "test_instances.h"
 #include "test_util.h"
 
 #include <stdatomic.h>
 #include <sys/socket.h>
+
+TEST_INSTANCES
 
 #define HELD_ID     "org.omx-clap-host.test.held-meters"
 #define FOREIGN_ID  "org.omx-clap-host.test.foreign-meters"

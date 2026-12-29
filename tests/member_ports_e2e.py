@@ -17,6 +17,7 @@
 #
 # OMX_CLAP_HOST: the binary (default ./omx-clap-host). Exit 0 only when every arm held; one line an arm.
 
+import ctypes
 import os
 import re
 import shutil
@@ -79,11 +80,11 @@ def until(cond, seconds=5.0):
 class Host:
     """One omx-clap-host with its log and its socket."""
 
-    def __init__(self, name, port, home):
-        """Start it. Ensures it said ready; raises SystemExit otherwise."""
+    def __init__(self, name, port, home, **env):
+        """Start it, `env` over this one's. Ensures it said ready; raises SystemExit otherwise."""
         self.name, self.path = name, home / f"{name}.log"
         with open(self.path, "wb") as log:
-            self.proc = subprocess.Popen([HOST, "-n", "-p", str(port)], stdout=log, stderr=log)
+            self.proc = subprocess.Popen([HOST, "-n", "-p", str(port)], stdout=log, stderr=log, env={**os.environ, **env})
         if not until(lambda: "ready!" in self.log() or self.proc.poll() is not None, 20) or self.proc.poll() is not None:
             print(self.log())
             raise SystemExit(f"FAIL the {name} host did not start")
@@ -155,6 +156,32 @@ class Links:
         for a, b in self.made:
             run("jack_disconnect", a, b)
         self.made = []
+
+
+JACK_NO_START_SERVER = 0x01  # jack_options_t JackNoStartServer: a client that finds no server is an error, never a server of its own
+
+
+class Stranger:
+    """A client of the graph that is no host of ours, linking and unlinking through libjack in one process so that its links
+    follow one another as fast as a client makes them (jack_connect starts a process for each).
+    PRE: the server the tests use is up. POST: close() has taken the client away."""
+
+    def __init__(self):
+        self.lib = ctypes.CDLL("libjack.so.0")
+        self.lib.jack_client_open.restype = ctypes.c_void_p
+        self.lib.jack_client_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p]
+        self.lib.jack_connect.argtypes = self.lib.jack_disconnect.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        self.lib.jack_client_close.argtypes = [ctypes.c_void_p]  # undeclared, ctypes cuts the pointer to an int
+        self.client = self.lib.jack_client_open(b"stranger", JACK_NO_START_SERVER, None)
+        assert self.client, "the stranger found no server"
+
+    def say(self, verb, a, b):
+        """One link made or taken away; the host's answer for it, resp 0 when it went through."""
+        call = self.lib.jack_connect if verb == "connect" else self.lib.jack_disconnect
+        return "resp 0" if call(self.client, a.encode(), b.encode()) in (0, 17) else "resp -1"  # 17: EEXIST, a link that is already there
+
+    def close(self):
+        self.lib.jack_client_close(self.client)
 
 
 def latency(name, way="capture"):
@@ -466,23 +493,33 @@ def test_restless(rack, solo):
 
 
 def test_burst(rack):
-    """Links made one after another are read once: a pair linked against the arrival order and taken away, over and over.
+    """Links made one after another are read once: a pair linked against the arrival order and taken away, over and over,
+    by this host's own commands (the rack waits for the commands to rest) and by another client, which only the wait for
+    the graph to settle (rack_settle_ms) holds back.
     The host may read them in a pause of two cycles between two lines, and twice at most for each such pause;
     and it waits 20 cycles at most for the last of them."""
     said = lambda: len(re.findall(r"^chain 7: (?:effect_\d+ )+with ports", rack.log(), re.M))
-    first, before = rack.chain(), said()
-    start = last = time.monotonic()
-    pauses = 0
-    for _ in range(200):
-        for verb in ("connect", "disconnect"):
-            if rack.say(f"{verb} effect_12:out_1 effect_11:in_1") != "resp 0":
-                step(False, f"{verb} in a burst")
-            pauses += time.monotonic() - last > 2 * 256 / 48000
-            last = time.monotonic()
-    took = (time.monotonic() - start) * 1000
-    time.sleep(0.2)
-    most = 2 * (pauses + 1) + took // (20 * 256 / 48)
-    step(said() - before <= most, f"400 links one after another in {took:.0f} ms, {pauses} pauses: the order was made {said() - before} times")
+    first = rack.chain()
+    stranger = Stranger()
+    bursts = ((lambda verb: rack.say(f"{verb} effect_12:out_1 effect_11:in_1"), "this host's commands"),
+              (lambda verb: stranger.say(verb, port(12, "out_1"), port(11, "in_1")), "another client's links"))
+    try:
+        for by, who in bursts:
+            before = said()
+            start = last = time.monotonic()
+            pauses = 0
+            for _ in range(200):
+                for verb in ("connect", "disconnect"):
+                    if by(verb) != "resp 0":
+                        step(False, f"{verb} in a burst of {who}")
+                    pauses += time.monotonic() - last > 2 * 256 / 48000
+                    last = time.monotonic()
+            took = (time.monotonic() - start) * 1000
+            time.sleep(0.2)
+            most = 2 * (pauses + 1) + took // (20 * 256 / 48)
+            step(said() - before <= most, f"400 of {who} one after another in {took:.0f} ms, {pauses} pauses: the order was made {said() - before} times")
+    finally:
+        stranger.close()
     rack.expect("connect effect_12:out_1 effect_11:in_1", "resp 0")
     until(lambda: rack.chain().index(12) < rack.chain().index(11))
     step(rack.chain().index(12) < rack.chain().index(11), f"the last link of a burst is read, {rack.chain()} after {first}")
@@ -597,6 +634,40 @@ def test_leave(rack, home, rounds=20):
     rack.expect("remove -1", "resp 0")
 
 
+def test_scene(home):
+    """What a scene's load asks of JACK. A chain's client runs from its first member's ports on, so that none of them is
+    asked of a client the server already runs, which answers a cycle late. The latencies are asked for once, after the last
+    of the scene's commands and for all its chains, and not while they come: JACK holds the one who asks."""
+    told = home / "asked.log"
+    host = Host("scene", 5605, home, LD_PRELOAD=str(HERE / "jack_xrun_shim.so"), JACK_XRUN_SHIM_LOG=str(told))
+    asked = lambda: [line.split() for line in told.read_text().splitlines()]
+    try:
+        for chain in (1, 2, 3):
+            host.expect(f"chain_ports {chain} member scene-{chain}", "resp 0")
+        told.write_text("")
+        for n in range(6):
+            chain = 1 + n % 3
+            if host.say(f"chain_expect {n} {chain}") != "resp 0" or host.say(f"add {PASS} {n}") != f"resp {n}":
+                step(False, f"scene: member {n} added to chain {chain}")
+        for n in range(3):
+            host.say(f"connect effect_{n}:out_1 effect_{n + 3}:in_1")
+        during = asked()
+        starts = [i for i, (what, _) in enumerate(during) if what == "activate"]
+        early = [i for i in starts if ["port", during[i][1]] not in during[:i]]
+        step(len(starts) == 3 and not early, f"scene: 3 chains' clients start with their first member's ports on them, {len(early)} before")
+        held = sum(what == "latencies" for what, _ in during)
+        until(lambda: sum(what == "latencies" for what, _ in asked()) > held)
+        time.sleep(0.5)
+        total = sum(what == "latencies" for what, _ in asked())
+        step(held <= 1 and total - held == 1, f"scene: the latencies asked for {held} times while 15 commands came, {total - held} after them")
+    finally:
+        host.say("quit")
+        try:
+            host.proc.wait(20)
+        except subprocess.TimeoutExpired:
+            host.proc.kill()
+
+
 def server(home):
     """A private server of the kind asked. Ensures it answers; raises SystemExit with its log otherwise."""
     log = open(home / "server.log", "wb")
@@ -650,6 +721,7 @@ def main():
             test_notes(rack)
             test_names(rack, solo)
             test_leave(rack, home)
+            test_scene(home)
             ran = (home / "fake.log").read_text().splitlines()
             name = "org.omx-clap-host.test.passthrough process"
             step(name in ran and name + " off the audio role" not in ran, f"pass ran on the audio role: {ran.count(name + ' off the audio role')} instances off it")

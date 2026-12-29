@@ -52,6 +52,7 @@
 #include <omx-clap/host_limits.h>
 #include "effects.h"
 #include "window.h"
+#include "slot_table.h"
 
 /* the size of a window whose plugin names none */
 #define WINDOW_DEFAULT_WIDTH    400u
@@ -96,7 +97,7 @@ struct window
 };
 
 /* a slot per plugin instance, never freed: a plugin's thread that calls the host reads a slot that stays */
-static struct window g_windows[OMX_HOSTED_STAGE_MAX_PLUGIN_INSTANCES];
+static struct window *g_windows; // slot_table.h: a slot is open from its first window on
 static _Atomic uint32_t g_high;     // the slots ever claimed: the calls look no further
 static int g_scale_moved;           // a display said since the last tick that the scale of an output may have changed
 
@@ -524,18 +525,21 @@ static void window_conceal(struct window *w)
     w->visible = 0;
 }
 
-/* a free slot claimed for `in`; NULL when every slot is a window already */
+/** A free slot claimed for `in`.
+ * PRE: in, gui and api are not NULL.
+ * POST: a slot that is in's, its window not made; NULL when every slot is a window already, or it cannot be opened. */
 static struct window *window_claim(struct omx_clap_instance *in, const clap_plugin_gui_t *gui, const struct window_api *api)
 {
     uint32_t high = atomic_load_explicit(&g_high, memory_order_relaxed), i;
     struct window *w = NULL;
 
+    OMXC_PRE(in != NULL && gui != NULL && api != NULL);
     for (i = 0; i < high && !w; i++)
         if (!atomic_load_explicit(&g_windows[i].in, memory_order_relaxed))
             w = &g_windows[i];
-    if (!w && high < OMX_HOSTED_STAGE_MAX_PLUGIN_INSTANCES)
+    if (!w && g_windows && high < OMX_HOSTED_STAGE_MAX_PLUGIN_INSTANCES)
         w = &g_windows[high];
-    if (!w)
+    if (!w || !slot_table_open(w, sizeof(*w)))
         return NULL;
     w->gui = gui;
     w->api = api;
@@ -549,6 +553,7 @@ static struct window *window_claim(struct omx_clap_instance *in, const clap_plug
     atomic_store_explicit(&w->in, in, memory_order_release);
     if (w == &g_windows[high])
         atomic_store_explicit(&g_high, high + 1, memory_order_release);
+    OMXC_POST(w->gui == gui && w->api == api && !w->created);
     return w;
 }
 
@@ -775,8 +780,13 @@ static void window_requests(struct window *w)
         window_conceal(w);
 }
 
+/** window.h: the host's clap.gui offered to every plugin opened from now on.
+ * PRE: none.
+ * POST: none (without memory for the table no window opens, said on stderr). */
 void window_init(void)
 {
+    if (!g_windows && !(g_windows = slot_table_make(OMX_HOSTED_STAGE_MAX_PLUGIN_INSTANCES, sizeof(*g_windows))))
+        fprintf(stderr, "no memory for the table of the windows, no plugin's window opens\n");
     omx_clap_host_offer_gui(&g_host_gui);
 }
 

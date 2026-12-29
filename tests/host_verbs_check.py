@@ -48,7 +48,7 @@ OWNER = 'plugin-hostd-protocol'
 OWN_ITEMS = ('PLUGIN_HOSTD_PROTOCOL_SHARED_VERBS', 'PLUGIN_HOSTD_PROTOCOL_CLAP_HOST_VERBS')
 # a verb this host answers whose declaration belongs to another package's lane, and the package (FreeMixer/plugin-hostd#131);
 # once any installed package declares it, the socket checks it as declared
-# (preset_save is registered in mod-host's four-word form, <N> <dir> <file name> <label>, plugin-hostd#38)
+# (preset_save is registered with mod-host's four words, plugin-hostd#38)
 AWAITING = {'preset_list': 'plugin-hostd-protocol', 'preset_get': 'plugin-hostd-protocol', 'preset_save': 'plugin-hostd-protocol', 'preset_show': 'plugin-hostd-protocol'}
 
 # per verb: the words after the verb of a well-formed line, and malformed lines with the code each must answer.

@@ -401,7 +401,15 @@ static inline int omx_clap_block_silent(const float *l, const float *r, uint32_t
  * through omx_clap_host_param_meaning. */
 struct omx_clap_contract_row;
 
-/** One hosted instance. Opaque to the RT except for `stage`, which the consumer's RT thread runs. */
+/** Where one parameter was in the plugin's list when the instance last read it. */
+struct omx_clap_param_at
+{
+    clap_id id;         ///< the parameter
+    uint32_t index;     ///< its place in the plugin's list
+};
+
+/** One hosted instance. Opaque to the RT except for `stage`, which the consumer's RT thread runs.
+ * @invariant `switch-is-0-or-1`: `hidden_inputs` is 0 or 1. */
 struct omx_clap_instance
 {
     struct omx_clap_binary *bin;  ///< the loaded binary the plugin comes from
@@ -649,6 +657,11 @@ struct omx_clap_instance
     _Atomic int trap_signo;             ///< the contained signal, 0 for none
     int trap_code;                      ///< its si_code
     uintptr_t trap_addr;                ///< its si_addr
+    int hidden_inputs;                  ///< a hidden parameter is a control input no panel shows (omx_clap_host_hidden_inputs)
+    // where each parameter was in the plugin's list, by its id: a hint the plugin's own answer is checked against at each
+    // use, so a list that changed costs a new reading and never a wrong parameter; the main thread's alone
+    struct omx_clap_param_at *param_at; ///< sorted by id, then place; NULL before the first lookup
+    uint32_t param_at_n;                ///< the entries of param_at
 };
 
 
@@ -877,6 +890,14 @@ OMX_CLAP_EXPORT int omx_clap_host_param_roster(struct omx_clap_instance *in, str
  * is not active. The value is the plugin's, unclamped. */
 OMX_CLAP_EXPORT int omx_clap_host_param_write(struct omx_clap_instance *in, clap_id id, double value);
 
+/** What CLAP_PARAM_IS_HIDDEN means on this instance. CLAP hides a parameter that is not in use, and the host refuses it:
+ * the default. The LV2 adapter sets it for `pprops:notOnGUI`, a control input that works and only has no place on a
+ * panel: with `on` it is no row still (no list, no feedback, no page names it), and param_write, param_row_of and
+ * param_readable take it by its id, as mod-host and jalv do by its symbol.
+ * PRE: `in` is not NULL; the caller is the control thread.
+ * POST: the next call that names a hidden parameter finds it an input when `on` is not 0, and refuses it when it is. */
+OMX_CLAP_EXPORT void omx_clap_host_hidden_inputs(struct omx_clap_instance *in, int on);
+
 /** params.flush: the same drain run on the control thread while the instance is not processing (before publish, during a
  * rate change). -1 while it is, or for a plugin with no params.flush. */
 OMX_CLAP_EXPORT int omx_clap_host_param_flush(struct omx_clap_instance *in);
@@ -889,6 +910,10 @@ OMX_CLAP_EXPORT void omx_clap_host_param_deliver(struct omx_clap_instance *in);
  * none came, or none runs the plugin (its bypass, its fault), deliver them. */
 OMX_CLAP_EXPORT void omx_clap_host_settle(struct omx_clap_instance *in, unsigned timeout_us);
 
+/** Whether a write of the parameter `id` still waits for the block that takes it: 1, or 0 with none written or its block
+ * ended. The writes of the other parameters do not count. Control thread. */
+OMX_CLAP_EXPORT int omx_clap_host_param_waits(struct omx_clap_instance *in, clap_id id);
+
 /** Read-back: params.get_value against the shadow. 1 when the delivered value was consumed and the plugin applied exactly
  * it, 0 when it differs (`*applied` says what the plugin holds), -1 when nothing was delivered or the plugin cannot
  * answer. Safe on the control thread while audio runs. */
@@ -900,9 +925,14 @@ OMX_CLAP_EXPORT int omx_clap_host_param_read(struct omx_clap_instance *in, clap_
 /** Whether `id` is a row: a parameter the host may write. 0 for any id get_info does not know. */
 OMX_CLAP_EXPORT int omx_clap_host_param_is_row(struct omx_clap_instance *in, clap_id id);
 
-/** Whether `id` is a parameter the plugin lets be read (every one but the hidden), and the row of a writable one. */
+/** Whether `id` is a parameter the plugin lets be read (every one but the hidden, unless
+ * omx_clap_host_hidden_inputs counts those in).
+ * PRE: `in` is not NULL.
+ * POST: 1 or 0; the instance is as it was. */
 OMX_CLAP_EXPORT int omx_clap_host_param_readable(struct omx_clap_instance *in, clap_id id);
-/** The row of the parameter `id`: 0, or -1 for an id that is not a row. */
+/** The row of the parameter `id`.
+ * PRE: `in` and `row` are not NULL.
+ * POST: 0 with `row` filled, or -1 for an id omx_clap_host_param_write refuses, `row` as it was. */
 OMX_CLAP_EXPORT int omx_clap_host_param_row_of(struct omx_clap_instance *in, clap_id id, struct omx_clap_param_row *row);
 
 /** What a param_get answers: the last value written until the block that takes it has run, the plugin's own from then on,
@@ -931,7 +961,8 @@ OMX_CLAP_EXPORT int32_t omx_clap_host_property_get(struct omx_clap_instance *in,
 OMX_CLAP_EXPORT int omx_clap_host_property_set(struct omx_clap_instance *in, clap_id id, const char *value, char why[OMX_CLAP_WHY_MAX]);
 /** What a load answers when the plugin took the preset or the state and had not run once since, so had not applied it,
  * when OMX_HOSTED_STAGE_PRESET_APPLIED_WAIT_US ran out: an instance that was processing is answered only once its
- * plugin ran again (omx-clap#24). */
+ * plugin ran again (omx-clap#24). A plugin that offers org.openmixer.live-load/1 never has it: its values are the
+ * load's at once. */
 #define OMX_CLAP_HOST_NOT_APPLIED (-3)
 
 /** Load the plugin state from `buf`, `len` bytes: 0 once applied, -1 when the plugin has no state extension or refuses

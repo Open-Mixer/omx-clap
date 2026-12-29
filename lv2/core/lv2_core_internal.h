@@ -134,26 +134,31 @@ struct omx_abi_guard;
 int lv2_plugin_default_state(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle,
                              const LV2_Feature *const *features);
 
-/* the state of a live handle as LV2 Turtle (malloc'd), read from its state:interface and its input controls: NULL on
- * failure. A file under `scratch_dir` the state names is copied to `copy_dir` and named by the copy's path (NULL: no
- * directory, every path as the plugin gave it). The plugin is called through ag. */
+/** The state of a live handle as LV2 Turtle (malloc'd), read from its state:interface and its input controls. A file under
+ * `scratch_dir` the state names is copied to `copy_dir` and named by the copy's path (NULL: no directory, every path as
+ * the plugin gave it). The plugin is called through ag.
+ * PRE: none (a missing argument is refused).
+ * POST: the text, which does not state the plugin's own bypass port, or NULL. */
 char *lv2_plugin_state_text(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle,
                             const float *controls, const LV2_Feature *const *features, LV2_URID_Map *map,
                             LV2_URID_Unmap *unmap, const char *scratch_dir, const char *copy_dir);
 
 /** The state of a live handle, labelled `label`, written into the bundle `dir` (absolute) as the preset file `file` and
  * named in its manifest.ttl, both by lilv: a pset:Preset any LV2 host reads. The files the state
- * names are named by the state:mapPath of `features`. The plugin is called through ag.
+ * names are named by the state:mapPath of `features`; the plugin's own bypass port has the value `*bypass`, NAN for a
+ * preset that does not state it. The plugin is called through ag.
  * PRE: none (an argument not as above is refused).
  * POST: 0, or -1 when the plugin's state cannot be read or the bundle cannot be written. */
 int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle,
-                           const float *controls, const LV2_Feature *const *features, LV2_URID_Map *map,
+                           const float *controls, float *bypass, const LV2_Feature *const *features, LV2_URID_Map *map,
                            LV2_URID_Unmap *unmap, const char *dir, const char *file, const char *label);
 
-/* the state text restored into a live handle and its input controls, the plugin called through ag: 0, or -1 when the
- * text does not parse */
+/** The state text restored into a live handle and its input controls, the plugin called through ag.
+ * PRE: none (a missing argument is refused).
+ * POST: 0, and `*bypass` has the value the text states for the plugin's own bypass port, or is as it was when it states
+ * none; -1 when the text does not parse. */
 int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle, float *controls,
-                             const char *text, const LV2_Feature *const *features, LV2_URID_Map *map);
+                             float *bypass, const char *text, const LV2_Feature *const *features, LV2_URID_Map *map);
 
 /** The state of a preset (malloc'd LV2 Turtle) for this plugin. A preset file read by an earlier call is not read again
  * unless it changed on the disk (its device, inode, size, or time of last write or change); the files kept are at most

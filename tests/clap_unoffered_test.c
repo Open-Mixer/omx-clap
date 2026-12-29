@@ -5,8 +5,8 @@
  *
  *   ./tests/clap_untrusted_test
  *
- *  1. THE COUNT IS CAPPED at OMX_HOSTED_STAGE_PARAM_COUNT_MAX (2048): a plugin reporting exactly 2048 parameters serves them all;
- *     one reporting 2049 or 10000000 serves the first 2048, an id past them is not a parameter of it, and the open
+ *  1. THE COUNT IS CAPPED at OMX_HOSTED_STAGE_PARAM_COUNT_MAX (16384): a plugin reporting exactly 16384 parameters serves them all;
+ *     one reporting 16385 or 10000000 serves the first 16384, an id past them is not a parameter of it, and the open
  *     leaves one log message saying so. The layout pin of a plugin past the cap is refused, never pinned short.
  *  2. A FAILED ALLOCATION REFUSES: the read-back table that open sizes from the count cannot be had, and the open is
  *     refused with a code, no instance; the roster's own table cannot be had, and the roster is refused, no rows. The

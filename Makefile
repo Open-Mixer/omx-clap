@@ -629,7 +629,7 @@ docs-site: docs
 	cp docs/*.md $(DOCS_OUT)/docs/
 
 clean:
-	@rm -rf src/*.o src/*.d tests/*.d lv2/*/*.o lv2/*/*.d $(LV2_LIB) tests/clap_state_busy_test tests/jack_identity_align_test lv2/tests/lv2_run_test lv2/tests/lv2_host_test lv2/tests/lv2_patch_test lv2/tests/lv2_features_test lv2/tests/lv2_clap_test lv2/tests/lv2_param_order_test lv2/tests/lv2_fault_trap_test lv2/tests/lv2_cost lv2/tests/lv2_link_test $(PROG) $(SCAN_PROG) $(CORE_SO)* build tests/clap_host_test tests/core_link_test tests/clap_scan_test tests/clap_stage_test tests/clap_core_test tests/clap_untrusted_test tests/instance_footprint_test tests/instance_footprint_sabotage tests/instance_footprint_sabotage.log tests/clap_untrusted_asan tests/clap_scan_asan tests/msgring_test tests/transport_seqlock_test tests/transport_seqlock_tsan tests/cycle_gate_tsan tests/active_race_tsan tests/bypass_delay_race_tsan tests/host_transport_test tests/quiet_death_test tests/xrun_report_test tests/live_list_test tests/rack_order_test tests/state_root_test tests/jack_xrun_shim.so tests/jack_thread_init_shim.so tests/fault-*.clap tests/fake.clap tests/fake_synth.clap tests/fake_compressor.clap tests/fake_gui.clap tests/fake_panel.clap tests/fake_curve.clap tests/crash.clap tests/jack_latency_probe tests/jack_synth_probe tests/jack_mpe_probe tests/jack_notes_out_probe tests/jack_transport_ctl tests/fake_transport.clap tests/jack_meter_source tests/jack_identity tests/jack_parity tests/clap_layout_pin tests/clap_raw_test tests/lv2_locate_test tests/param_contract_test tests/panel_abi_test tests/scan_panel_words_test tests/fake_mover.clap tests/clap_unoffered_test tests/preset_file_test tools/preset-census tests/resource_hints_test tests/thread_pool_test tests/thread_pool_tsan tests/thread_pool_bench tests/chain_bench tests/fake_tool.clap tests/fake_pool.clap tests/fake_pool_tsan.clap tests/open_timed_tsan tests/effects_meter_test tests/window_test tests/lv2_restart_race_tsan tests/jack_ump_probe tests/ump_seq_send tests/ump_input_test tests/fake_event_log.clap
+	@rm -rf src/*.o src/*.d tests/*.d lv2/*/*.o lv2/*/*.d $(LV2_LIB) tests/clap_state_busy_test tests/jack_identity_align_test lv2/tests/lv2_run_test lv2/tests/lv2_host_test lv2/tests/lv2_patch_test lv2/tests/lv2_features_test lv2/tests/lv2_clap_test lv2/tests/lv2_param_order_test lv2/tests/lv2_fault_trap_test lv2/tests/lv2_cost lv2/tests/lv2_link_test $(PROG) $(SCAN_PROG) $(CORE_SO)* build tests/clap_host_test tests/core_link_test tests/clap_scan_test tests/clap_stage_test tests/clap_core_test tests/clap_untrusted_test tests/instance_footprint_test tests/instance_footprint_sabotage tests/instance_footprint_sabotage.log tests/clap_untrusted_asan tests/clap_scan_asan tests/msgring_test tests/transport_seqlock_test tests/transport_seqlock_tsan tests/cycle_gate_tsan tests/active_race_tsan tests/bypass_delay_race_tsan tests/host_transport_test tests/quiet_death_test tests/xrun_report_test tests/live_list_test tests/rack_order_test tests/slot_table_test tests/effects_scene_load_test tests/state_root_test tests/jack_xrun_shim.so tests/jack_thread_init_shim.so tests/fault-*.clap tests/fake.clap tests/fake_synth.clap tests/fake_compressor.clap tests/fake_gui.clap tests/fake_panel.clap tests/fake_curve.clap tests/crash.clap tests/jack_latency_probe tests/jack_synth_probe tests/jack_mpe_probe tests/jack_notes_out_probe tests/jack_transport_ctl tests/fake_transport.clap tests/jack_meter_source tests/jack_identity tests/jack_parity tests/clap_layout_pin tests/clap_raw_test tests/lv2_locate_test tests/param_contract_test tests/panel_abi_test tests/scan_panel_words_test tests/fake_mover.clap tests/clap_unoffered_test tests/preset_file_test tools/preset-census tests/resource_hints_test tests/thread_pool_test tests/thread_pool_tsan tests/thread_pool_bench tests/chain_bench tests/fake_tool.clap tests/fake_pool.clap tests/fake_pool_tsan.clap tests/open_timed_tsan tests/effects_meter_test tests/window_test tests/lv2_restart_race_tsan tests/jack_ump_probe tests/ump_seq_send tests/ump_input_test tests/fake_event_log.clap
 
 -include $(wildcard src/*.d lv2/*/*.d)
 
@@ -659,6 +659,8 @@ TEST_PLAIN = test-ci-runs-test-list \
     test-ump-input \
     test-effects-meter \
     test-effects-param-symbol \
+    test-effects-scene-load \
+    test-slot-table \
     test-effects-file-replace \
     test-effects-transport \
     test-effects-transport-sabotage \
@@ -1650,6 +1652,21 @@ test-effects-param-symbol: tests/effects_param_symbol_test tests/fake.clap
 tests/effects_param_symbol_test: tests/effects_param_symbol_test.c src/effects.c src/effects.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
 	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
 
+# a tick that waits for no block, a control read beside another's write, a preset loaded with no block dry (plugin-hostd#198),
+# through the host's own effects.c, against the LV2 fixture
+test-effects-scene-load: tests/effects_scene_load_test build/lv2/omx-host-fixture.lv2/omx-host-fixture.so
+	./tests/effects_scene_load_test build/lv2/omx-host-fixture.lv2
+
+tests/effects_scene_load_test: tests/effects_scene_load_test.c src/effects.c src/effects.h src/slot_table.h include/omx-clap/host.h tests/test_util.h src/lv2_locate.o src/preset_file.o src/window.o src/ump_input.o src/rack_order.o $(LV2_LIB) $(CORE_SO) $(PROTOCOL_LIB)
+	$(EFFECTS_METER_CC) -o $@ $< $(EFFECTS_METER_LINK)
+
+# the instances' table in a process whose memory is locked: a slot nobody opened takes no memory and cannot be written
+test-slot-table: tests/slot_table_test
+	./tests/slot_table_test
+
+tests/slot_table_test: tests/slot_table_test.c src/slot_table.h
+	$(CC) -Isrc $(PROTOCOL_CFLAGS) $(CFLAGS) -Werror -o $@ $<
+
 # a state_save or a preset_save without room on the disk leaves the file of the save before, through the host's own effects.c
 test-effects-file-replace: tests/effects_file_replace_test tests/fake_state.clap
 	rm -rf build/effects-file-replace && mkdir -p build/effects-file-replace
@@ -1670,7 +1687,7 @@ test-effects-transport-sabotage: tests/effects_transport_test
 	@rm -rf build/effects-transport-sabotage
 	@set -e; for arm in deadline tick publish; do \
 	    dir=build/effects-transport-sabotage/$$arm; mkdir -p $$dir/src $$dir/tests; \
-	    cp src/*.h src/effects.c $$dir/src/; cp tests/effects_transport_test.c tests/test_util.h $$dir/tests/; \
+	    cp src/*.h src/effects.c $$dir/src/; cp tests/effects_transport_test.c tests/test_util.h tests/test_instances.h $$dir/tests/; \
 	    case $$arm in \
 	    deadline) sed -i -e 's|if (g_intent.rolling && transport_clock(&frame, &rate))|if (0 \&\& transport_clock(\&frame, \&rate))|' $$dir/src/effects.c; want='FAIL one that plays has a deadline' ;; \
 	    tick) sed -i -e 's|^    transport_idle();$$|    (void)transport_idle;|' $$dir/src/effects.c; want='FAIL the tick moved it' ;; \
@@ -1733,7 +1750,7 @@ test-effects-preset-find-sabotage: tests/effects_preset_find_test.c src/effects.
 	for arm in reads link labels again changed bound nothing; do \
 	    dir=build/effects-preset-find-sabotage/$$arm; \
 	    mkdir -p $$dir/src $$dir/tests $$dir/work; \
-	    cp src/*.h src/effects.c lv2/core/lv2_world.c $$dir/src/; cp tests/effects_preset_find_test.c $$dir/tests/; \
+	    cp src/*.h src/effects.c lv2/core/lv2_world.c $$dir/src/; cp tests/effects_preset_find_test.c tests/test_instances.h $$dir/tests/; \
 	    case $$arm in \
 	    reads) line='the last preset by its URI: 1 preset files read'; \
 	        sed -i -e 's|^            walked++;|            L.lilv_world_load_resource(g.world, preset); walked++;|' $$dir/src/lv2_world.c ;; \
@@ -1818,7 +1835,7 @@ test-effects-meter-sabotage: tests/effects_meter_test.c src/effects.c src/meter_
 	rm -rf build/effects-meter-sabotage
 	for arm in step latch clear stop connection tick; do \
 	    mkdir -p build/effects-meter-sabotage/$$arm/src build/effects-meter-sabotage/$$arm/tests; \
-	    cp src/*.h src/effects.c build/effects-meter-sabotage/$$arm/src/; cp tests/effects_meter_test.c tests/test_util.h build/effects-meter-sabotage/$$arm/tests/; \
+	    cp src/*.h src/effects.c build/effects-meter-sabotage/$$arm/src/; cp tests/effects_meter_test.c tests/test_util.h tests/test_instances.h build/effects-meter-sabotage/$$arm/tests/; \
 	    dir=build/effects-meter-sabotage/$$arm; \
 	    case $$arm in \
 	    step) sed -i -e 's|return omx_meter_view_gr(&tap->gr, deepest, dt, sr, METER_GR_RELEASE_POLE);|(void)dt; (void)sr; return deepest;|' $$dir/src/meter_reader.h ;; \
@@ -2433,7 +2450,7 @@ test-chain-host: $(PROG) tests/jack_identity tests/jack_latency_probe tests/fake
 # notes and the names against the same plugins one client each, on a private server (JACK_SERVER=pipewire or jackd: the
 # one whose libjack the host loads)
 MEMBER_PORTS_FILES = tests/jack_identity tests/jack_latency_probe tests/jack_synth_probe tests/fake.clap \
-    tests/fake_compressor.clap tests/fault-14.clap tests/fake_synth.clap
+    tests/fake_compressor.clap tests/fault-14.clap tests/fake_synth.clap tests/jack_xrun_shim.so
 test-member-ports: $(PROG) $(MEMBER_PORTS_FILES)
 	./tests/member_ports_e2e.py
 
@@ -3038,7 +3055,7 @@ test-protocol-client:
 # and the LV2 fixture bundles through the adapter, in a private PipeWire (tests/jack_presets_e2e.sh)
 .PHONY: test-jack-presets
 test-jack-presets: $(PROG) $(SCAN_PROG) tests/fake_synth.clap tests/fake_mover.clap tests/fake_ext.clap build/lv2/omx-host-fixture.lv2/omx-host-fixture.so build/lv2/omx-path-fixture.lv2/omx-path-fixture.so \
-                   build/lv2/omx-property-fixture.lv2/omx-property-fixture.so
+                   build/lv2/omx-property-fixture.lv2/omx-property-fixture.so build/lv2/omx-patch-fixture.lv2/omx-patch-fixture.so
 	OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP='$(call host_declared,OMX_REPLY_HOST_NO_PARAM_CONTRACT_RESP)' bash tests/jack_presets_e2e.sh
 
 .PHONY: test-state-busy

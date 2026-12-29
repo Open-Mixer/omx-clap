@@ -543,6 +543,66 @@ static void t_rtmempool_threads(void)
     pool->destroy(arm.h);
 }
 
+/* the URIs a plugin of many ports maps, and what a second thread reads while they are mapped */
+#define MANY_URIS 60000u
+
+static _Atomic int many_done;
+
+static const char *many_uri(char text[64], uint32_t n)
+{
+    snprintf(text, 64, "urn:test:many#port_%u", n);
+    return text;
+}
+
+/* looks the first of them up until all are mapped; the count of wrong answers */
+static void *many_reader(void *first)
+{
+    char text[64];
+    uintptr_t wrong = 0;
+
+    many_uri(text, 0);
+    while (!atomic_load(&many_done))
+    {
+        const LV2_URID id = omx_lv2_urid_map(text);
+        const char *back = omx_lv2_urid_unmap(id);
+
+        wrong += id != *(const LV2_URID *)first || !back || strcmp(back, text) != 0;
+    }
+    return (void *)wrong;
+}
+
+/* a plugin maps the URI of each of its ports: the last costs what the first did, and each keeps an id of its own */
+static void t_urid_many(void)
+{
+    static LV2_URID id[MANY_URIS];
+    struct timespec t0, t1;
+    char text[64];
+    pthread_t reader;
+    void *wrong;
+    uint32_t n, lost = 0;
+    double ms;
+
+    id[0] = omx_lv2_urid_map(many_uri(text, 0));
+    pthread_create(&reader, NULL, many_reader, &id[0]);
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
+    for (n = 1; n < MANY_URIS; n++)
+        id[n] = omx_lv2_urid_map(many_uri(text, n));
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t1);
+    atomic_store(&many_done, 1);
+    pthread_join(reader, &wrong);
+    for (n = 0; n < MANY_URIS; n++)
+    {
+        const char *back = omx_lv2_urid_unmap(id[n]);
+
+        many_uri(text, n);
+        lost += !back || strcmp(back, text) != 0 || omx_lv2_urid_map(text) != id[n];
+    }
+    ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    CHECK(lost == 0, "urid: %u URIs keep an id each that gives their text back (%u did not)", MANY_URIS, lost);
+    CHECK((uintptr_t)wrong == 0, "urid: a thread that looks one up meanwhile always gets its id (%u wrong)", (unsigned)(uintptr_t)wrong);
+    CHECK(ms < 1000, "urid: %u URIs are mapped in less than 1000 ms (%.0f)", MANY_URIS, ms);
+}
+
 static void t_urid(void)
 {
     const char *const all[] = { LV2_URID__map, LV2_URID__unmap, LV2_OPTIONS__options, LV2_BUF_SIZE__boundedBlockLength,
@@ -614,6 +674,7 @@ int main(int argc, char **argv)
     t_log_format();
     t_build();
     t_urid();
+    t_urid_many();
     t_rtmempool();
     t_rtmempool_threads();
     t_open();
