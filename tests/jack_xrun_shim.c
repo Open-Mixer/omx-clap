@@ -32,6 +32,8 @@
  *   close <client>
  *   port <client>          a port asked of it
  *   latencies <client>     the graph's latencies asked for over
+ *   opening <ms>           only with JACK_XRUN_SHIM_OPEN_MS set: a client's open began, and takes that long more
+ *   opened <client>        and it ended, with 0 where it was refused: every open is, while JACK_XRUN_SHIM_REFUSE is a file
  *   fire <callbacks called> */
 
 #include <dlfcn.h>
@@ -128,6 +130,39 @@ __attribute__((visibility("default"))) int jack_set_xrun_callback(jack_client_t 
     return real(client, function, arg);
 }
 
+/** An open made slow, or refused, as a busy or an ended server makes it.
+ * PRE: the options ask for no argument after them (JackServerName), as the host's never do.
+ * POST: the real open's client, or NULL while the refusing file is there; with no JACK_XRUN_SHIM_OPEN_MS the real one's. */
+__attribute__((visibility("default"))) jack_client_t *jack_client_open(const char *name, jack_options_t options, jack_status_t *status, ...)
+{
+    jack_client_t *(*real)(const char *, jack_options_t, jack_status_t *, ...) = dlsym(RTLD_NEXT, "jack_client_open");
+    const char *slow = getenv("JACK_XRUN_SHIM_OPEN_MS"), *refuse = getenv("JACK_XRUN_SHIM_REFUSE");
+    jack_client_t *client;
+
+    if (slow)
+    {
+        pthread_mutex_lock(&g_lock);
+        say("opening", NULL, atoi(slow));
+        pthread_mutex_unlock(&g_lock);
+        usleep((useconds_t)atoi(slow) * 1000u);
+    }
+    if (refuse && access(refuse, F_OK) == 0)
+    {
+        if (status)
+            *status = JackFailure;
+        client = NULL;
+    }
+    else
+        client = real(name, options, status);
+    if (slow)
+    {
+        pthread_mutex_lock(&g_lock);
+        say("opened", client, 0);
+        pthread_mutex_unlock(&g_lock);
+    }
+    return client;
+}
+
 __attribute__((visibility("default"))) jack_port_t *jack_port_register(jack_client_t *client, const char *name, const char *type,
                                                                        unsigned long flags, unsigned long size)
 {
@@ -147,6 +182,16 @@ __attribute__((visibility("default"))) int jack_recompute_total_latencies(jack_c
     say("latencies", client, 0);
     pthread_mutex_unlock(&g_lock);
     return real(client);
+}
+
+__attribute__((visibility("default"))) char *jack_get_uuid_for_client_name(jack_client_t *client, const char *name)
+{
+    char *(*real)(jack_client_t *, const char *) = dlsym(RTLD_NEXT, "jack_get_uuid_for_client_name");
+
+    pthread_mutex_lock(&g_lock);
+    say("uuid_by_name", client, 0);
+    pthread_mutex_unlock(&g_lock);
+    return real(client, name);
 }
 
 __attribute__((visibility("default"))) int jack_activate(jack_client_t *client)

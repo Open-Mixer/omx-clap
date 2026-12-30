@@ -1431,6 +1431,56 @@ static void t_settle_ends_with_the_block(const char *path)
     omx_clap_host_close(c.in);
 }
 
+/* the table of a plugin's properties at load: each property read once, whatever their number, and a table that breaks a
+ * rule read as none, with the rule. The property at fault is the last and its twin the first, so only a look at every pair
+ * finds the two */
+static void t_properties_at_load(const char *path)
+{
+    static const struct
+    {
+        const char *arm, *rule;
+    } broken[] = { { "same-id", "P1: two" }, { "same-symbol", "P1: two" }, { "no-info", "P1: a property" }, { "symbol", "P2" }, { "kind", "P3" }, { "flag", "P3" } };
+    char log[] = "/tmp/clap-host-test-properties.XXXXXX", line[128];
+    const int fd = mkstemp(log);
+    struct omx_clap_instance *in = NULL;
+    unsigned reads = 0;
+    size_t k;
+    FILE *f;
+
+    CHECK(fd >= 0, "properties at load: a log");
+    if (fd < 0)
+        return;
+    close(fd);
+    setenv("FAKE_LOG", log, 1);
+    setenv("FAKE_PROPERTIES", "good", 1);
+    if (open_ok(path, FAKE_PASSTHROUGH, &in) && in)
+    {
+        CHECK(in->n_properties == 4 && !in->properties_why[0], "properties at load: the four are presented (%u, %s)", in->n_properties, in->properties_why);
+        omx_clap_host_close(in);
+    }
+    if ((f = fopen(log, "r")))
+    {
+        while (fgets(line, sizeof(line), f))
+            reads += strstr(line, " property_info ") != NULL;
+        fclose(f);
+    }
+    CHECK(reads == 4, "properties at load: the plugin is asked for each property once (%u reads of 4)", reads);
+    for (k = 0; k < sizeof(broken) / sizeof(*broken); k++)
+    {
+        setenv("FAKE_PROPERTIES", broken[k].arm, 1);
+        in = NULL;
+        CHECK(open_ok(path, FAKE_PASSTHROUGH, &in) && in, "properties at load: %s opens", broken[k].arm);
+        if (!in)
+            continue;
+        CHECK(in->n_properties == 0 && !strncmp(in->properties_why, broken[k].rule, strlen(broken[k].rule)),
+              "properties at load: %s is refused by its rule (%u, \"%s\")", broken[k].arm, in->n_properties, in->properties_why);
+        omx_clap_host_close(in);
+    }
+    unsetenv("FAKE_PROPERTIES");
+    unsetenv("FAKE_LOG");
+    unlink(log);
+}
+
 /* a property set on a bypassed plugin: more sets than the ring holds, and the plugin has the last with no block between */
 static void t_properties_while_dry(const char *path)
 {
@@ -3713,6 +3763,23 @@ static void nonfinite_write_checks(const char *path)
     omx_clap_host_close(in);
 }
 
+/* what the fake plugin proves, with a real plugin beside it or none */
+static void fake_checks(const char *path)
+{
+    configuration_checks(path);
+    fake_plugin_checks(path);
+    t_layout_description(path);
+    t_main_widths(path);
+    t_sleep_bypass(path);
+    t_values_while_dry(path);
+    t_settle_ends_with_the_block(path);
+    t_properties_at_load(path);
+    t_properties_while_dry(path);
+    t_values_while_playing(path);
+    t_request_layout(path);
+    t_bounce_at_limits(path);
+}
+
 int main(int argc, char **argv)
 {
     const char *path = argc > 1 ? argv[1] : NULL;
@@ -3783,17 +3850,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s: '-' needs the fake plugin\n", argv[0]);
             return 2;
         }
-        configuration_checks(fake_path);
-        fake_plugin_checks(fake_path);
-        t_layout_description(fake_path);
-        t_main_widths(fake_path);
-        t_sleep_bypass(fake_path);
-        t_values_while_dry(fake_path);
-        t_settle_ends_with_the_block(fake_path);
-        t_properties_while_dry(fake_path);
-        t_values_while_playing(fake_path);
-        t_request_layout(fake_path);
-        t_bounce_at_limits(fake_path);
+        fake_checks(fake_path);
         test_cycle_while_deactivated(fake_path);
         test_abi_breaker(fake_path);
         test_role_waits(fake_path);
@@ -3930,17 +3987,7 @@ int main(int argc, char **argv)
     nonfinite_write_checks(path);
     if (fake_path)
     {
-        configuration_checks(fake_path);
-        fake_plugin_checks(fake_path);
-        t_layout_description(fake_path);
-        t_main_widths(fake_path);
-        t_sleep_bypass(fake_path);
-        t_values_while_dry(fake_path);
-        t_settle_ends_with_the_block(fake_path);
-        t_properties_while_dry(fake_path);
-        t_values_while_playing(fake_path);
-        t_request_layout(fake_path);
-        t_bounce_at_limits(fake_path);
+        fake_checks(fake_path);
     }
     if (synth_path)
     {

@@ -23,9 +23,9 @@ idle=$(sed -n '/^void effects_idle(void)/,/^}/p' "$src")
 printf '%s\n' "$idle" | grep -q 'LIVE_EACH_INSTANCE(' || { echo "FAIL effects_idle does not walk the live list"; fail=1; }
 printf '%s\n' "$idle" | grep -q 'MAX_\(PLUGIN_\)\?INSTANCES' && { echo "FAIL effects_idle walks the slot table"; fail=1; }
 
-# the table is walked in two places only: the named-size reconcile (event driven, not per tick) and nowhere else
+# the table is walked nowhere: a walk reads a page a slot, 3 to 8 ms the first time, which a command then waits
 walks=$(grep -c 'for (.*< MAX_\(PLUGIN_\)\?INSTANCES' "$src" || true)
-[ "$walks" -le 1 ] || { echo "FAIL $walks walks of the slot table in $src, at most the one reconcile"; grep -n 'for (.*< MAX_\(PLUGIN_\)\?INSTANCES' "$src"; fail=1; }
+[ "$walks" -eq 0 ] || { echo "FAIL $walks walks of the slot table in $src, none is allowed"; grep -n 'for (.*< MAX_\(PLUGIN_\)\?INSTANCES' "$src"; fail=1; }
 
 # the client of a slot is assigned in effect_client_set alone
 assigns=$(grep -c -E '(->|\.)jack_client = ' "$src" || true)

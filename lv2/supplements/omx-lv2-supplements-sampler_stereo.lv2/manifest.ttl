@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# Rendered by tools/lv2-supplements.py from lv2/supplements/supplements.json: change the declaration, never this file.
+# What these plugins do and their own Turtle does not say, read with their bundles by any LV2 host.
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix mod:   <http://moddevices.com/ns/mod#> .
+@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+
+# LSP Sampler x1 and Multi-Sampler, read on lsp-plugins 1.2.26 (lsp-plugin-fw lv2ttl_gen.cpp, the sampler's meta sampler.cpp: PATH("sf") in the port set "ssel" of 8 samples, nested in "inst" of 12, 24 or 48 instruments)
+<http://lsp-plug.in/plugins/lv2/sampler_stereo> patch:writable
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_0> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_1> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_2> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_3> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_4> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_5> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_6> ,
+    <http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_7> .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_0> a lv2:Parameter ; lv2:symbol "sf_0" ; rdfs:label "Sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_1> a lv2:Parameter ; lv2:symbol "sf_1" ; rdfs:label "Sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_2> a lv2:Parameter ; lv2:symbol "sf_2" ; rdfs:label "Sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_3> a lv2:Parameter ; lv2:symbol "sf_3" ; rdfs:label "Sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_4> a lv2:Parameter ; lv2:symbol "sf_4" ; rdfs:label "Sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_5> a lv2:Parameter ; lv2:symbol "sf_5" ; rdfs:label "Sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_6> a lv2:Parameter ; lv2:symbol "sf_6" ; rdfs:label "Sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/sampler_stereo/ports#sf_7> a lv2:Parameter ; lv2:symbol "sf_7" ; rdfs:label "Sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .

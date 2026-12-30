@@ -5,4 +5,4 @@ usr/bin/omx-clap-scan
 usr/share/man/man1/*
 usr/lib/udev/rules.d/60-omx-clap-host.rules
 usr/share/omx-clap-host/omx-clap-scan.schema.json
-usr/lib/lv2/omx-lv2-supplements.lv2
+usr/lib/lv2/omx-lv2-supplements-*.lv2

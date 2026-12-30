@@ -460,7 +460,12 @@ const struct omx_lv2_feature_options *lv2_core_feature_options(void);
 /* The configuration taken, or NULL before lv2_core_configure. */
 const struct lv2_core_config *lv2_core_config(void);
 
-/* Whether lilv is mapped into the process by this library: 0 until the first bundle is loaded. */
+/** The LV2 library mapped and its world made ahead of the first bundle, which would do it otherwise.
+ * PRE: lv2_core_configure took a configuration.
+ * POST: 0 with it loaded, or -1 with nothing mapped; the first bundle tries again. */
+int lv2_core_lilv_ready(void);
+
+/* Whether lilv is mapped into the process by this library: 0 until the first bundle is loaded, or lv2_core_lilv_ready. */
 int lv2_core_lilv_loaded(void);
 
 /* Every feature URI a provider here serves, NULL-terminated. */
@@ -934,6 +939,11 @@ uint32_t lv2_instance_options_told(const struct lv2_instance *in);
  * plugin's values unchanged: hosting.preset.not-found when the bundle holds no such preset for this plugin, or its file is
  * gone, cannot be read or holds nothing of it (lv2_plugin_preset_text). */
 int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[LV2_CORE_WHY_MAX]);
+
+/** [main] The plugin's next preset made ahead of its load (lv2_plugin_preset_ready); the plugin is not touched.
+ * PRE: none (a NULL `in` answers 0).
+ * POST: 1 when there was one; 0 when there is none left or no more are made ahead, and the next call starts anew. */
+int lv2_instance_preset_ready(struct lv2_instance *in);
 
 
 /*

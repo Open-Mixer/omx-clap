@@ -32,6 +32,12 @@
 TEST_INSTANCES
 
 /* the node of a label is not named: there is no server */
+char *jack_client_get_uuid(jack_client_t *client)
+{
+    (void)client;
+    return NULL;
+}
+
 char *jack_get_uuid_for_client_name(jack_client_t *client, const char *name)
 {
     (void)client;
@@ -85,6 +91,8 @@ static void labels(void)
     static int dummy;
     effect_t *effect = &g_effects[3];
 
+    // an instance with a client has that client's name
+    snprintf(effect->client_name, sizeof(effect->client_name), "effect_3");
     effect->jack_client = (jack_client_t *)&dummy;
     CHECK(effects_node_label(3, "\xc3\x28") == OMX_REPLY_PLUGIN_HOSTD_LABEL_INVALID_RESP, "a label that is not UTF-8 is refused");
     CHECK(effects_node_label(3, "a\x7f") == SUCCESS && strcmp(effect->node_label, "a\x7f") == 0, "a label with U+007F is taken: only UTF-8 and the length are declared");

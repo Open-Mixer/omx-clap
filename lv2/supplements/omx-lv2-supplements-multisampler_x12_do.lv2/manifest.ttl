@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
+# Rendered by tools/lv2-supplements.py from lv2/supplements/supplements.json: change the declaration, never this file.
+# What these plugins do and their own Turtle does not say, read with their bundles by any LV2 host.
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix mod:   <http://moddevices.com/ns/mod#> .
+@prefix patch: <http://lv2plug.in/ns/ext/patch#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+
+# LSP Sampler x1 and Multi-Sampler, read on lsp-plugins 1.2.26 (lsp-plugin-fw lv2ttl_gen.cpp, the sampler's meta sampler.cpp: PATH("sf") in the port set "ssel" of 8 samples, nested in "inst" of 12, 24 or 48 instruments)
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do> patch:writable
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_7> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_0> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_1> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_2> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_3> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_4> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_5> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_6> ,
+    <http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_7> .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_0> a lv2:Parameter ; lv2:symbol "sf_0_0" ; rdfs:label "Instrument 1 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_1> a lv2:Parameter ; lv2:symbol "sf_0_1" ; rdfs:label "Instrument 1 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_2> a lv2:Parameter ; lv2:symbol "sf_0_2" ; rdfs:label "Instrument 1 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_3> a lv2:Parameter ; lv2:symbol "sf_0_3" ; rdfs:label "Instrument 1 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_4> a lv2:Parameter ; lv2:symbol "sf_0_4" ; rdfs:label "Instrument 1 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_5> a lv2:Parameter ; lv2:symbol "sf_0_5" ; rdfs:label "Instrument 1 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_6> a lv2:Parameter ; lv2:symbol "sf_0_6" ; rdfs:label "Instrument 1 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_0_7> a lv2:Parameter ; lv2:symbol "sf_0_7" ; rdfs:label "Instrument 1 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_0> a lv2:Parameter ; lv2:symbol "sf_1_0" ; rdfs:label "Instrument 2 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_1> a lv2:Parameter ; lv2:symbol "sf_1_1" ; rdfs:label "Instrument 2 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_2> a lv2:Parameter ; lv2:symbol "sf_1_2" ; rdfs:label "Instrument 2 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_3> a lv2:Parameter ; lv2:symbol "sf_1_3" ; rdfs:label "Instrument 2 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_4> a lv2:Parameter ; lv2:symbol "sf_1_4" ; rdfs:label "Instrument 2 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_5> a lv2:Parameter ; lv2:symbol "sf_1_5" ; rdfs:label "Instrument 2 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_6> a lv2:Parameter ; lv2:symbol "sf_1_6" ; rdfs:label "Instrument 2 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_1_7> a lv2:Parameter ; lv2:symbol "sf_1_7" ; rdfs:label "Instrument 2 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_0> a lv2:Parameter ; lv2:symbol "sf_2_0" ; rdfs:label "Instrument 3 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_1> a lv2:Parameter ; lv2:symbol "sf_2_1" ; rdfs:label "Instrument 3 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_2> a lv2:Parameter ; lv2:symbol "sf_2_2" ; rdfs:label "Instrument 3 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_3> a lv2:Parameter ; lv2:symbol "sf_2_3" ; rdfs:label "Instrument 3 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_4> a lv2:Parameter ; lv2:symbol "sf_2_4" ; rdfs:label "Instrument 3 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_5> a lv2:Parameter ; lv2:symbol "sf_2_5" ; rdfs:label "Instrument 3 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_6> a lv2:Parameter ; lv2:symbol "sf_2_6" ; rdfs:label "Instrument 3 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_2_7> a lv2:Parameter ; lv2:symbol "sf_2_7" ; rdfs:label "Instrument 3 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_0> a lv2:Parameter ; lv2:symbol "sf_3_0" ; rdfs:label "Instrument 4 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_1> a lv2:Parameter ; lv2:symbol "sf_3_1" ; rdfs:label "Instrument 4 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_2> a lv2:Parameter ; lv2:symbol "sf_3_2" ; rdfs:label "Instrument 4 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_3> a lv2:Parameter ; lv2:symbol "sf_3_3" ; rdfs:label "Instrument 4 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_4> a lv2:Parameter ; lv2:symbol "sf_3_4" ; rdfs:label "Instrument 4 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_5> a lv2:Parameter ; lv2:symbol "sf_3_5" ; rdfs:label "Instrument 4 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_6> a lv2:Parameter ; lv2:symbol "sf_3_6" ; rdfs:label "Instrument 4 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_3_7> a lv2:Parameter ; lv2:symbol "sf_3_7" ; rdfs:label "Instrument 4 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_0> a lv2:Parameter ; lv2:symbol "sf_4_0" ; rdfs:label "Instrument 5 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_1> a lv2:Parameter ; lv2:symbol "sf_4_1" ; rdfs:label "Instrument 5 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_2> a lv2:Parameter ; lv2:symbol "sf_4_2" ; rdfs:label "Instrument 5 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_3> a lv2:Parameter ; lv2:symbol "sf_4_3" ; rdfs:label "Instrument 5 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_4> a lv2:Parameter ; lv2:symbol "sf_4_4" ; rdfs:label "Instrument 5 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_5> a lv2:Parameter ; lv2:symbol "sf_4_5" ; rdfs:label "Instrument 5 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_6> a lv2:Parameter ; lv2:symbol "sf_4_6" ; rdfs:label "Instrument 5 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_4_7> a lv2:Parameter ; lv2:symbol "sf_4_7" ; rdfs:label "Instrument 5 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_0> a lv2:Parameter ; lv2:symbol "sf_5_0" ; rdfs:label "Instrument 6 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_1> a lv2:Parameter ; lv2:symbol "sf_5_1" ; rdfs:label "Instrument 6 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_2> a lv2:Parameter ; lv2:symbol "sf_5_2" ; rdfs:label "Instrument 6 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_3> a lv2:Parameter ; lv2:symbol "sf_5_3" ; rdfs:label "Instrument 6 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_4> a lv2:Parameter ; lv2:symbol "sf_5_4" ; rdfs:label "Instrument 6 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_5> a lv2:Parameter ; lv2:symbol "sf_5_5" ; rdfs:label "Instrument 6 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_6> a lv2:Parameter ; lv2:symbol "sf_5_6" ; rdfs:label "Instrument 6 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_5_7> a lv2:Parameter ; lv2:symbol "sf_5_7" ; rdfs:label "Instrument 6 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_0> a lv2:Parameter ; lv2:symbol "sf_6_0" ; rdfs:label "Instrument 7 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_1> a lv2:Parameter ; lv2:symbol "sf_6_1" ; rdfs:label "Instrument 7 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_2> a lv2:Parameter ; lv2:symbol "sf_6_2" ; rdfs:label "Instrument 7 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_3> a lv2:Parameter ; lv2:symbol "sf_6_3" ; rdfs:label "Instrument 7 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_4> a lv2:Parameter ; lv2:symbol "sf_6_4" ; rdfs:label "Instrument 7 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_5> a lv2:Parameter ; lv2:symbol "sf_6_5" ; rdfs:label "Instrument 7 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_6> a lv2:Parameter ; lv2:symbol "sf_6_6" ; rdfs:label "Instrument 7 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_6_7> a lv2:Parameter ; lv2:symbol "sf_6_7" ; rdfs:label "Instrument 7 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_0> a lv2:Parameter ; lv2:symbol "sf_7_0" ; rdfs:label "Instrument 8 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_1> a lv2:Parameter ; lv2:symbol "sf_7_1" ; rdfs:label "Instrument 8 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_2> a lv2:Parameter ; lv2:symbol "sf_7_2" ; rdfs:label "Instrument 8 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_3> a lv2:Parameter ; lv2:symbol "sf_7_3" ; rdfs:label "Instrument 8 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_4> a lv2:Parameter ; lv2:symbol "sf_7_4" ; rdfs:label "Instrument 8 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_5> a lv2:Parameter ; lv2:symbol "sf_7_5" ; rdfs:label "Instrument 8 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_6> a lv2:Parameter ; lv2:symbol "sf_7_6" ; rdfs:label "Instrument 8 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_7_7> a lv2:Parameter ; lv2:symbol "sf_7_7" ; rdfs:label "Instrument 8 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_0> a lv2:Parameter ; lv2:symbol "sf_8_0" ; rdfs:label "Instrument 9 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_1> a lv2:Parameter ; lv2:symbol "sf_8_1" ; rdfs:label "Instrument 9 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_2> a lv2:Parameter ; lv2:symbol "sf_8_2" ; rdfs:label "Instrument 9 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_3> a lv2:Parameter ; lv2:symbol "sf_8_3" ; rdfs:label "Instrument 9 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_4> a lv2:Parameter ; lv2:symbol "sf_8_4" ; rdfs:label "Instrument 9 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_5> a lv2:Parameter ; lv2:symbol "sf_8_5" ; rdfs:label "Instrument 9 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_6> a lv2:Parameter ; lv2:symbol "sf_8_6" ; rdfs:label "Instrument 9 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_8_7> a lv2:Parameter ; lv2:symbol "sf_8_7" ; rdfs:label "Instrument 9 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_0> a lv2:Parameter ; lv2:symbol "sf_9_0" ; rdfs:label "Instrument 10 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_1> a lv2:Parameter ; lv2:symbol "sf_9_1" ; rdfs:label "Instrument 10 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_2> a lv2:Parameter ; lv2:symbol "sf_9_2" ; rdfs:label "Instrument 10 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_3> a lv2:Parameter ; lv2:symbol "sf_9_3" ; rdfs:label "Instrument 10 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_4> a lv2:Parameter ; lv2:symbol "sf_9_4" ; rdfs:label "Instrument 10 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_5> a lv2:Parameter ; lv2:symbol "sf_9_5" ; rdfs:label "Instrument 10 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_6> a lv2:Parameter ; lv2:symbol "sf_9_6" ; rdfs:label "Instrument 10 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_9_7> a lv2:Parameter ; lv2:symbol "sf_9_7" ; rdfs:label "Instrument 10 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_0> a lv2:Parameter ; lv2:symbol "sf_10_0" ; rdfs:label "Instrument 11 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_1> a lv2:Parameter ; lv2:symbol "sf_10_1" ; rdfs:label "Instrument 11 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_2> a lv2:Parameter ; lv2:symbol "sf_10_2" ; rdfs:label "Instrument 11 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_3> a lv2:Parameter ; lv2:symbol "sf_10_3" ; rdfs:label "Instrument 11 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_4> a lv2:Parameter ; lv2:symbol "sf_10_4" ; rdfs:label "Instrument 11 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_5> a lv2:Parameter ; lv2:symbol "sf_10_5" ; rdfs:label "Instrument 11 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_6> a lv2:Parameter ; lv2:symbol "sf_10_6" ; rdfs:label "Instrument 11 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_10_7> a lv2:Parameter ; lv2:symbol "sf_10_7" ; rdfs:label "Instrument 11 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_0> a lv2:Parameter ; lv2:symbol "sf_11_0" ; rdfs:label "Instrument 12 sample file 1" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_1> a lv2:Parameter ; lv2:symbol "sf_11_1" ; rdfs:label "Instrument 12 sample file 2" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_2> a lv2:Parameter ; lv2:symbol "sf_11_2" ; rdfs:label "Instrument 12 sample file 3" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_3> a lv2:Parameter ; lv2:symbol "sf_11_3" ; rdfs:label "Instrument 12 sample file 4" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_4> a lv2:Parameter ; lv2:symbol "sf_11_4" ; rdfs:label "Instrument 12 sample file 5" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_5> a lv2:Parameter ; lv2:symbol "sf_11_5" ; rdfs:label "Instrument 12 sample file 6" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_6> a lv2:Parameter ; lv2:symbol "sf_11_6" ; rdfs:label "Instrument 12 sample file 7" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .
+<http://lsp-plug.in/plugins/lv2/multisampler_x12_do/ports#sf_11_7> a lv2:Parameter ; lv2:symbol "sf_11_7" ; rdfs:label "Instrument 12 sample file 8" ; rdfs:range atom:Path ; mod:fileTypes "wav,flac,ogg,aiff" .

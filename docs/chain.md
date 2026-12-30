@@ -258,7 +258,10 @@ its own. Every member's audio thread is the head's; its block size follows the h
 
 After this line the plugins `chain_expect` puts in that chain have ports of their own on one JACK client of that name:
 `<client>:<member>:<port>`, the member named as its own client would be (`effect_10`, or the name its `add` gives) and the
-port as it is there (`in_1`, `midi_in`, `aux_in_1_1`). The client is opened for the first member and closed after the last.
+port as it is there (`in_1`, `midi_in`, `aux_in_1_1`). The `chain_expect` of the first member begins to open the client and
+answers at once; the `add` loads its plugin meanwhile and takes the client when it has it. A command other than `add`,
+`pin_expect` and `chain_expect` waits until that client is open. The client is closed after the last member; one opened for
+an `add` that is refused, or that a later `chain_expect` puts in another chain, is closed again.
 A controller connects and disconnects each member as it does a client of its own; a link between two members may also be named
 without the client (`connect effect_10:out_1 effect_11:in_1`).
 

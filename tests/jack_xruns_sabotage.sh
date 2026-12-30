@@ -32,7 +32,7 @@ arm() {
         failures=$((failures + 1))
         return
     fi
-    if (cd "$dir" && make -j"$jobs" omx-clap-host && LD_LIBRARY_PATH=$dir make test-jack-xruns) >"$log" 2>&1; then
+    if (cd "$dir" && make -j"$jobs" omx-clap-host && LD_LIBRARY_PATH=$dir make $suite) >"$log" 2>&1; then
         echo "FAIL $name: survived, the test stays green with src/effects.c broken (log $log)"
         failures=$((failures + 1))
     elif ! grep -q -E "^FAIL .*$fail" "$log"; then
@@ -44,6 +44,7 @@ arm() {
     fi
 }
 
+suite=test-jack-xruns
 arm no-callback "the host registered one xrun callback" \
     's|    jack_set_xrun_callback(g_jack_global_client, xrun_cb, g_jack_global_client);|    (void)xrun_cb;|'
 arm after-activate "on a client that was not yet active" \
@@ -64,10 +65,45 @@ arm role-not-moved "the role moved to 2 with no xrun lost" \
     's|^    effect->own_active = 0;$|    effect->own_active = 0; return;|'
 arm global-never-retired "the global client closes" \
     's|    if (g_global_retire \&\& g_jack_global_client \&\& c \&\& c != g_jack_global_client)|    if (0)|'
-arm no-global-for-the-last "the host always had an active client" \
-    's|    else if (global_open() != SUCCESS)|    else if (1)|'
+arm global-before-the-last-stops "after the last instance's closed" \
+    's|^    g_no_instance_since_ms = now_ms();$|    global_open();|'
+arm no-global-after-the-last "the host left with no instance opens its global client" \
+    's|^    else if (!c \&\& global_open_wait_ms(now_ms()) == 0)|    else if (!c \&\& !g_xruns.count \&\& global_open_wait_ms(now_ms()) == 0)|'
+arm recompute-for-every-add "asked over for neither" \
+    's/    if (!unlinked || before || effect->latency_published)/    if (1)/'
+arm no-recompute-for-a-latency "asked over for it" \
+    's/    if (!unlinked || before || effect->latency_published)/    if (!unlinked)/'
+arm uuid-by-name "asked the server for its client's uuid by name" \
+    's/    text = jack_client_get_uuid ? /    text = 0 ? /'
 arm global-at-start "no global client opened" \
-    's|now - g_started_ms >= GLOBAL_AFTER_MS|1|'
+    's|since >= GLOBAL_AFTER_MS|1|'
+arm global-counted-from-the-start "no global client opened" \
+    's|^    xrun_report_init(&g_xruns);|&\n    g_no_instance_since_ms = now_ms();|'
+arm plugin-after-its-client "the plugin is made before the client's open ends" \
+    's|^    open->beside = pthread_create(&open->thread, NULL, own_opening, open) == 0;|    open->beside = false;|'
+arm refused-client-as-the-plugin "an add whose client the server refuses says that" \
+    's|^        error = k;$|        error = error != SUCCESS ? error : ERR_HOST_INSTANTIATION;|'
+
+# the rate of the first plugin of a host, whose client opens beside it (tests/jack_lv2_e2e.sh): a global
+# client open by then would tell the rate, so it stays away
+suite=test-jack-lv2
+arm first-plugin-at-48000 "param_info 0 center" \
+    's|^    if (rate == g_lv2_rate)$|    if (1)|' \
+    's|^#define GLOBAL_AFTER_MS 200$|#define GLOBAL_AFTER_MS 60000|'
+
+# the client a host kept waiting opens (tests/jack_kept_e2e.sh)
+suite=test-jack-kept
+arm kept-not-closed "it closes when the host ends" \
+    's|    if (g_kept_client)$|    if (0)|'
+arm kept-active "and never activates it" \
+    's|    jack_on_shutdown(g_kept_client, kept_gone, NULL);|&\n    jack_activate(g_kept_client);|'
+# only a jackd tells an inactive client that its server ended, and only its libjack hands on the opening thread's mask
+if command -v jackd >/dev/null && [ -n "${JACK_KEPT_SERVER:-}" ]; then
+    arm kept-after-its-server "the client of the server that ended is closed" \
+        's|    if (!g_kept_client \|\| !atomic_exchange(&g_kept_gone, 0))|    if (1)|'
+    arm kept-mask "the host ends when it is told to" \
+        's|^    OMXC_PRE(!g_kept_client);|&\n    { sigset_t all; sigfillset(\&all); pthread_sigmask(SIG_SETMASK, \&all, NULL); }|'
+fi
 
 echo "$failures failed"
 [ "$failures" -eq 0 ]

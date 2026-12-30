@@ -129,7 +129,7 @@ static void test_add_cb(proto_t *proto)
     setenv("FAKE_SETLOCALE", proto->list[3], 1);
     setenv("FAKE_MOVER_AT", strcmp(proto->list[3], "1") == 0 ? "8" : NEVER, 1);
     if (lv2)
-        ok = open_lv2(proto->list[2], effect) == SUCCESS && lv2_params_build(effect) == 0;
+        ok = open_lv2(proto->list[2], effect, 48000.0) == SUCCESS && lv2_params_build(effect) == 0;
     else
         ok = omx_clap_host_open(proto->list[2], strstr(proto->list[2], CURVE_FILE) ? CURVE : MOVER, &effect->clap, why) == 0;
     ok = ok && layout_record(effect, "", proto->list[2]) == 0 && omx_clap_host_activate(effect->clap, RATE, FRAMES, why) == 0 &&

@@ -166,6 +166,14 @@ lines a second or more apart carrying the count so far; `make
 test-jack-xruns-sabotage` breaks each guard of `src/effects.c` in a copy and
 requires the check that names it to go red;
 
+    make test-jack-kept
+
+runs `tests/jack_kept_e2e.sh` in the same kind of namespace: a host nobody
+connects to opens one inactive client, keeps it until it ends, and closes it
+when its server ends, so that the first plugin runs in the next server;
+`JACK_KEPT_SERVER=jackd` runs it against a jackd with the dummy driver. Its
+guards are broken by `make test-jack-xruns-sabotage` too;
+
     make test-jack-info
 
 runs `tests/jack_info_e2e.sh` in the same kind of namespace: `track_info`

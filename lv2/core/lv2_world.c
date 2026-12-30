@@ -85,6 +85,15 @@
  * is kept for later loads is never more text than one load may bring */
 #define PRESET_FILES_KEPT_MAX_BYTES     ((off_t)OMX_HOSTED_STAGE_STATE_MAX_BYTES)
 
+/* the most bytes of state text the presets made hold (struct preset_made): each holds its text and, parsed beside it, a
+ * state of no more than about its size. A bank of 24 plugins' presets is under 200 KB of text */
+#define PRESETS_MADE_MAX_BYTES          ((size_t)1048576u)
+
+/* presets made ahead of a load (lv2_plugin_preset_ready) take no more than half of that, so none made for a load is let go
+ * for them, and none whose files are larger than this together is: reading 256 KiB takes a few ms of the main thread */
+#define PRESETS_READY_MAX_BYTES         (PRESETS_MADE_MAX_BYTES / 2u)
+#define PRESET_READY_FILES_MAX_BYTES    ((off_t)262144)
+
 /* every lilv entry point this unit calls: one list, so a call the table lacks is a build error */
 #define OMX_LILV_FNS(X) \
     X(lilv_world_new) X(lilv_world_free) X(lilv_new_uri) X(lilv_new_file_uri) X(lilv_node_free) \
@@ -221,6 +230,21 @@ struct preset_file
     struct preset_file *next;
 };
 
+/* a preset as a load applies it: the state its files stated, as text and as lilv parsed that text, for the plugin and the
+ * preset named. Good while each of its files is the one it was made from */
+struct preset_made
+{
+    char *plugin;               // the URIs
+    char *preset;
+    struct preset_file *files;  // as they stood before the state was made: at least one
+    char *text;
+    size_t bytes;               // of the text
+    LilvState *parsed;          // lilv_state_new_from_string of the text
+    LV2_URID (*map)(LV2_URID_Map_Handle handle, const char *uri);   // the URIDs of the state are this map's
+    unsigned loads;             // g.loads when the world last said the preset is the plugin's, and names these files
+    struct preset_made *next;
+};
+
 
 /*
 ************************************************************************************************************************
@@ -237,6 +261,8 @@ static struct
     char **data;        // the data bundles loaded into the world (lv2_world_load_data), kept as a plugin's bundle is
     size_t ndata;
     struct preset_file *kept;   // the preset files left parsed in the world, the last used first
+    struct preset_made *made;   // the presets made for a load, the last used first
+    unsigned loads;             // the bundles loaded into the world so far: what it says of a preset stands until the next
 } g;
 
 
@@ -283,6 +309,17 @@ static int lilv_load(void)
     for (k = 0; k < N_COUNT; k++)
         g.node[k] = L.lilv_new_uri(world, NODE_URIS[k]);
     return 0;
+}
+
+/* lv2_core.h */
+int lv2_core_lilv_ready(void)
+{
+    int rc;
+
+    OMXC_PRE(lv2_core_config() != NULL);
+    rc = lilv_load();
+    OMXC_POST((rc == 0) == (g.so != NULL));
+    return rc;
 }
 
 int lv2_core_lilv_loaded(void)
@@ -443,7 +480,10 @@ struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
         return NULL;
     }
     if (!held)
+    {
         L.lilv_world_load_bundle(g.world, b->node);
+        g.loads++;
+    }
     if (bundle_list(b) != 0)
     {
         if (!held)
@@ -457,7 +497,7 @@ struct lv2_bundle *lv2_bundle_ref(const char *path, char why[LV2_CORE_WHY_MAX])
     g.bundles = b;
     lv2_why_set(why, "");
     bundle_check(b);
-    OMXC_POST(b->refs == 1 && b->count > 0);
+    OMXC_POST(b->refs == 1 && b->uris[0] != NULL);
     return b;
 }
 
@@ -501,6 +541,7 @@ int lv2_world_load_data(const char *path)
         return -1;
     }
     L.lilv_world_load_bundle(g.world, node);
+    g.loads++;
     L.lilv_node_free(node);
     g.data[g.ndata++] = dir;
     OMXC_POST(data_held(dir) != NULL);
@@ -2565,18 +2606,35 @@ int lv2_plugin_preset_save(struct omx_abi_guard *ag, const struct lv2_plugin *p,
     return rc;
 }
 
+/** The preset made whose state text is `text`, its state already parsed.
+ * PRE: `text` and `map` are given.
+ * POST: NULL when none is, as for every text that is no kept preset's; nothing is read or parsed. */
+static const struct preset_made *preset_made_of_text(const char *text, const LV2_URID_Map *map)
+{
+    const struct preset_made *m = g.made;
+    size_t bytes;
+
+    OMXC_PRE(text && map);
+    bytes = m ? strlen(text) : 0;
+    while (m && (m->bytes != bytes || m->map != map->map || memcmp(m->text, text, bytes) != 0))
+        m = m->next;
+    OMXC_POST(!m || m->parsed);
+    return m;
+}
+
 int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *p, LV2_Handle handle, float *controls,
                              float *bypass, const char *text, const LV2_Feature *const *features, LV2_URID_Map *map)
 {
     struct state_io io;
     LilvInstance instance;
-    LilvState *state;
+    const struct preset_made *made;
+    LilvState *parsed = NULL;
     const float *told;
 
     if (!p || !g.world || !text || !map)
         return -1;
-    state = L.lilv_state_new_from_string(g.world, map, text);
-    if (!state)
+    made = preset_made_of_text(text, map);
+    if (!made && !(parsed = L.lilv_state_new_from_string(g.world, map, text)))
         return -1;
     instance.lv2_descriptor = p->desc;
     instance.lv2_handle = handle;
@@ -2585,8 +2643,9 @@ int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *
     io.controls = controls;
     state_io_types(&io, map);
     io.bypass = bypass;
-    OMX_ABI_VCALL(ag, "state.restore", L.lilv_state_restore, state, &instance, state_set, &io, 0, features);
-    L.lilv_state_free(state);
+    OMX_ABI_VCALL(ag, "state.restore", L.lilv_state_restore, made ? made->parsed : parsed, &instance, state_set, &io, 0, features);
+    if (parsed)
+        L.lilv_state_free(parsed);
     told = io.bypass;
     OMXC_POST(told == bypass);
     return 0;
@@ -2608,6 +2667,28 @@ static void preset_files_free(struct preset_file *f)
     }
 }
 
+/** What tells the file `f->path` from another, or from itself once written, as it stands now, into `f`.
+ * PRE: `f` has a path.
+ * POST: 1; or 0 for a file that cannot be asked, `f` untouched. */
+static int preset_file_stat(struct preset_file *f)
+{
+    struct stat st;
+    int ok;
+
+    OMXC_PRE(f && f->path);
+    ok = stat(f->path, &st) == 0;
+    if (ok)
+    {
+        f->dev = st.st_dev;
+        f->ino = st.st_ino;
+        f->size = st.st_size;
+        f->mtime = st.st_mtim;
+        f->ctime = st.st_ctim;
+    }
+    OMXC_POST(!ok || f->ino == st.st_ino);
+    return ok;
+}
+
 /** The files of this disk the preset `node` names, each as it stands now. `*all` is 0 when one of them cannot be told by
  * its stat: it is missing, is no file of this disk, or memory ran out.
  * PRE: the world is loaded, `node` is a URI.
@@ -2626,15 +2707,9 @@ static struct preset_file *preset_files(const LilvNode *node, int *all)
         const LilvNode *name = L.lilv_nodes_get(names, it);
         char *path = L.lilv_node_is_uri(name) ? L.lilv_file_uri_parse(L.lilv_node_as_uri(name), NULL) : NULL;
         struct preset_file *f = path ? calloc(1, sizeof(*f)) : NULL;
-        struct stat st;
 
-        if (f && stat(path, &st) == 0 && (f->path = strdup(path)) && (f->preset = strdup(L.lilv_node_as_uri(node))))
+        if (f && (f->path = strdup(path)) && preset_file_stat(f) && (f->preset = strdup(L.lilv_node_as_uri(node))))
         {
-            f->dev = st.st_dev;
-            f->ino = st.st_ino;
-            f->size = st.st_size;
-            f->mtime = st.st_mtim;
-            f->ctime = st.st_ctim;
             f->next = files;
             files = f;
         }
@@ -2692,6 +2767,20 @@ static struct preset_file **kept_find(const char *path)
     return at;
 }
 
+/** 1 when two readings of a file's stat are of one file, not written or changed between them.
+ * PRE: both are given.
+ * POST: 0 or 1; the names are not compared. */
+static int same_file(const struct preset_file *a, const struct preset_file *b)
+{
+    int same;
+
+    OMXC_PRE(a && b);
+    same = a->dev == b->dev && a->ino == b->ino && a->size == b->size && same_time(&a->mtime, &b->mtime) &&
+           same_time(&a->ctime, &b->ctime);
+    OMXC_POST(same == 0 || same == 1);
+    return same;
+}
+
 /** 1 when every file of `files` is kept and has not changed since it was parsed.
  * PRE: none.
  * POST: 1 for no file at all; nothing is read. */
@@ -2703,8 +2792,7 @@ static int preset_files_kept(const struct preset_file *files)
     {
         const struct preset_file *k = *kept_find(files->path);
 
-        if (!k || k->dev != files->dev || k->ino != files->ino || k->size != files->size ||
-            !same_time(&k->mtime, &files->mtime) || !same_time(&k->ctime, &files->ctime))
+        if (!k || !same_file(k, files))
             kept = 0;
     }
     OMXC_POST(kept == 0 || kept == 1);
@@ -2878,17 +2966,175 @@ static int plugin_has_input_control(const struct lv2_plugin *p)
     return k < p->n_controls;
 }
 
+/** A preset made freed, whole or in part.
+ * PRE: `m` is given and out of g.made.
+ * POST: none. */
+static void preset_made_free(struct preset_made *m)
+{
+    OMXC_PRE(m && m != g.made);
+    preset_files_free(m->files);
+    if (m->parsed)
+        L.lilv_state_free(m->parsed);
+    free(m->plugin);
+    free(m->preset);
+    free(m->text);
+    free(m);
+}
+
+/** The presets made let go, the one used longest ago first, until they are within `most` bytes of text.
+ * PRE: none.
+ * POST: they are within it. */
+static void presets_made_trim(size_t most)
+{
+    struct preset_made **at = &g.made, *gone;
+    size_t bytes = 0;
+
+    while (*at && bytes + (*at)->bytes <= most)
+    {
+        bytes += (*at)->bytes;
+        at = &(*at)->next;
+    }
+    while ((gone = *at))
+    {
+        *at = gone->next;
+        preset_made_free(gone);
+    }
+    OMXC_POST(!*at && bytes <= most);
+}
+
+/** Where the preset made of `uri` for `plugin` with `map` hangs in g.made.
+ * PRE: all are given.
+ * POST: the link that holds it, or the last one, which holds NULL. */
+static struct preset_made **preset_made_find(const char *plugin, const char *uri, const LV2_URID_Map *map)
+{
+    struct preset_made **at = &g.made;
+
+    OMXC_PRE(plugin && uri && map);
+    while (*at && (strcmp((*at)->preset, uri) != 0 || strcmp((*at)->plugin, plugin) != 0 || (*at)->map != map->map))
+        at = &(*at)->next;
+    OMXC_POST(!*at || (*at)->map == map->map);
+    return at;
+}
+
+/** The preset made at `at` used once more, for a world of g.loads bundles.
+ * PRE: `at` is a link of g.made that holds one, good still.
+ * POST: its text; it is the first of g.made. */
+static const char *preset_made_use(struct preset_made **at)
+{
+    struct preset_made *m;
+
+    OMXC_PRE(at && *at);
+    m = *at;
+    *at = m->next;
+    m->next = g.made;
+    g.made = m;
+    m->loads = g.loads;
+    OMXC_POST(m == g.made && m->parsed);
+    return m->text;
+}
+
+/** The text of the preset made of `uri` for `plugin`, without asking the world: no bundle was loaded since it told the
+ * preset's plugin and files, and each file stands as it did.
+ * PRE: `plugin`, `uri` and `map` are given.
+ * POST: NULL when the world has to be asked, g.made as it was; else the preset is the one used last. */
+static const char *preset_made_known(const char *plugin, const char *uri, const LV2_URID_Map *map)
+{
+    struct preset_made **at = preset_made_find(plugin, uri, map);
+    const struct preset_file *was = *at && (*at)->loads == g.loads ? (*at)->files : NULL;
+    const char *text = NULL;
+    int same = was != NULL;
+
+    OMXC_PRE(plugin && uri && map);
+    for (; same && was; was = was->next)
+    {
+        struct preset_file now = { .path = was->path };
+
+        same = preset_file_stat(&now) && same_file(was, &now);
+    }
+    if (same)
+        text = preset_made_use(at);
+    OMXC_POST(!text || (g.made && text == g.made->text));
+    return text;
+}
+
+/** The text of the preset made of `uri` for `plugin`, when `files`, its files as they stand now, are those it was made
+ * from. One made from other files is let go.
+ * PRE: `plugin`, `uri` and `map` are given.
+ * POST: NULL when it has to be made; else the preset is the one used last, and nothing was read or parsed. */
+static const char *preset_made_text(const char *plugin, const char *uri, const LV2_URID_Map *map,
+                                    const struct preset_file *files)
+{
+    struct preset_made **at = preset_made_find(plugin, uri, map), *m = *at;
+    const struct preset_file *was;
+    const char *text = NULL;
+
+    OMXC_PRE(plugin && uri && map);
+    if (!m)
+        return NULL;
+    for (was = m->files; was && files && strcmp(was->path, files->path) == 0 && same_file(was, files); was = was->next)
+        files = files->next;
+    if (was || files)
+    {
+        *at = m->next;
+        preset_made_free(m);
+    }
+    else
+        text = preset_made_use(at);
+    OMXC_POST(!text || (text == g.made->text && g.made->parsed));
+    return text;
+}
+
+/** The text just made of the preset `uri` for `plugin` kept for the next load, its state parsed, within
+ * PRESETS_MADE_MAX_BYTES: a larger one, or one memory ran out for, is made again at the next load.
+ * PRE: `text` was made after `files`, one or more, were read as they stood; no preset of these names is kept.
+ * POST: `files` is taken, kept or freed. */
+static void preset_made_keep(const char *plugin, const char *uri, LV2_URID_Map *map, struct preset_file *files,
+                             const char *text)
+{
+    const size_t bytes = strlen(text);
+    struct preset_made *m;
+
+    OMXC_PRE(plugin && uri && map && files && text[0]);
+    m = bytes <= PRESETS_MADE_MAX_BYTES ? calloc(1, sizeof(*m)) : NULL;
+    if (!m)
+    {
+        preset_files_free(files);
+        return;
+    }
+    m->files = files;
+    m->map = map->map;
+    m->loads = g.loads;
+    m->bytes = bytes;
+    m->plugin = strdup(plugin);
+    m->preset = strdup(uri);
+    m->text = strdup(text);
+    m->parsed = m->plugin && m->preset && m->text ? L.lilv_state_new_from_string(g.world, map, text) : NULL;
+    if (m->parsed)
+    {
+        presets_made_trim(PRESETS_MADE_MAX_BYTES - bytes);
+        m->next = g.made;
+        g.made = m;
+    }
+    else
+        preset_made_free(m);
+    OMXC_POST(!g.made || g.made->parsed);
+}
+
 char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_URID_Map *map, LV2_URID_Unmap *unmap)
 {
     static const char APPLIES_TO[] = "http://lv2plug.in/ns/lv2core#appliesTo";
     LilvNode *node, *applies;
     LilvNodes *nodes;
     LilvState *state;
+    struct preset_file *files;
+    const char *made;
     char *text, *out;
-    int ours, kept, whole, holds;
+    int all, ours, kept, whole, holds;
 
     if (!p || !p->uri_node || !g.world || !uri || !map || !unmap)
         return NULL;
+    if ((made = preset_made_known(p->uri, uri, map)))
+        return strdup(made);
     node = L.lilv_new_uri(g.world, uri);
     applies = L.lilv_new_uri(g.world, APPLIES_TO);
     if (!node || !applies)
@@ -2910,6 +3156,15 @@ char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_UR
         L.lilv_node_free(node);
         return NULL;
     }
+    // the state made of these files before, when none of them changed: no file is read, nothing parsed or written
+    files = preset_files(node, &all);
+    made = all && files ? preset_made_text(p->uri, uri, map, files) : NULL;
+    if (made)
+    {
+        preset_files_free(files);
+        L.lilv_node_free(node);
+        return strdup(made);
+    }
     // lilv reads a preset's statements on demand: its files are loaded for the state, and kept for the next load
     kept = preset_files_load(node, &whole);
     state = L.lilv_state_new_from_world(g.world, map, node);
@@ -2917,20 +3172,27 @@ char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_UR
         preset_files_unload(node);
     L.lilv_node_free(node);
     if (!state)
+    {
+        preset_files_free(files);
         return NULL;
+    }
     // lilv makes an empty state of the manifest's statements alone, whatever became of the file
     holds = state_holds(state);
     if (!holds && (!whole || plugin_has_input_control(p)))
     {
         L.lilv_state_free(state);
+        preset_files_free(files);
         return NULL;
     }
     text = L.lilv_state_to_string(g.world, map, unmap, state, uri, NULL);
     L.lilv_state_free(state);
-    if (!text)
-        return NULL;
-    out = strdup(text);
-    L.lilv_free(text);
+    out = text ? strdup(text) : NULL;
+    if (text)
+        L.lilv_free(text);
+    if (out && all && whole && files)
+        preset_made_keep(p->uri, uri, map, files, out);
+    else
+        preset_files_free(files);
     OMXC_POST(!out || (out[0] && (holds || (whole && !plugin_has_input_control(p)))));
     return out;
 }
@@ -2938,20 +3200,74 @@ char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_UR
 int lv2_plugin_state_check(const char *text, LV2_URID_Map *map)
 {
     LilvState *state;
+    int rc = -1;
 
     if (!g.world || !text || !map)
         return -1;
-    state = L.lilv_state_new_from_string(g.world, map, text);
-    if (!state)
-        return -1;
-    L.lilv_state_free(state);
-    return 0;
+    if (preset_made_of_text(text, map))
+        rc = 0;
+    else if ((state = L.lilv_state_new_from_string(g.world, map, text)))
+    {
+        L.lilv_state_free(state);
+        rc = 0;
+    }
+    OMXC_POST(rc == 0 || rc == -1);
+    return rc;
 }
 
 /* a preset node the listing reads: a pset:Preset, by the manifest's statements alone */
 static int is_preset(const LilvNode *node)
 {
     return L.lilv_world_ask(g.world, node, g.node[N_RDF_TYPE], g.node[N_PSET_PRESET]);
+}
+
+/** The bytes of text the presets made hold together.
+ * PRE: none.
+ * POST: within PRESETS_MADE_MAX_BYTES. */
+static size_t presets_made_bytes(void)
+{
+    const struct preset_made *m;
+    size_t bytes = 0;
+
+    for (m = g.made; m; m = m->next)
+        bytes += m->bytes;
+    OMXC_POST(bytes <= PRESETS_MADE_MAX_BYTES);
+    return bytes;
+}
+
+char *lv2_plugin_preset_ready(const struct lv2_plugin *p, const char *after, LV2_URID_Map *map, LV2_URID_Unmap *unmap)
+{
+    const LilvNode *next = NULL;
+    LilvNodes *presets;
+    LilvIter *it;
+    char *uri = NULL;
+    int all;
+
+    if (!p || !p->uri_node || !g.world || !map || !unmap || presets_made_bytes() >= PRESETS_READY_MAX_BYTES)
+        return NULL;
+    // the order of their URIs, as the world gives them in another order each time
+    presets = L.lilv_world_find_nodes(g.world, NULL, g.node[N_APPLIES_TO], p->uri_node);
+    for (it = presets ? L.lilv_nodes_begin(presets) : NULL; it && !L.lilv_nodes_is_end(presets, it); it = L.lilv_nodes_next(presets, it))
+    {
+        const LilvNode *preset = L.lilv_nodes_get(presets, it);
+        const char *name = L.lilv_node_as_uri(preset);
+
+        if (name && (!after || strcmp(name, after) > 0) && (!next || strcmp(name, L.lilv_node_as_uri(next)) < 0) && is_preset(preset))
+            next = preset;
+    }
+    if (next && (uri = strdup(L.lilv_node_as_uri(next))))
+    {
+        struct preset_file *files = preset_files(next, &all);
+
+        // one that cannot be kept would be read here for nothing
+        if (files && all && preset_files_bytes(files) <= PRESET_READY_FILES_MAX_BYTES)
+            free(lv2_plugin_preset_text(p, uri, map, unmap));
+        preset_files_free(files);
+    }
+    if (presets)
+        L.lilv_nodes_free(presets);
+    OMXC_POST(!uri || !after || strcmp(uri, after) > 0);
+    return uri;
 }
 
 /* the presets of one plugin of the bundle: every pset:Preset that lv2:appliesTo it, in the world's order, with its
@@ -3009,6 +3325,7 @@ int lv2_bundle_presets(const struct lv2_bundle *b, lv2_preset_fn fn, void *ctx)
         return -1;
     // the files kept for preset loads go first: a listing reads every file as it is on the disk now
     preset_files_trim(0, 0);
+    presets_made_trim(0);
     for (i = 0; i < b->count && !stopped; i++)
         listed += plugin_presets(b, i, fn, ctx, &stopped, &held[i]);
     // the listing done, every preset it loaded is unloaded: the world holds no preset's statements after it

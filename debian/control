@@ -6,7 +6,7 @@ Source: omx-clap
 Section: sound
 Priority: optional
 Maintainer: Pau Aliagas <linuxnow@gmail.com>
-# clap-headers, by name: no floor, since no channel served the 1.2.10 one (Debian has no clap-headers)
+# clap-headers, by name: no floor, since no channel served the 1.2.10 one (Debian has no clap-headers); libplugin-hostd-protocol-dev: 0.28.0 is the first with the verb chain_ports, without which omx-clap-host does not compile, so no build, and no minimum written from one, is below it
 Build-Depends: debhelper-compat (= 13), clap-headers, liblilv-dev, lv2-dev, libjack-jackd2-dev | libjack-dev, libxcb1-dev, libasound2-dev, libssl-dev, libplugin-hostd-protocol-dev, plugin-hostd-protocol-contract, libomxdsp-dev, omx-dsp-rt-gate, libomx-contract-dev, libomx-contract-domain-dev, plugin-db-dev, omx-panel-contract, pkgconf, python3
 Standards-Version: 4.6.2
 Homepage: https://github.com/Open-Mixer/omx-clap

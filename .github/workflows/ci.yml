@@ -593,6 +593,13 @@ jobs:
           case " $OMX_TESTS " in *" all "*|*" test-jack-xruns "*) ;; *) echo "NOT SELECTED: test-jack-xruns"; exit 0 ;; esac
           make test-jack-xruns
 
+      # the client a host opens while nobody has connected to it: one, never active, closed at the end, no obstacle to a new server
+      - name: Test the kept client over jack
+        run: |
+          case " $OMX_TESTS " in *" all "*|*" test-jack-kept "*) ;; *) echo "NOT SELECTED: test-jack-kept"; exit 0 ;; esac
+          make test-jack-kept
+
+
 
       # the abi_clobber line: a plugin that returns with a callee-saved register changed, said once, the host alive
       - name: Test the abi_clobber line over jack
@@ -950,6 +957,8 @@ jobs:
         run: |
           set -euo pipefail
           files() { rpm -qp --qf '[%{FILEMODES:perms} %{FILENAMES}\n]' "$1" | grep -v -e '^d' -e '/\.build-id/' | cut -d' ' -f2 | sort; }
+          # one bundle a plugin, as the tree holds them
+          supplements=(lv2/supplements/*.lv2/manifest.ttl); supplements=("${supplements[@]#lv2/supplements/}")
           for rpm in rpms/omx-clap-host-[0-9]*.${{ matrix.cell.arch }}.rpm; do
             rpm -qlp "$rpm"
             files "$rpm" > files.txt
@@ -957,7 +966,7 @@ jobs:
               /usr/share/man/man1/omx-clap-host.1.gz /usr/share/man/man1/omx-clap-scan.1.gz \
               /usr/share/omx-clap-host/omx-clap-scan.schema.json \
               /usr/lib/udev/rules.d/60-omx-clap-host.rules \
-              "$(rpm --eval %{_libdir})/lv2/omx-lv2-supplements.lv2/manifest.ttl" \
+              "${supplements[@]/#/$(rpm --eval %{_libdir})/lv2/}" \
               /usr/share/doc/omx-clap-host/README.md /usr/share/licenses/omx-clap-host/COPYING | sort > expected.txt
             diff -u expected.txt files.txt
             rpm -qp --requires "$rpm" | tee requires.txt

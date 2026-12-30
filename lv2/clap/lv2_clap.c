@@ -2322,6 +2322,22 @@ int omx_clap_lv2_configure(const omx_clap_lv2_config_t *cfg, char why[OMX_CLAP_L
     return 0;
 }
 
+/* lv2.h */
+int omx_clap_lv2_ready(void)
+{
+    struct pc_sha256 s;
+    char hex[65];
+    int rc;
+
+    OMXC_PRE(g_configured);
+    rc = lv2_core_lilv_ready();
+    pc_sha256_init(&s);
+    if (pc_sha256_hex(&s, hex) != 0)
+        rc = -1;
+    OMXC_POST(rc != 0 || lv2_core_lilv_loaded());
+    return rc;
+}
+
 int omx_clap_lv2_feature_options(const struct omx_lv2_feature_options *o, char why[OMX_CLAP_LV2_WHY_MAX])
 {
     char core_why[LV2_CORE_WHY_MAX];
@@ -2635,6 +2651,15 @@ int omx_clap_lv2_abi_clobber(const clap_plugin_t *plugin, struct omx_abi_clobber
     const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
 
     return s && s->in ? lv2_instance_abi_clobber(s->in, out) : 0;
+}
+
+int omx_clap_lv2_preset_ready(const clap_plugin_t *plugin)
+{
+    const struct shim *s = plugin && plugin->process == plugin_process && plugin->plugin_data ? SHIM_OF(plugin) : NULL;
+    const int there = s ? lv2_instance_preset_ready(s->in) : 0;
+
+    OMXC_POST(there == 0 || s);
+    return there;
 }
 
 int omx_clap_lv2_saved_drop(const char *saved_dir, char why[OMX_CLAP_LV2_WHY_MAX])

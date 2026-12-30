@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 Name: omx-clap
-Version:        0.46.0
+Version:        0.47.0
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 License: GPL-3.0-or-later
 Summary: The engine that runs CLAP plugins, as a library
@@ -12,7 +12,8 @@ Source0: %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 BuildRequires: gcc
 BuildRequires: make
 BuildRequires: pkgconfig
-# the protocol library at the release whose ports listen on 127.0.0.1 unless told otherwise
+# the protocol library: 0.28.0 is the first with the verb chain_ports (OMX_VERB_CHAIN_PORTS_FMT), without which omx-clap-host does
+# not compile; so no build, and no minimum written from one, is below it
 # No version is typed on a requirement (owner ruling 2026-11-24): the release step writes the minimum versions, each the one this tree
 # was checked with (owner, 2026-12-22), and rpm generates the soname dependencies. = %%{version} is this build's own packages.
 BuildRequires: plugin-hostd-protocol-devel
@@ -203,7 +204,7 @@ make test-package
 %{_mandir}/man1/omx-clap-host.1*
 %{_mandir}/man1/omx-clap-scan.1*
 %{_udevrulesdir}/60-omx-clap-host.rules
-%{_libdir}/lv2/omx-lv2-supplements.lv2/
+%{_libdir}/lv2/omx-lv2-supplements-*.lv2/
 
 %files -n omx-clap-host-tests
 %license COPYING
@@ -354,6 +355,32 @@ the English source sentence.
 # END langpacks
 
 %changelog
+* Wed Dec 30 2026 Pau Aliagas <linuxnow@gmail.com> - 0.47.0-1
+- An LV2 preset loaded again is applied at once: the state made of it is
+  kept, 1 MiB of text together at most, and used while its files are
+  unchanged on the disk; a preset named by its exact URI is found without a
+  walk of all presets.
+- The first load of an LV2 preset is as quick as the next: up to 32 presets
+  of each plugin are made ahead of a load, one at a time, while no command
+  comes.
+- A plugin with hundreds of properties, an LSP Multi-Sampler, loads faster:
+  each property is read once at load, the data bundle that lists its sample
+  files holds that plugin's only (omx-lv2-supplements-<plugin>.lv2 in the
+  place of one bundle for all eight), and a chain of one member no longer
+  asks jackd for its links to find its order.
+- A host nobody has connected to yet, the one a supervisor keeps for the
+  next plugin, reads LV2's world and opens an inactive JACK client (`omx-
+  clap-host-kept`) after 200 ms, so its first plugin starts sooner.
+- `chain_expect` for the first member of a chain with a port for each member
+  (`chain_ports`) begins to open the chain's client and answers at once: the
+  `add` loads its plugin while the sound server answers.
+- A plugin with a JACK client of its own is added and removed faster: its
+  client is opened while the plugin loads, its uuid is asked of the client
+  itself, and a client nothing is linked to yet does not have the latency of
+  the whole graph computed again when its own is 0. The last plugin removed
+  no longer waits for a client of the host's own: that client opens 200 ms
+  after, when no plugin came, and a host counts no xrun in between.
+
 * Mon Dec 28 2026 Pau Aliagas <linuxnow@gmail.com> - 0.46.0-1
 - An LV2 plugin loads a preset while it plays, with no dry block; a CLAP
   plugin that can do the same says so with the extension org.openmixer.live-

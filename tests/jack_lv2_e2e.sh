@@ -486,6 +486,23 @@ expect "add lv2:$pathfix 0" "resp -102 hosting.features.missing http://lv2plug.i
 expect "add lv2:$fixture 1" "resp 1"
 expect "quit" "resp 0"
 
+# ---- the first plugin of a host in a graph that is not at 48000: its client opens beside it, so the rate is known only
+# when the plugin is there, and the bounds that are fractions of the rate are still the graph's ----
+pw-metadata -n settings 0 clock.force-rate 96000 >/dev/null 2>&1
+port=$((port + 2))
+LV2_PATH=$bundles "$host" -n -p "$port" -f "$((port + 1))" >"$runtime/host-rate.log" 2>&1 &
+pids+=($!)
+protocol_wait_ready "$runtime/host-rate.log"
+exec 3>&- 4>&-
+exec 3<>"/dev/tcp/127.0.0.1/$port"
+exec 4<>"/dev/tcp/127.0.0.1/$((port + 1))"
+expect "add lv2:urn:omx:test:srate:mono#0 0" "resp 0"
+expect "param_get 0 center" "resp 0 10807.2002"
+expect "param_info 0 center" "resp 0 none linear 9.59999942779541 43200 10807.2001953125 0 center"
+expect "add lv2:urn:omx:test:srate:mono#0 1" "resp 1"
+expect "param_get 1 center" "resp 0 10807.2002"
+expect "quit" "resp 0"
+
 if [ "$failures" -eq 0 ]; then
     echo "jack lv2 e2e ok"
     exit 0

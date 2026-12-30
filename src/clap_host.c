@@ -1792,56 +1792,105 @@ static bool drop_event(const clap_output_events_t *list, const clap_event_header
     return true;
 }
 
-/* org.openmixer.properties/1 at load: the table read once and held to the rules a host checks (§9.2 of the LV2 adapter
- * spec): P1 ids unique and no symbol a parameter's, P2 every symbol the grammar's, P3 a known kind and only known flags.
- * P4, a table constant for the instance's life, holds by being read once. A table that breaks one is read as none, the
- * rule kept in properties_why; one that holds gets its ring. */
-static void properties_load(struct omx_clap_instance *in)
+/* what is compared of a property when its table is held to P1 */
+struct property_key
+{
+    clap_id id;
+    char symbol[OMX_CLAP_PARAM_SYMBOL_SIZE];
+};
+
+/** qsort's order of two struct property_key by id.
+ * PRE: neither is NULL.
+ * POST: negative, zero or positive as a's id is below, equal to or above b's. */
+static int compare_property_ids(const void *a, const void *b)
+{
+    const struct property_key *one = a, *other = b;
+    clap_id x, y;
+
+    OMXC_PRE(a != NULL && b != NULL);
+    x = one->id;
+    y = other->id;
+    OMXC_POST((x == y) == !((x > y) - (x < y)));
+    return (x > y) - (x < y);
+}
+
+/** qsort's order of two struct property_key by symbol.
+ * PRE: neither is NULL and both symbols end inside their arrays.
+ * POST: negative, zero or positive as strcmp of the two. */
+static int compare_property_symbols(const void *a, const void *b)
+{
+    const struct property_key *one = a, *other = b;
+    int order;
+
+    OMXC_PRE(a != NULL && b != NULL);
+    order = strcmp(one->symbol, other->symbol);
+    OMXC_POST(order || one->symbol[0] == other->symbol[0]);
+    return order;
+}
+
+/** The rule a property table breaks (§9.2 of the LV2 adapter spec): P1 ids unique and symbols too, P2 every symbol the
+ * grammar's, P3 a known kind and only known flags. P1 is read off the sorted keys: a sampler lists 384 properties, and a
+ * question to the plugin for each pair of them was a tenth of its load.
+ * PRE: the plugin offers a whole properties extension; keys has room for its n properties.
+ * POST: NULL for a table that holds, each property read from the plugin once; else the rule. */
+static const char *properties_broken(struct omx_clap_instance *in, struct property_key *keys, uint32_t n)
 {
     const uint32_t known = OMX_CLAP_PROPERTY_IS_WRITABLE | OMX_CLAP_PROPERTY_IS_READABLE;
-    uint32_t n, i, k, np;
+    uint32_t i, twice = 0;
 
+    OMXC_PRE(in->properties != NULL && (keys != NULL || !n));
+    for (i = 0; i < n; i++)
+    {
+        omx_clap_property_info_t a;
+
+        memset(&a, 0, sizeof(a));
+        if (!OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "properties.get_info", in->properties->get_info, in->plugin, i, &a))
+            return "P1: a property has no info";
+        if (!memchr(a.symbol, '\0', sizeof(a.symbol)) || !pc_symbol_ok(a.symbol))
+            return "P2: a property symbol breaks the grammar";
+        if (a.kind > OMX_CLAP_PROPERTY_STRING || (a.flags & ~known))
+            return "P3: a property kind or flag is unknown";
+        keys[i].id = a.id;
+        memcpy(keys[i].symbol, a.symbol, sizeof(a.symbol));
+    }
+    if (n)
+        qsort(keys, n, sizeof(*keys), compare_property_ids);
+    for (i = 1; i < n; i++)
+        twice += keys[i].id == keys[i - 1].id;
+    if (n)
+        qsort(keys, n, sizeof(*keys), compare_property_symbols);
+    for (i = 1; i < n; i++)
+        twice += !strcmp(keys[i].symbol, keys[i - 1].symbol);
+    OMXC_POST(!n || pc_symbol_ok(keys[0].symbol));
+    return twice ? "P1: two properties share an id or a symbol" : NULL;
+}
+
+/** org.openmixer.properties/1 at load: the table read once and held to the rules a host checks (properties_broken). P4, a
+ * table constant for the instance's life, holds by being read once. That no symbol is a parameter's is the plugin's to
+ * keep: the parameter contract is read after this.
+ * PRE: the plugin is initialised.
+ * POST: a table that breaks a rule is read as none, the rule kept in properties_why; one that holds has its ring. */
+static void properties_load(struct omx_clap_instance *in)
+{
+    struct property_key *keys;
+    const char *rule;
+    uint32_t n;
+
+    OMXC_PRE(in->plugin != NULL);
     in->properties = OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "get_extension", in->plugin->get_extension, in->plugin, OMX_CLAP_EXT_PROPERTIES);
     in->n_properties = 0;
     in->properties_why[0] = '\0';
     if (!in->properties || !in->properties->count || !in->properties->get_info || !in->properties->get_value)
         return;
     n = OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "properties.count", in->properties->count, in->plugin);
-    np = in->params ? param_count_of(in, NULL) : 0;
-    for (i = 0; i < n; i++)
+    keys = n ? calloc(n, sizeof(*keys)) : NULL;
+    rule = n && !keys ? "no memory for the properties" : properties_broken(in, keys, n);
+    free(keys);
+    if (rule)
     {
-        omx_clap_property_info_t a, b;
-        const char *rule = NULL;
-
-        memset(&a, 0, sizeof(a));
-        if (!OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "properties.get_info", in->properties->get_info, in->plugin, i, &a))
-            rule = "P1: a property has no info";
-        else if (!memchr(a.symbol, '\0', sizeof(a.symbol)) || !pc_symbol_ok(a.symbol))
-            rule = "P2: a property symbol breaks the grammar";
-        else if (a.kind > OMX_CLAP_PROPERTY_STRING || (a.flags & ~known))
-            rule = "P3: a property kind or flag is unknown";
-        for (k = 0; !rule && k < i; k++)
-        {
-            memset(&b, 0, sizeof(b));
-            if (OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "properties.get_info", in->properties->get_info, in->plugin, k, &b) &&
-                (b.id == a.id || strcmp(b.symbol, a.symbol) == 0))
-                rule = "P1: two properties share an id or a symbol";
-        }
-        for (k = 0; !rule && k < np; k++)
-        {
-            clap_param_info_t pi;
-            struct omx_clap_param_meaning m;
-
-            memset(&pi, 0, sizeof(pi));
-            if (OMX_ABI_CALL(OMX_ABI_GUARD_OF(in), "params.get_info", in->params->get_info, in->plugin, k, &pi) &&
-                omx_clap_host_param_meaning(in, pi.id, &m) == 0 && strcmp(m.symbol, a.symbol) == 0)
-                rule = "P1: a property symbol is a parameter's";
-        }
-        if (rule)
-        {
-            snprintf(in->properties_why, sizeof(in->properties_why), "%s", rule);
-            return;
-        }
+        snprintf(in->properties_why, sizeof(in->properties_why), "%s", rule);
+        OMXC_POST(in->n_properties == 0);
+        return;
     }
     if (!n || !(in->prop_buf = calloc(1, OMX_CLAP_HOST_PROPERTY_RING_BYTES)) ||
         omx_msgring_init(&in->prop_ring, in->prop_buf, OMX_CLAP_HOST_PROPERTY_RING_BYTES) != 0)

@@ -1,15 +1,15 @@
 {
   "comment": [
     "The LV2 data the adapter and every lilv host read beside a plugin's own TTL: what a plugin does but does not say.",
-    "tools/lv2-supplements.py renders it as the data bundle omx-lv2-supplements.lv2 (installed on the LV2 path, LV2DIR);",
-    "a host that loads all bundles (jalv, Zynthian's engines) reads it with the plugin, and omx-clap-host loads it as one",
+    "tools/lv2-supplements.py renders it as data bundles, omx-lv2-supplements-<plugin>.lv2 (installed on the LV2 path, LV2DIR);",
+    "a host that loads all bundles (jalv, Zynthian's engines) reads each with its plugin, and omx-clap-host loads it as one",
     "of the plugin's data bundles at its add (lv2_locate_data). Each family names the plugins, the release it was read on",
     "and each plugin's properties: an lv2:Parameter the plugin lists as patch:writable (and patch:readable when `readable`,",
     "only for a plugin that answers a patch:Get), of range atom:Path (`range` \"String\": atom:String), one per value of",
     "its sets; `id` and `label` are templates, {s} counting from 0 and {n} from 1. A family's `property` is the URI",
     "template of each property ({uri} the plugin's, {id} the property's), its `file_types` a path's mod:fileTypes."
   ],
-  "bundle": "omx-lv2-supplements.lv2",
+  "bundle": "omx-lv2-supplements",
   "families": [
     {
       "name": "LSP Sampler x1 and Multi-Sampler",

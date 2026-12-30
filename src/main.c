@@ -790,6 +790,7 @@ static void term_signal(int sig)
 static void receive_cb(msg_t *msg)
 {
     OMXC_PRE(msg != NULL);
+    effects_command(msg->data);
     effects_connection(msg->sender_id);
     protocol_parse(msg);
     effects_command_answered();

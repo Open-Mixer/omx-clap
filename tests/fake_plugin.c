@@ -91,6 +91,9 @@
  * no entry for parameter 3), "duplicate" (R1, two entries named activations), "symbol" (R2, a symbol starting with a
  * digit), "step" (R2, a stepped parameter whose step is 2), "info-late" (R1, clap.params answers false for the first
  * parameter read after the fingerprint, once: the host's read back in params order).
+ * FAKE_PROPERTIES breaks one rule of the four properties: "same-id" (P1, the last has the first's id), "same-symbol" (P1,
+ * the last has the first's symbol), "no-info" (P1, the last answers false), "symbol" (P2, a digit first), "kind" (P3) or
+ * "flag" (P3); set at all, each read of a property's info is logged as "<id> property_info <index>" (FAKE_LOG).
  * FAKE_STANDARD makes every plugin describe itself through clap.params alone, twelve writable parameters (0 latency in
  * the module "Main/Timing", 1..11 in "Stats", 5 an enum), for the host to answer param_info and the pages from.
  * FAKE_LOG names a file each instance appends "<id> init", "<id> activate", "<id> process" (its first call only) and
@@ -1176,14 +1179,37 @@ static uint32_t props_count(const clap_plugin_t *plugin)
 
 static bool props_get_info(const clap_plugin_t *plugin, uint32_t index, omx_clap_property_info_t *info)
 {
+    const char *arm = getenv("FAKE_PROPERTIES");
+    char line[32];
+
     if (index >= props_count(plugin) || !info)
         return false;
+    if (arm)
+    {
+        snprintf(line, sizeof(line), "property_info %u", index);
+        fake_log(plugin, line);
+    }
     memset(info, 0, sizeof(*info));
     info->id = FAKE_PROPS[index].id;
     snprintf(info->symbol, sizeof(info->symbol), "%s", FAKE_PROPS[index].symbol);
     snprintf(info->name, sizeof(info->name), "The \"%s\" property", FAKE_PROPS[index].symbol);
     info->kind = FAKE_PROPS[index].kind;
     info->flags = FAKE_PROPS[index].flags;
+    if (arm && index == 3u)
+    {
+        if (!strcmp(arm, "no-info"))
+            return false;
+        if (!strcmp(arm, "same-id"))
+            info->id = FAKE_PROPS[0].id;
+        else if (!strcmp(arm, "same-symbol"))
+            snprintf(info->symbol, sizeof(info->symbol), "%s", FAKE_PROPS[0].symbol);
+        else if (!strcmp(arm, "symbol"))
+            snprintf(info->symbol, sizeof(info->symbol), "3rd");
+        else if (!strcmp(arm, "kind"))
+            info->kind = OMX_CLAP_PROPERTY_STRING + 1u;
+        else if (!strcmp(arm, "flag"))
+            info->flags |= 1u << 31;
+    }
     return true;
 }
 

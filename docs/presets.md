@@ -67,7 +67,13 @@ An LV2 preset's file stays parsed after its load, so the same preset, or another
 it again. Every load compares the file's device, inode, size and times of last write and last change (to the nanosecond)
 with those it was read at, and a file that differs is read again. The files kept are 16 MiB together at most
 (`OMX_HOSTED_STAGE_STATE_MAX_BYTES`, the largest state a load takes), the one used longest ago let go first; a larger
-file is read at each load. `preset_list` lets go of all of them and reads every file as it is then.
+file is read at each load. The state made of a preset is kept too, as text and parsed, 1 MiB of text together at
+most, so a preset loaded again is applied at once: nothing is read, made or parsed while its files are as they were.
+`preset_list` lets go of all of them and reads every file as it is then.
+
+An LV2 plugin's first load of a preset costs no more than the next one: after its `add` the host makes up to 32 of its
+presets ahead, one a tick of the control loop, once no command came for 20 ms. A preset whose files are larger than
+256 KiB together is left to its first load, and none is made ahead once the presets made hold 512 KiB of text.
 
 An LV2 preset with nothing to apply is refused with the same `-104`, and the plugin keeps its values: its file is gone,
 cannot be read, or states no port value and no property of the preset, also when an earlier load read it. A preset of a

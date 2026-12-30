@@ -153,21 +153,21 @@ static void path_read_once(const char *work)
     CHECK(watch >= 0 && !bad && put(watch, work, "presets-one.lv2", text) == 0, "%d bundles of others and one of presets are on the path", FOREIGN);
     opened(watch, "");
 
-    CHECK(open_lv2(FIXTURE_URI, &g_effects[2]) == SUCCESS, "the plugin is added");
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[2], 48000.0) == SUCCESS, "the plugin is added");
     n = opened(watch, "manifest.ttl");
     // the preset's bundle is opened once more as it is loaded: that is the plugin's own data
     CHECK(n >= FOREIGN + 1 && n <= FOREIGN + 2, "the first add opens each manifest of the path once (%d of %d)", n, FOREIGN + 1);
-    CHECK(open_lv2(FIXTURE_URI, &g_effects[3]) == SUCCESS, "the plugin is added a second time");
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[3], 48000.0) == SUCCESS, "the plugin is added a second time");
     n = opened(watch, "manifest.ttl");
     CHECK(n == 0, "the second add opens none of them (%d)", n);
-    CHECK(open_lv2("urn:openmixer:test:none", &g_effects[4]) == ERR_HOST_INVALID_URI, "a plugin no bundle holds is refused");
+    CHECK(open_lv2("urn:openmixer:test:none", &g_effects[4], 48000.0) == ERR_HOST_INVALID_URI, "a plugin no bundle holds is refused");
     n = opened(watch, "manifest.ttl");
     CHECK(n == 0, "and none is opened for it (%d)", n);
 
     snprintf(text, sizeof(text), preset, "two", "Two");
     CHECK(put(watch, work, "presets-two.lv2", text) == 0, "a bundle of presets is installed while the host runs");
     opened(watch, "");
-    CHECK(open_lv2(FIXTURE_URI, &g_effects[4]) == SUCCESS, "the plugin is added after that");
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[4], 48000.0) == SUCCESS, "the plugin is added after that");
     n = opened(watch, "manifest.ttl");
     CHECK(n >= 1 && n <= 2, "the add opens that bundle's manifest and no other (%d)", n);
     for (i = 2; i < 5; i++)
@@ -215,14 +215,14 @@ int main(int argc, char **argv)
     watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     CHECK(watch >= 0 && inotify_add_watch(watch, dir, IN_OPEN) >= 0, "the bundle's directory is watched");
 
-    CHECK(open_lv2(FIXTURE_URI, &g_effects[0]) == SUCCESS && g_effects[0].clap, "the plugin is added by its URI");
+    CHECK(open_lv2(FIXTURE_URI, &g_effects[0], 48000.0) == SUCCESS && g_effects[0].clap, "the plugin is added by its URI");
     n = opened(watch, "other-");
     CHECK(n == 0, "and the add opens 0 files of the bundle's other plugins (%d)", n);
     if (!g_effects[0].clap)
         return 1;
     CHECK(strcmp(g_effects[0].clap->desc->name, "openmixer host fixture") == 0, "the plugin has its name (%s)", g_effects[0].clap->desc->name);
 
-    CHECK(open_lv2("urn:openmixer:test:none", &g_effects[1]) == ERR_HOST_INVALID_URI, "a URI no bundle holds is still an invalid URI");
+    CHECK(open_lv2("urn:openmixer:test:none", &g_effects[1], 48000.0) == ERR_HOST_INVALID_URI, "a URI no bundle holds is still an invalid URI");
     n = opened(watch, "other-");
     CHECK(n == 0, "and opens none of them either (%d)", n);
     CHECK(!omx_clap_lv2_entry_of_plugin(dir, "urn:openmixer:test:none", why) && !why[0],

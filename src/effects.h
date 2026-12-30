@@ -153,6 +153,9 @@ int effects_node_label(int effect_id, const char *label);
 int effects_monitor_output_off(int effect_id, const char *symbol);
 /* the descriptor of the connection the command being run came in on, given before each command */
 void effects_connection(int fd);
+/* the command itself, given before effects_connection: one that may use a JACK client waits for the one that opens for a
+ * chain's first member (chain_expect) */
+void effects_command(const char *line);
 /* the values read for monitors of an instance so far (zero while nothing is monitored); -1 for no such instance */
 int64_t effects_meter_reads(int effect_id);
 /* 1: the plugin holds the output's meter until it is read; 0: unheld; -1: no such output */

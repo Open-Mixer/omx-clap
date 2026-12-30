@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-"""The supplement bundle, rendered from its declaration (lv2/supplements/supplements.json):
+"""The supplement bundles, one a plugin, rendered from their declaration (lv2/supplements/supplements.json):
 
-    lv2-supplements.py <supplements.json> <out dir>     write <out dir>/<bundle>/manifest.ttl
-    lv2-supplements.py --check <supplements.json> <bundle dir>   exit 1 unless the bundle's manifest is what it renders
+    lv2-supplements.py <supplements.json> <dir>           write <dir>/<bundle>-<plugin>.lv2/manifest.ttl for each plugin
+    lv2-supplements.py --check <supplements.json> <dir>   exit 1 unless the bundles of that name in <dir> are what it renders
 
-The bundle is data only: a manifest naming the plugins it supplements and no plugin of its own, so omx-clap-host takes
-it as one of each plugin's data bundles (src/lv2_locate.h: a manifest that names the URI and never says the word
-"binary"), and a host that loads every bundle reads it with the plugin. Each declared path property becomes an
+A bundle is data only: a manifest naming the plugin it supplements and no plugin of its own, so omx-clap-host takes it
+as one of that plugin's data bundles (src/lv2_locate.h: a manifest that names the URI and never says the word
+"binary"), and a host that loads every bundle reads it with the plugin. One bundle for all of them was read whole, a
+third of a megabyte, at the add of any. Each declared path property becomes an
 lv2:Parameter of range atom:Path (or atom:String), with its symbol, its label and, for a path, the family's file types
 (mod:fileTypes, which Zynthian's file controller filters by), listed in the plugin's patch:writable (and patch:readable
 when declared readable)."""
 import itertools
 import json
 import os
+import re
 import sys
 
 HEADER = """# SPDX-License-Identifier: GPL-3.0-or-later
@@ -55,17 +57,20 @@ def turtle_string(s):
 
 
 def render(decl):
-    """The bundle's manifest.ttl, rendered from the declaration.
+    """The manifest.ttl of each declared plugin, by the name of its bundle: <bundle>-<the URI's last part>.lv2.
 
     PRE: `decl` is the parsed declaration, a dict with its "families"; a range other than Path or String, a label
     Turtle would need escaped, or a manifest saying "binary" is refused by SystemExit.
-    POST: the manifest text, every declared property an lv2:Parameter listed in its plugin's patch:writable (and
-    patch:readable when declared readable)."""
+    POST: a manifest a plugin, naming no other plugin, every declared property an lv2:Parameter listed in its plugin's
+    patch:writable (and patch:readable when declared readable); two plugins of one name are refused by SystemExit."""
     assert isinstance(decl, dict) and "families" in decl, "render: the declaration names no families"
-    lines = [HEADER]
+    manifests = {}
     for fam in decl["families"]:
-        lines.append("\n# %s, read on %s\n" % (fam["name"], fam["read_on"]))
         for pl in fam["plugins"]:
+            name = "%s-%s.lv2" % (decl["bundle"], re.split("[/#:]", pl["uri"])[-1])
+            if name in manifests:
+                raise SystemExit("lv2-supplements: two plugins would share the bundle %s" % name)
+            lines = [HEADER, "\n# %s, read on %s\n" % (fam["name"], fam["read_on"])]
             props = []
             for prop in pl["properties"]:
                 for values in itertools.product(*[range(n) for n in prop.get("sets", [])]):
@@ -83,35 +88,55 @@ def render(decl):
                     raise SystemExit("lv2-supplements: %s: a range is Path or String, not %r" % (uri, prop["range"]))
                 lines.append("<%s> a lv2:Parameter ; lv2:symbol %s ; rdfs:label %s ; %s .\n"
                              % (uri, turtle_string(pid), turtle_string(label), tail))
-    text = "".join(lines)
-    # a data bundle never says the word: omx-clap-host would read it as a plugin's own bundle (src/lv2_locate.c)
-    if "binary" in text:
-        raise SystemExit("lv2-supplements: the rendered manifest says 'binary': omx-clap-host would not take it as data")
-    return text
+            manifests[name] = "".join(lines)
+            # a data bundle never says the word: omx-clap-host would read it as a plugin's own bundle (src/lv2_locate.c)
+            if "binary" in manifests[name]:
+                raise SystemExit("lv2-supplements: %s says 'binary': omx-clap-host would not take it as data" % name)
+    assert len(manifests) == sum(len(fam["plugins"]) for fam in decl["families"]), "render: a plugin has no manifest"
+    return manifests
+
+
+def read_bundles(directory, stem):
+    """The manifests of the bundles in `directory` whose name starts with `stem`, by the bundle's name.
+
+    PRE: `directory` exists.
+    POST: a bundle with no manifest is there as None."""
+    assert os.path.isdir(directory), "read_bundles: no directory %s" % directory
+    have = {}
+    for name in os.listdir(directory):
+        if name.startswith(stem):
+            path = os.path.join(directory, name, "manifest.ttl")
+            have[name] = open(path).read() if os.path.exists(path) else None
+    assert all(name.startswith(stem) for name in have), "read_bundles: a bundle of another name"
+    return have
 
 
 def main(argv):
     """The command line the module docstring gives.
 
     PRE: none (any other argument list prints the usage).
-    POST: 0 with the manifest written or found current; 1 when --check finds it is not; 2 with the usage printed."""
+    POST: 0 with the manifests written or found current; 1 when --check finds one is not, or one too many; 2 with the usage printed."""
     if len(argv) == 4 and argv[1] == "--check":
         decl = json.load(open(argv[2]))
-        path = os.path.join(argv[3], "manifest.ttl")
-        have = open(path).read() if os.path.exists(path) else None
-        if have != render(decl):
-            print("lv2-supplements: %s is not what %s renders: run tools/lv2-supplements.py" % (path, argv[2]), file=sys.stderr)
+        have, want = read_bundles(argv[3], decl["bundle"]), render(decl)
+        wrong = sorted(name for name in set(have) | set(want) if have.get(name) != want.get(name))
+        if wrong:
+            print("lv2-supplements: not what %s renders: %s: run tools/lv2-supplements.py, and remove what it does not write"
+                  % (argv[2], ", ".join(wrong)), file=sys.stderr)
             return 1
-        print("lv2-supplements: %s is current" % path)
+        print("lv2-supplements: the %d bundles of %s are current" % (len(want), argv[3]))
         return 0
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
     decl = json.load(open(argv[1]))
-    out = os.path.join(argv[2], decl["bundle"])
-    os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, "manifest.ttl"), "w") as f:
-        f.write(render(decl))
+    want = render(decl)
+    for name, text in want.items():
+        os.makedirs(os.path.join(argv[2], name), exist_ok=True)
+        with open(os.path.join(argv[2], name, "manifest.ttl"), "w") as f:
+            f.write(text)
+    have = read_bundles(argv[2], decl["bundle"])
+    assert all(have.get(name) == text for name, text in want.items()), "main: a manifest is not as it was written"
     return 0
 
 

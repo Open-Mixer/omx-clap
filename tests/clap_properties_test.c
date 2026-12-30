@@ -42,6 +42,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -427,10 +428,21 @@ int main(int argc, char **argv)
     snprintf(bundle, sizeof(bundle), "%s/omx-property-fixture.lv2", argv[1]);
     entry = omx_clap_lv2_entry(bundle, lv2_why);
     CHECK(entry != NULL, "the fixture bundle's entry opens (%s)", lv2_why);
-    // PROPERTIES_TEST_DATA: a data bundle that declares the properties for a fixture copy whose TTL lists none (make
-    // test-supplements, plugin-hostd#417), loaded as omx-clap-host loads a plugin's data bundles: before it opens
+    // PROPERTIES_TEST_DATA: the directory of the data bundles that declare the properties for a fixture copy whose TTL
+    // lists none (make test-supplements, plugin-hostd#417), loaded as omx-clap-host loads a plugin's data bundles: before
+    // it opens
     if (getenv("PROPERTIES_TEST_DATA"))
-        CHECK(omx_clap_lv2_load_data(getenv("PROPERTIES_TEST_DATA")) == 0, "the data bundle %s loads", getenv("PROPERTIES_TEST_DATA"));
+    {
+        char pattern[1200];
+        glob_t found;
+        size_t k;
+
+        snprintf(pattern, sizeof(pattern), "%s/*.lv2", getenv("PROPERTIES_TEST_DATA"));
+        CHECK(glob(pattern, 0, NULL, &found) == 0 && found.gl_pathc > 0, "%s has data bundles", pattern);
+        for (k = 0; k < found.gl_pathc; k++)
+            CHECK(omx_clap_lv2_load_data(found.gl_pathv[k]) == 0, "the data bundle %s loads", found.gl_pathv[k]);
+        globfree(&found);
+    }
     if (!entry || !(a = open_one(entry, NULL, 0)))
         return 1;
 

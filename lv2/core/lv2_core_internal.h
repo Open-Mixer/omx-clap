@@ -162,14 +162,25 @@ int lv2_plugin_state_restore(struct omx_abi_guard *ag, const struct lv2_plugin *
 
 /** The state of a preset (malloc'd LV2 Turtle) for this plugin. A preset file read by an earlier call is not read again
  * unless it changed on the disk (its device, inode, size, or time of last write or change); the files kept are at most
- * OMX_HOSTED_STAGE_STATE_MAX_BYTES together, the one used longest ago let go first.
+ * OMX_HOSTED_STAGE_STATE_MAX_BYTES together, the one used longest ago let go first. The text is
+ * kept as well, with its state parsed for the restore, 1 MiB of text together, and given again while its files are the same.
  * PRE: none (a missing argument is refused); on the main thread, as the world has no lock.
  * POST: a text that holds a port's value or a property; NULL when the bundle holds no such preset applying to it, or one
  * that holds neither: its file is gone, cannot be read or states nothing of it, whatever an earlier call read of it. Only
  * for a plugin with no input control may the text of a file that was read hold nothing: a preset saved from one does. */
 char *lv2_plugin_preset_text(const struct lv2_plugin *p, const char *uri, LV2_URID_Map *map, LV2_URID_Unmap *unmap);
 
-/* whether the state text parses: 0, or -1 */
+/** The plugin's next preset after `after` (a URI; NULL: the first), in the order of their URIs, made ahead of its load: that
+ * load then reads and parses nothing. One whose files are larger than 256 KiB together is passed over: its first load reads
+ * it.
+ * PRE: none (any other argument missing answers NULL); on the main thread, as the world has no lock.
+ * POST: that preset's URI (malloc'd), made or passed over; NULL when there is none after it, or when the presets made hold
+ * half of what they may: no more are made ahead then, and none made for a load was let go. */
+char *lv2_plugin_preset_ready(const struct lv2_plugin *p, const char *after, LV2_URID_Map *map, LV2_URID_Unmap *unmap);
+
+/** Whether the state text parses.
+ * PRE: none (a missing argument is refused); on the main thread, as the world has no lock.
+ * POST: 0, or -1. */
 int lv2_plugin_state_check(const char *text, LV2_URID_Map *map);
 
 #endif

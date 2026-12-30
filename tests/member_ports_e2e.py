@@ -40,12 +40,14 @@ HOST = Path(os.environ.get("OMX_CLAP_HOST", HERE.parent / "omx-clap-host")).reso
 SERVER = os.environ.get("JACK_SERVER", "pipewire")
 STRESS = int(os.environ.get("MEMBER_PORTS_STRESS", "0"))
 FRAMES = 24000
+RESTLESS_FRAMES = 2048  # two cycles, a rest to the host, are 85 ms: longer than a loaded machine often holds a client up
 REFUSED, NO_CLIENT = "resp -902", "resp -201"
 COMP = f"clap:{HERE}/fake_compressor.clap#org.omx-clap-host.test.compressor"
 PASS = f"clap:{HERE}/fake.clap#org.omx-clap-host.test.passthrough"
 GAIN = f"clap:{HERE}/fault-14.clap#org.openmixer.fault.14"
 CONFIGS = f"clap:{HERE}/fake.clap#org.omx-clap-host.test.configs"
 SIDE = f"clap:{HERE}/fake.clap#org.omx-clap-host.test.sidechain"
+FIXTURE = "lv2:urn:openmixer:test:host-fixture"
 SYNTH = f"clap:{HERE}/fake_synth.clap#org.omx-clap-host.test.synth-midi"
 
 failures = 0
@@ -83,6 +85,8 @@ class Host:
     def __init__(self, name, port, home, **env):
         """Start it, `env` over this one's. Ensures it said ready; raises SystemExit otherwise."""
         self.name, self.path = name, home / f"{name}.log"
+        # jackd's libjack, loaded here by a test, blocks it in this process, and a host started then would inherit that
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGPIPE})
         with open(self.path, "wb") as log:
             self.proc = subprocess.Popen([HOST, "-n", "-p", str(port)], stdout=log, stderr=log, env={**os.environ, **env})
         if not until(lambda: "ready!" in self.log() or self.proc.poll() is not None, 20) or self.proc.poll() is not None:
@@ -273,6 +277,17 @@ def test_word(rack, solo):
     rack.expect("chain_expect 10 7", "resp 0")
     rack.expect(f"add {COMP} 10", NO_CLIENT)
     solo.expect("remove 90", "resp 0")
+    # the client is opened by the line that names the first member, before its add; an add that never comes leaves none
+    def closed(name):
+        return rack.log().count(f"chain 7: no member left, client {name} closed")
+    before = closed("rack")
+    rack.expect("chain_expect 10 7", "resp 0")
+    rack.expect("chain_ports 7 member other", "resp 0")
+    step(until(lambda: closed("rack") == before + 1), "the first member's chain_expect opens the client, and another name closes it")
+    rack.expect("chain_expect 10 7", "resp 0")
+    rack.expect("chain_expect 10 6", "resp 0")
+    step(until(lambda: closed("other") == 1), "an add told of another chain leaves no client open")
+    rack.expect("chain_ports 7 member rack", "resp 0")
     # a first member that is no plugin leaves no client behind
     rack.expect("chain_expect 10 7", "resp 0")
     step(rack.say(f"add clap:{HERE}/none.clap#none 10").startswith("resp -"), "a plugin that is not there is refused")
@@ -454,42 +469,55 @@ def test_layout(rack, solo, home):
 
 def test_restless(rack, solo):
     """Links of other clients that never rest: this chain's own link is read all the same, and its latencies told.
+    A loaded machine may hold the other links up for longer than the host waits for a rest (rack_settle_ms), and in that
+    rest it needs no other guard: such a try says nothing and is made again, three at most. jackd's links always rest.
     PRE: 10, 11 and 12 are in the chain and not linked. POST: an arm for the order and one for the latency."""
-    first, stop, turns, links = rack.chain(), threading.Event(), [], Links()
+    first, links = rack.chain(), Links()
     assert {10, 11, 12} <= set(first)
     for n in (90, 91):
         solo.expect(f"add {GAIN} {n}", f"resp {n}")
-    resize(1024)
+    resize(RESTLESS_FRAMES)
     time.sleep(1)
 
-    def churn():
-        """PRE: none. POST: the link is as it was."""
-        while not stop.is_set():
-            turns.append(time.monotonic())
-            assert solo.say("connect effect_90:out_1 effect_91:in_1") and solo.say("disconnect effect_90:out_1 effect_91:in_1")
+    def attempt():
+        """PRE: the chain is in its first order. POST: it is again; (order read, latency told, longest rest in s, words)."""
+        stop, turns = threading.Event(), []
 
-    other = threading.Thread(target=churn)
-    other.start()
-    time.sleep(0.3)
-    since = time.monotonic()
-    for a, b in ((12, 11), (11, 10)):
-        links.stereo(a, b)
-    ordered = until(lambda: rack.chain()[:3] == [12, 11, 10], 3)
-    told = until(lambda: latency(port(10, "out_1")) == "64 64", 3)
-    took, churned, now = time.monotonic() - since, other.is_alive(), len(turns)
-    longest = max((b - a for a, b in zip(turns, turns[1:])), default=0)
-    stop.set()
-    other.join()
-    what = f"while other links change {now} times, {1000 * longest:.0f} ms apart at most"
-    step(ordered and churned, f"{what}: the order of the links made is read, {rack.chain()}")
-    step(told and churned, f"{what}: the latency comes through too, {1000 * took:.0f} ms after the first link")
-    links.drop()
+        def churn():
+            """PRE: none. POST: the link is as it was."""
+            while not stop.is_set():
+                turns.append(time.monotonic())
+                assert solo.say("connect effect_90:out_1 effect_91:in_1") and solo.say("disconnect effect_90:out_1 effect_91:in_1")
+
+        other = threading.Thread(target=churn)
+        other.start()
+        time.sleep(0.3)
+        since = time.monotonic()
+        for a, b in ((12, 11), (11, 10)):
+            links.stereo(a, b)
+        ordered = until(lambda: rack.chain()[:3] == [12, 11, 10], 3)
+        told = until(lambda: latency(port(10, "out_1")) == "64 64", 3)
+        took, churned, now = time.monotonic() - since, other.is_alive(), len(turns)
+        longest = max((b - a for a, b in zip(turns, turns[1:])), default=0)
+        stop.set()
+        other.join()
+        what = f"while other links change {now} times, {1000 * longest:.0f} ms apart at most"
+        read = f"{what}: the order of the links made is read, {rack.chain()}"
+        links.drop()
+        through = f"{what}: the latency comes through too, {1000 * took:.0f} ms after the first link"
+        return ordered and churned, told and churned, longest, read, through
+
+    for left in (2, 1, 0):
+        ordered, told, longest, read, through = attempt()
+        if SERVER == "jackd" or longest < 2 * RESTLESS_FRAMES / 48000 or not left:
+            break
+        rack.order(*first)
+    step(ordered, read)
+    step(told, through)
     resize(256)
     for n in (90, 91):
         solo.expect(f"remove {n}", "resp 0")
     rack.order(*first)
-
-
 
 
 def test_burst(rack):
@@ -545,6 +573,66 @@ def test_side(rack, solo, home):
     for host, members in ((rack, (14, 15)), (solo, (24, 25))):
         for n in members:
             host.expect(f"remove {n}", "resp 0")
+
+
+def test_ahead(rack, server_proc):
+    """The client of a chain opens beside the control line, not in it: the line answers while the server does not."""
+    def closed():
+        return rack.log().count("chain 8: no member left, client second closed")
+    rack.expect("chain_ports 8 member second", "resp 0")
+    time.sleep(0.5)     # the last links are read, nothing else asks the server
+    server_proc.send_signal(signal.SIGSTOP)
+    try:
+        begun = time.monotonic()
+        answer = rack.say("chain_expect 20 8")
+        took = time.monotonic() - begun
+    finally:
+        cont = threading.Timer(1.0, server_proc.send_signal, (signal.SIGCONT,))
+        cont.start()
+    step(answer == "resp 0" and took < 0.5, f"chain_expect answers while the client's open waits for the server: {answer}, {took * 1000:.0f} ms")
+    rack.expect(f"add {PASS} 20", "resp 20")
+    cont.join()
+    step("second:effect_20:in_1" in ports(), "the add takes the client that was opening")
+    test_said_again(rack, server_proc)
+    rack.expect("remove 20", "resp 0")
+    step(closed() == 1, "and it is closed after its last member")
+    rack.expect("chain_expect 20 8", "resp 0")
+    rack.expect("chain_expect 20 7", "resp 0")
+    step(closed() == 2 and not any(p.startswith("second:") for p in ports()), "one that was opening for an add that never came is closed")
+
+
+def test_said_again(rack, server_proc):
+    """chain_ports while a chain's client opens: the declaration that stands is answered at once, any other waits for the
+    client, and the add takes the client the one before it left alone.
+    PRE: the host has a client the server answers; no other line runs. Ensures no chain but the caller's has a client."""
+    for line, waits in (("chain_ports 18 member again", False), ("chain_ports 18 member changed", True), ("chain_ports 19 member more", True)):
+        rack.expect("chain_ports 18 member again", "resp 0")
+        time.sleep(0.5)
+        server_proc.send_signal(signal.SIGSTOP)
+        cont = threading.Timer(1.0, server_proc.send_signal, (signal.SIGCONT,))
+        cont.start()
+        rack.expect("chain_expect 28 18", "resp 0")
+        begun = time.monotonic()
+        answer = rack.say(line)
+        took = time.monotonic() - begun
+        step(answer == "resp 0" and (took > 0.5) == waits,
+             f"{line} {'waits for' if waits else 'does not wait for'} the client that opens: {answer}, {took * 1000:.0f} ms")
+        rack.expect(f"add {PASS} 28", "resp 28")
+        cont.join()
+        name = "changed" if "changed" in line else "again"
+        step(f"{name}:effect_28:in_1" in ports(), f"and the add after {line} has its ports on {name}")
+        rack.expect("remove 28", "resp 0")
+
+
+def test_refused(rack):
+    """An add refused before it begins closes the client its chain_expect opened, as one refused later does."""
+    rack.expect("chain_ports 9 member third", "resp 0")
+    for n, (member, uri, why) in enumerate(((20, "clap:nowhere", "a word that is no plugin"), (11, PASS, "a number that is taken"))):
+        rack.expect(f"chain_expect {member} 9", "resp 0")
+        answer = rack.say(f"add {uri} {member}")
+        step(answer.startswith("resp -"), f"{why} is refused: {answer}")
+        step(rack.log().count("chain 9: no member left, client third closed") == n + 1 and not any(p.startswith("third:") for p in ports()),
+             f"and leaves no client open: {why}")
 
 
 def test_notes(rack):
@@ -668,6 +756,99 @@ def test_scene(home):
             host.proc.kill()
 
 
+def ended(proc):
+    """The server gone with no word to its clients, and the time a host takes to hear of it."""
+    proc.kill()
+    proc.wait()
+    time.sleep(0.5)
+
+
+def lives(host, what):
+    """Whether the host still answers, said as an arm: a server that ends takes no host along."""
+    answer = host.say("cpu_load")
+    step(host.proc.poll() is None and answer.startswith("resp 0"), f"{what}: {answer or 'no answer'}, {host.proc.poll()}")
+
+
+def blocks(host, number):
+    """Whether the host's main thread, which runs the commands, blocks the signal."""
+    mask = re.search(r"SigBlk:\s*(\w+)", Path(f"/proc/{host.proc.pid}/status").read_text()).group(1)
+    return bool(int(mask, 16) >> (number - 1) & 1)
+
+
+def test_server_ends(home, proc):
+    """The server ends at each point of a chain's client's opening beside the control line: before it, in it, after it.
+    PRE: no other host uses the server. Ensures the one that runs at the end is returned."""
+    # a host that waits 200 ms for its first command opens a client of its own, and that blocks the signal too
+    for _ in range(10):
+        first = Host("first", 5605, home)
+        first.expect("chain_ports 3 member first", "resp 0")
+        before = blocks(first, signal.SIGPIPE)
+        first.expect("chain_expect 20 3", "resp 0")
+        after = blocks(first, signal.SIGPIPE)
+        if not before:
+            break
+        stop(first)
+    step(not before and after, "SIGPIPE is blocked on the control thread while the chain's client opens")
+    first.expect(f"add {PASS} 20", "resp 20")
+    step("a client of its own while it waits" not in first.log(), "the chain's client is the host's first")
+    ended(proc)
+    first.say("connect system:capture_1 first:none")
+    lives(first, "a server that ended does not end the host whose first client the chain's was")
+    stop(first)
+    proc = server(home)
+    old = Host("old", 5607, home, LV2_PATH=str(HERE.parent / "build" / "lv2"))
+    old.expect("chain_ports 3 member old", "resp 0")
+    old.expect(f"add {PASS} 21", "resp 21")
+    ended(proc)
+    proc = server(home)
+    proc.send_signal(signal.SIGSTOP)
+    cont = threading.Timer(1.0, proc.send_signal, (signal.SIGCONT,))
+    cont.start()
+    old.expect("chain_expect 20 3", "resp 0")
+    old.expect(f"add {FIXTURE} 20", "resp 20")
+    cont.join()
+    lives(old, "nor one whose clients of the ended server are there while the chain's opens in the next")
+    ended(proc)
+    proc = server(home)
+    proc.send_signal(signal.SIGSTOP)
+    cont = threading.Timer(1.0, proc.send_signal, (signal.SIGCONT,))
+    cont.start()
+    old.expect("chain_ports 4 member older", "resp 0")
+    old.expect("chain_expect 22 4", "resp 0")
+    answer = old.say("connect system:capture_1 old:none")
+    step(answer.startswith("resp -") and not cont.is_alive(), f"a command that uses a client waits for the one that opens: {answer}")
+    cont.join()
+    lives(old, "nor one asked for a link then")
+    stop(old)
+    kept = Host("kept", 5609, home)
+    step(until(lambda: "a client of its own while it waits" in kept.log()), "a host kept waiting has a client")
+    kept.expect("chain_ports 3 member kept", "resp 0")
+    kill = threading.Timer(0.2, proc.kill)
+    kill.start()
+    kept.expect("chain_expect 20 3", "resp 0")
+    kill.join()
+    proc.wait()
+    time.sleep(1.0)
+    proc = server(home)
+    # the client opened in the ended server: PipeWire's libjack refuses to activate it, and the next add opens another
+    if kept.say(f"add {PASS} 20") != "resp 20":
+        kept.expect("chain_expect 20 3", "resp 0")
+        kept.expect(f"add {PASS} 20", "resp 20")
+    lives(kept, "nor one whose kept client's server ended while the chain's client opened")
+    stop(kept)
+    return proc
+
+
+def stop(host):
+    """The host ended, by quit or by force."""
+    if host.proc.poll() is None:
+        host.say("quit")
+    try:
+        host.proc.wait(10)
+    except subprocess.TimeoutExpired:
+        host.proc.kill()
+
+
 def server(home):
     """A private server of the kind asked. Ensures it answers; raises SystemExit with its log otherwise."""
     log = open(home / "server.log", "wb")
@@ -696,8 +877,12 @@ def main():
         return 2
     if "MEMBER_PORTS_INSIDE" not in os.environ:
         os.environ["MEMBER_PORTS_INSIDE"] = "1"
-        os.execvp("unshare", ["unshare", "--user", "--map-root-user", "--net", sys.executable, "-I", __file__])
+        os.execvp("unshare", ["unshare", "--user", "--map-root-user", "--net", "--mount", sys.executable, "-I", __file__])
     run("ip", "link", "set", "lo", "up")
+    if SERVER == "jackd":    # its servers share one registry in /dev/shm: a run beside this one would disturb it
+        code, said = run("mount", "-t", "tmpfs", "tmpfs", "/dev/shm")
+        if code:
+            raise SystemExit(f"FAIL no /dev/shm of its own: {said}")
     home = Path(tempfile.mkdtemp(prefix="omx-member-ports."))
     procs = []
     try:
@@ -718,6 +903,8 @@ def main():
             test_figures(rack, solo)
             test_layout(rack, solo, home)
             test_side(rack, solo, home)
+            test_ahead(rack, procs[0])
+            test_refused(rack)
             test_notes(rack)
             test_names(rack, solo)
             test_leave(rack, home)
@@ -731,6 +918,9 @@ def main():
         except subprocess.TimeoutExpired:
             pass
         step(rack.proc.poll() == 0, f"the host ends by quit, {rack.proc.poll()}")
+        if not STRESS:
+            stop(solo)
+            procs[0] = test_server_ends(home, procs[0])
         broken = [line for line in rack.log().splitlines() if re.search(r"contract|precondition|postcondition|Assert", line)]
         step(not broken, "the host said nothing of a broken contract" + "".join(broken[:3]))
         if failures and not STRESS:

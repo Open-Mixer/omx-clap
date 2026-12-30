@@ -310,6 +310,7 @@ struct lv2_instance
 
     // the state held for the next activate: LV2 Turtle, NULL for none; dirty until an activate has applied a load
     char *state_text;
+    char *preset_ready;                     // the preset made last ahead of its load; NULL: none yet, or all are
     _Atomic int state_dirty;
     // the folder the held state was loaded from (lv2_core_state_folder_set at the load), NULL for none: its relative
     // paths are resolved against it at every restore (state_features)
@@ -2911,6 +2912,7 @@ void lv2_instance_free(struct lv2_instance *in)
         sem_destroy(&in->wake);
     free(in->ring_mem);
     free(in->state_text);
+    free(in->preset_ready);
     free(in->state_folder);
     free(in->atom_in);
     free(in->atom_out);
@@ -2957,6 +2959,19 @@ int lv2_instance_preset_load(struct lv2_instance *in, const char *uri, char why[
     free(text);
     OMXC_POST(rc >= -1 && rc <= 1 && (rc != -1 || in->state_text == before));
     return rc;
+}
+
+int lv2_instance_preset_ready(struct lv2_instance *in)
+{
+    char *uri = in ? lv2_plugin_preset_ready(in->plugin, in->preset_ready, &in->map, &in->unmap) : NULL;
+
+    if (in)
+    {
+        free(in->preset_ready);
+        in->preset_ready = uri;
+    }
+    OMXC_POST(!in || in->preset_ready == uri);
+    return uri != NULL;
 }
 
 char *lv2_instance_state_save(struct lv2_instance *in)

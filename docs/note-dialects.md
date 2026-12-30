@@ -76,7 +76,7 @@ Alternatives considered
 | Alternative | Why not |
 |---|---|
 | A per-URI facts file in omx-clap (`{uri: {noteDialects: [midiMpe]}}`) | ruled out (owner 2026-12-21): a fact about a plugin belongs in the plugin's metadata, read the same way for every plugin |
-| The supplements bundle (`lv2/supplements`, `omx-lv2-supplements.lv2`) | the same per-plugin list in another file; the ruling puts the line in the plugin's own TTL, where its upstream can take it |
+| The supplement bundles (`lv2/supplements`, `omx-lv2-supplements-<plugin>.lv2`) | the same per-plugin list in another file; the ruling puts the line in the plugin's own TTL, where its upstream can take it |
 | A name list (Zynthian's `init_MPE`) | ruled out by the same hosting rule: a list is stale the day a plugin learns MPE, and names no plugin it has not heard of |
 | `lv2:optionalFeature` / `lv2:requiredFeature` of the plugin | a feature is something the host passes at instantiate (`LV2_Feature`); MPE is how the port reads MIDI, not a thing the host hands over. A required feature would also refuse the plugin in every host that does not know it |
 | `atom:supports omxmidi:MpeEvent` | `atom:supports` names event types; an MPE message is a `midi:MidiEvent` like any other, and a host matching `midi:MidiEvent` would be unchanged |

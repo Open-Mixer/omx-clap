@@ -150,12 +150,12 @@ drill_body() {
 # test-chain-host run on it, which must stay GREEN and show that line
 keep() { run "$1" keep_body "$@"; }
 keep_body() {
-    local file=$2 expr=$3 ok=$4 dir log
+    local file=$2 expr=$3 ok=$4 target=${5:-test-chain-host} dir log
     dir=$root/build/keep-chain-host-$name
     log=$dir.log
     copy "$dir" "$file" "$expr" || return
     rebuilt "$dir" "$log.build" omx-clap-host || return
-    if bounded "$log" "" env -C "$dir" LD_LIBRARY_PATH="$dir" make test-chain-host && grep -q -E "$ok" "$log"; then
+    if bounded "$log" "" env -C "$dir" LD_LIBRARY_PATH="$dir" make "$target" && grep -q -E "$ok" "$log"; then
         echo "ok   keep $name: green with the hold: $(grep -m 1 -E "$ok" "$log")"
     else
         echo "FAIL keep $name: red with the hold (log $log)"
@@ -291,6 +291,14 @@ $lock_probe" 'walked under it'
 }
 for site in chain_followers_each; do lock_site "$site"; done
 
+# 15b. that size is applied once the change has let the lock go: after the tick's reconcile no head still holds one,
+# looked for in the same copy. The bit of its slot not set, the reconcile never looks at it
+applied_probe=$lock_probe'
+/^void effects_idle(void)/,/^}/s/^    racks_tick();$/    LIVE_EACH_INSTANCE(i)\n        if (atomic_load(\&g_effects[i].resize_named) \&\& !atomic_load(\&g_named_pending))\n            fprintf(stderr, "%s%c", "FAIL a block size named under a change was left", 10);\n&/'
+keep applied-probe src/effects.c "$applied_probe" '^ok   the hosts logged no FAIL line'
+arm named-slot src/effects.c "/^static void chain_followers_each/,/^}/s/^        atomic_fetch_or(&g_named_slots.*\$/        (void)0;/
+$applied_probe" 'a block size named under a change was left'
+
 # 16. a client's thread on its instance's audio role from its first cycle, named with no lock: the cycle's store into
 # the slot gone (cycle_thread_name, which names the thread that runs the cycle, never the thread-init callback's, #8),
 # so the plugin runs off the role in its own client (pass says so)
@@ -326,6 +334,29 @@ ports latency '/^static void rack_port_range/,/^}/s/^    if (inside)$/    if (in
 ports latency-pass 's/^    effect->rack_range\[mode\] = total;$/    (void)0;/' 'latency of effect_'
 # the client's name is taken as it is or not at all: JACK let to give another
 ports exact 's/JackNoStartServer | JackUseExactName, \&status, NULL, 0/JackNoStartServer, \&status, NULL, 0/' 'fake_compressor.*10 -> resp 10, not resp -201'
+# the client opened ahead of the first add: left to the add, and left open when the add is told of another chain
+ports ahead '/^int effects_chain_expect/,/^}/s/^        rack_open_begin(rack);$/        (void)0;/' "the first member.s chain_expect opens the client"
+ports ahead-left '/^int effects_chain_expect/,/^}/s/^        rack_close_empty(before);$/        (void)0;/' 'an add told of another chain leaves no client open'
+# and opened in the line itself, which then waits for the sound server; or the one that was opening left to nobody
+ports ahead-beside '/^static void rack_open_begin/,/^}/s/^    if (pthread_create(.*$/    if (0)/' "chain_expect answers while the client.s open waits"
+# (jackd's libjack frees the clients of a server that ended and writes to its socket; PipeWire's does neither, so its
+# server cannot show the guards of the rate and the kept client)
+# a server that ends while the host has no client but the one that opened there: SIGPIPE left as it is on this thread
+ports ended-pipe '/^static void rack_open_begin/,/^}/s/^    sigpipe_blocked();$/    (void)0;/' "SIGPIPE is blocked on the control thread"
+# the clients of an ended server while the chain's opens, which frees them: asked for the rate, used by a command
+[ "${JACK_SERVER:-pipewire}" != jackd ] || ports ended-rate '/^static double rate_known(/,/^}/s/^    if (g_opening.chain)$/    if (0)/' "nor one whose clients of the ended server"
+ports ended-command '/^void effects_command(/,/^}/{s/^    rack_opening_settle();$/    (void)0;/;s/^    OMXC_POST.*$//}' "a command that uses a client waits for the one that opens"
+# chain_ports said again: made to wait as any other line is, and one that changes the declaration made to pass as well
+ports again-waits '/^void effects_command(/,/^}/s/, OMX_VERB_CHAIN_PORTS " " };$/ };/' "chain_ports 18 member again does not wait for the client that opens"
+ports changed-passes '/^static void rack_close_empty(/,/^}/s/^    rack_opening_settle();$/    (void)0;/' "chain_ports 18 member changed waits for the client that opens"
+# a kept client whose server ends as the open begins (held 1 s here) is freed by it: closed again after it. The hold alone
+# is green
+KEPT_HELD='/^static void \*rack_opening(/,/^}/s/^    client = open_as/    if (g_kept_client) usleep(1000000);\n&/'
+[ "${JACK_SERVER:-pipewire}" != jackd ] || keep ended-kept-held src/effects.c "$KEPT_HELD" 'member_ports_e2e.*: PASS' test-member-ports
+[ "${JACK_SERVER:-pipewire}" != jackd ] || ports ended-kept "$KEPT_HELD"';/^static void kept_forget/,/^}/s/^    const int gone = .*$/    const int gone = 0;/' "nor one whose kept client"
+# an add refused before it begins closes the client opened for it
+ports refused-early '/^static int add_refused(/,/^}/{s/^    if (chain)$/    if (0)/;s/^    OMXC_POST.*$//}' "and leaves no client open: a word that is no plugin"
+ports ahead-taken '/^static int rack_open(/,/^}/s/^    client = g_opening.chain == chain ? rack_opening_end() : NULL;$/    client = NULL;/' 'rack: .* -> , not resp'
 # two members of one name: the second given it too
 ports name '/^static int rack_member_name/,/^}/s/^        if (i == count)$/        if (i <= count)/' '19 reverb -> '
 # links made one after another are read once, after the last: read at each

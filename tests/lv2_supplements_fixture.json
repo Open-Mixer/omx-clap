@@ -7,7 +7,7 @@
     "them, and only its label is readable, as its TTL says. The #byref twin (#351), the #nosize and the #nosize-midi",
     "twins name them the same way, both readable."
   ],
-  "bundle": "omx-property-supplement.lv2",
+  "bundle": "omx-property-supplement",
   "families": [
     {
       "name": "the property fixture",

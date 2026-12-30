@@ -1,3 +1,34 @@
+omx-clap (0.47.0) unstable; urgency=medium
+
+  * An LV2 preset loaded again is applied at once: the state made of it is
+    kept, 1 MiB of text together at most, and used while its files are
+    unchanged on the disk; a preset named by its exact URI is found without
+    a walk of all presets.
+  * The first load of an LV2 preset is as quick as the next: up to 32
+    presets of each plugin are made ahead of a load, one at a time, while no
+    command comes.
+  * A plugin with hundreds of properties, an LSP Multi-Sampler, loads
+    faster: each property is read once at load, the data bundle that lists
+    its sample files holds that plugin's only (omx-
+    lv2-supplements-<plugin>.lv2 in the place of one bundle for all eight),
+    and a chain of one member no longer asks jackd for its links to find its
+    order.
+  * A host nobody has connected to yet, the one a supervisor keeps for the
+    next plugin, reads LV2's world and opens an inactive JACK client (`omx-
+    clap-host-kept`) after 200 ms, so its first plugin starts sooner.
+  * `chain_expect` for the first member of a chain with a port for each
+    member (`chain_ports`) begins to open the chain's client and answers at
+    once: the `add` loads its plugin while the sound server answers.
+  * A plugin with a JACK client of its own is added and removed faster: its
+    client is opened while the plugin loads, its uuid is asked of the client
+    itself, and a client nothing is linked to yet does not have the latency
+    of the whole graph computed again when its own is 0. The last plugin
+    removed no longer waits for a client of the host's own: that client
+    opens 200 ms after, when no plugin came, and a host counts no xrun in
+    between.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Wed, 30 Dec 2026 02:41:44 +0100
+
 omx-clap (0.46.0) unstable; urgency=medium
 
   * An LV2 plugin loads a preset while it plays, with no dry block; a CLAP

@@ -52,11 +52,13 @@ while its work does.
 | CLAP timers (`timer-support`) | the plugin registers them | a deadline: the earliest timer's due time |
 | CLAP fds (`posix-fd-support`) | the plugin registers them | the fds join the control loop's poll set |
 | monitored outputs and held meters (`monitor_output`, meters at `hostReadHz`) | a controller asks for them | a deadline of 1/`hostReadHz` only while one is monitored |
-| the global client's retire or open (`carrier_idle`, `GLOBAL_AFTER_MS`) | start and the first instance | a deadline only while one is pending |
+| the global client's retire or open (`carrier_idle`, `GLOBAL_AFTER_MS`) | the controller's connection, the first instance and the last one's remove | a deadline only while one is pending |
 | queued writes no cycle took (`queued_writes_tick`) | the controller's sets on an instance that does not run | a deadline only while the queue holds one |
 | the xruns line's one-a-second limit | `xrun_report_due` | a deadline only while a count waits |
 | the links of a chain with ports for each member (`rack_tick`) | JACK's link callback | a deadline two cycles after the last link, only while one is not read |
 | the anchor of a transport that plays (`transport_idle`) | `transport 1` | a deadline hours away, only while it plays |
+| the end of the client a waiting host keeps (`kept_check`) | JACK's shutdown callback | a wake |
+| LV2 presets made ahead of a load (`presets_idle`) | an LV2 plugin's `add` | a deadline 20 ms after the last command, only until 32 of its presets are made or none is left |
 | a plugin window (`window_idle`) | `show_external_ui` | the window's fd or deadline, only while one is shown |
 
 The wake from the audio thread. omx-dsp's `omx-dsp-rt-gate` (`tables/classes.tbl`) puts `sem_post` in the class `wake`:

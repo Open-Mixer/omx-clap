@@ -64,6 +64,12 @@ typedef struct omx_clap_lv2_config {
  * with another list is refused. */
 int omx_clap_lv2_configure(const omx_clap_lv2_config_t *cfg, char why[OMX_CLAP_LV2_WHY_MAX]);
 
+/** [main-thread, or any one thread before the first plugin is asked for] What the first plugin needs that is the same
+ * for every plugin, made ahead of it: the LV2 library and the digest of the parameters' contract.
+ * PRE: omx_clap_lv2_configure returned 0; no other call of this header runs beside it.
+ * POST: 0, or -1 when a part could not be made; the first plugin makes it then, or says why it cannot. */
+int omx_clap_lv2_ready(void);
+
 /* [main-thread] The feature options of the plugins created from now on (omx-clap/lv2_features.h), NULL being the defaults,
  * which are what the adapter did before it had options: 0, or -1 with `why` when they do not check, the options then
  * unchanged. A feature the configured list does not name is never offered, whatever the options say. The sink and the
@@ -106,6 +112,11 @@ int omx_clap_lv2_load_data(const char *bundle_path);
  * POST: 0 and any LV2 host reads the preset from the bundle; or -1, for a plugin with no state to read yet or a bundle
  * that cannot be written. The adapter's world is unchanged: omx_clap_lv2_load_data makes the preset known to it. */
 int omx_clap_lv2_preset_save(const clap_plugin_t *plugin, const char *bundle_dir, const char *file, const char *label);
+/** [main-thread] The next preset of the LV2 plugin behind `plugin` made ahead of its load, so its first load reads and
+ * parses nothing; the plugin is not touched. One preset a call, for a host with nothing else to do.
+ * PRE: none (a plugin the adapter did not create answers 0).
+ * POST: 1 when there was one: call again for the next; 0 when there is none left or no more are made ahead. */
+int omx_clap_lv2_preset_ready(const clap_plugin_t *plugin);
 /** [main-thread] What the plugin's own bypass port (lv2:enabled, a `bypass` port) reads in the presets saved from now on.
  * The bypass is the host's, the port is held at its processing value: a preset states it only when the host does here.
  * PRE: none (a plugin of another maker is left alone). `value` NAN: the presets do not state the port.
